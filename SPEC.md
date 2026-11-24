@@ -885,6 +885,8 @@ font primary
 | `italic` | flag | No | Enable italic |
 | `uppercase` | flag | No | Enable uppercase transform |
 | `trim:` | `cap` \| `none` | No | Vertical trim of the text box, see [Vertical trim](#vertical-trim). Default: `none` (since v0.66) |
+| `label:` | string | No | The style's name where the brand's scale is shown (`Headline 1`). Default: the style's id |
+| `group:` | string | No | The group of the scale the style stands in. Styles name the same group by the same words; groups follow in the order they first appear |
 
 #### Vertical trim
 
@@ -916,6 +918,14 @@ roles sign
   heading: headline-4 font display weight 400
   display: title autofit 1.5x 3x
   label: text-3 spacing 0.08
+```
+
+A kind may name its own x: `x: short/24`. Its roles' sizes in x (a style's `cap:`, `autofit`), the spacers and the logo's height are then counted in it, so the whole kind grows or shrinks together and keeps its proportions. The x says how far the piece is read from: a post on a phone, a poster across a square, a card in the hand. A kind without one takes the [`print`](#print-block) block's `x:`. `x` is no role name.
+
+```
+roles social
+  x: short/24
+  headline: headline-1 autofit 1x 2x
 ```
 
 A line is `ROLE: STYLE`, then in any order `font KEY`, `weight N`, `spacing N` (letter spacing in em) and `autofit A B` (two heights in x, the smaller first). `KIND` and `ROLE` are lowercase letters, digits and hyphens. A style that is no `typography` of the brand, a `font` that is no font of the brand, an unknown word and a malformed `autofit` are parser errors.

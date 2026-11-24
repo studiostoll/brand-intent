@@ -69,6 +69,20 @@ test('roles: every word, in any order', () => {
   assertEq(out.roles?.sign.mixed, { style: 'title', letterSpacing: -0.02, autofit: [2, 4], weight: 600, font: 'display' }, 'any order');
 });
 
+test('roles: a kind\'s own x', () => {
+  const out = withRoles(`roles social\n  x: short/24\n  headline: title\n`);
+  assertEq(out.rolesX, { social: 24 }, 'x of the kind');
+  assertEq(out.roles?.social, { headline: { style: 'title' } }, 'x is no role');
+  assertThrows(() => withRoles(`roles social\n  x: 24\n  headline: title\n`), /share of the short side/, 'x without short/');
+  assertThrows(() => withRoles(`roles social\n  x: short/24\n`), /names no role/, 'only an x');
+});
+
+test('typography: label and group', () => {
+  const out = parseBrandFile(`${HEADER}typography headline-1\n  weight: 400\n  size: 3\n  lineHeight: 1\n  label: Headline 1   # shown\n  group: Narrative\n`, 'test.brand');
+  assertEq(out.typographies?.['headline-1'].label, 'Headline 1', 'label');
+  assertEq(out.typographies?.['headline-1'].group, 'Narrative', 'group');
+});
+
 test('roles: two kinds, none without a block', () => {
   const out = withRoles(`roles sign\n  a: title\n\nroles campaign\n  a: text-3\n`);
   assertEq(Object.keys(out.roles ?? {}), ['sign', 'campaign'], 'kinds');

@@ -2679,6 +2679,14 @@ background ${id}
         def.cap = parseFloat(m[1]);
       }
       if (raw["trim"] === "cap") def.trim = "cap";
+      if (raw["label"] !== void 0) {
+        if (!raw["label"]) throw new Error(`${fileName}: typography "${name}": label: names the style, got nothing`);
+        def.label = raw["label"];
+      }
+      if (raw["group"] !== void 0) {
+        if (!raw["group"]) throw new Error(`${fileName}: typography "${name}": group: names a group of the scale, got nothing`);
+        def.group = raw["group"];
+      }
       typographies[name] = def;
     }
     result.typographies = typographies;
@@ -2692,9 +2700,15 @@ background ${id}
     };
     const roles = {};
     for (const { kind, roles: list, line: kindLine } of rolesRaw) {
-      if (list.length === 0) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
+      if (list.every((r) => r.name === "x")) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
       roles[kind] = {};
       for (const { name, value, line } of list) {
+        if (name === "x") {
+          const m = value.match(/^short\/(\d+(?:\.\d+)?)$/);
+          if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: roles ${kind}: x is a share of the short side ("x: short/24"), got "${value}"`);
+          (result.rolesX ??= {})[kind] = parseFloat(m[1]);
+          continue;
+        }
         if (!ID2.test(name)) throw new Error(`${fileName}:${line}: roles ${kind}: invalid role name "${name}" (lowercase letters, digits and hyphens, starting with a letter)`);
         if (roles[kind][name]) throw new Error(`${fileName}:${line}: roles ${kind}: duplicate role "${name}"`);
         const words = value.split(/\s+/).filter(Boolean);

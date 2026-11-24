@@ -117,6 +117,10 @@ export interface ParsedBrand {
   dividers?: Record<string, ParsedDividerDef>;
   /** Roles by kind of use (`roles <kind>`): kind → role → the style it stands for, with overrides */
   roles?: Record<string, Record<string, ParsedRole>>;
+  /** A kind of use's own x (`x: short/24` in `roles <kind>`): kind → the share of the short side. The kind's sizes in x
+   *  (its styles' `cap:`, its autofit heights, the spacers, the logo) are counted in it; a kind without one takes the
+   *  `print` block's. The x says how far the piece is read from. */
+  rolesX?: Record<string, number>;
   /** Named typography styles: name → style definition */
   typographies?: Record<string, ParsedTypographyDef>;
   /** Brand-declared assets: curated logos, photos, videos, illustrations with labels and metadata */
@@ -414,6 +418,10 @@ export interface ParsedTypographyDef {
   autofitMax?: number;
   /** Height of the capitals in print, in x (`cap: 2x`), the unit of the `print` block. Absent → the style has no print size. */
   cap?: number;
+  /** The style's name where the brand's scale is shown (`label: Headline 1`). Absent → its id. */
+  label?: string;
+  /** The group of the scale the style stands in (`group: Erzählen`); styles of one group share it, groups in the order they first appear. */
+  group?: string;
   /** `cap`: the text box runs from the first line's cap height to the last line's baseline. Absent: `none`, the full line boxes. */
   trim?: TextTrim;
 }
@@ -2179,6 +2187,14 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         def.cap = parseFloat(m[1]);
       }
       if (raw['trim'] === 'cap') def.trim = 'cap';
+      if (raw['label'] !== undefined) {
+        if (!raw['label']) throw new Error(`${fileName}: typography "${name}": label: names the style, got nothing`);
+        def.label = raw['label'];
+      }
+      if (raw['group'] !== undefined) {
+        if (!raw['group']) throw new Error(`${fileName}: typography "${name}": group: names a group of the scale, got nothing`);
+        def.group = raw['group'];
+      }
       typographies[name] = def;
     }
     result.typographies = typographies;
@@ -2194,9 +2210,15 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     };
     const roles: Record<string, Record<string, ParsedRole>> = {};
     for (const { kind, roles: list, line: kindLine } of rolesRaw) {
-      if (list.length === 0) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
+      if (list.every(r => r.name === 'x')) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
       roles[kind] = {};
       for (const { name, value, line } of list) {
+        if (name === 'x') {
+          const m = value.match(/^short\/(\d+(?:\.\d+)?)$/);
+          if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: roles ${kind}: x is a share of the short side ("x: short/24"), got "${value}"`);
+          (result.rolesX ??= {})[kind] = parseFloat(m[1]);
+          continue;
+        }
         if (!ID.test(name)) throw new Error(`${fileName}:${line}: roles ${kind}: invalid role name "${name}" (lowercase letters, digits and hyphens, starting with a letter)`);
         if (roles[kind][name]) throw new Error(`${fileName}:${line}: roles ${kind}: duplicate role "${name}"`);
         const words = value.split(/\s+/).filter(Boolean);
