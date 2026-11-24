@@ -422,6 +422,7 @@ function activate(context) {
             ['linkedin', 'LinkedIn -- px dimensions'],
             ['print', 'Print -- mm dimensions, 300 dpi'],
             ['signage', 'Signage/banners -- mm dimensions, 300 dpi'],
+            ['digital-signage', 'A screen in a place (info screen) -- px dimensions, not posted'],
           ]) {
             const item = new vscode.CompletionItem(v, vscode.CompletionItemKind.EnumMember);
             item.detail = detail;
@@ -528,7 +529,7 @@ function activate(context) {
             ['id:', 'Format identifier (e.g. sign-6:1)'],
             ['label:', 'Short display label (e.g. 6:1)'],
             ['sublabel:', 'Format type label (e.g. Sign)'],
-            ['category:', 'Format category -- instagram|facebook|linkedin|print|signage'],
+            ['category:', 'Format category -- instagram|facebook|linkedin|print|signage|presentation|digital-signage'],
             ['post:', 'How a page is posted -- feed|story|reel (absent = not posted)'],
             ['size:', 'Canvas dimensions -- px (e.g. 1080 1080) or mm (e.g. 594mm 297mm)'],
             ['dpi:', 'Resolution -- print/signage only (default: 300)'],

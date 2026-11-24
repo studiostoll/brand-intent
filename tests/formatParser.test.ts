@@ -53,6 +53,14 @@ test('presentation is a category with px dimensions, not posted', () => {
   assertEq(f.dpi, undefined, 'dpi');
 });
 
+test('digital-signage is a category with px dimensions, not posted', () => {
+  const f = parseFormatFile('id: screen\nlabel: Full HD\nsublabel: Digital Signage\ncategory: digital-signage\n\nsize: 1920 1080\ngrid: 4 12\ncomfort: 40\n', 's.format');
+  assertEq(f.category, 'digital-signage', 'category');
+  assertEq([f.widthPx, f.heightPx], [1920, 1080], 'size');
+  assertEq(f.post, undefined, 'post');
+  assertEq(f.dpi, undefined, 'dpi');
+});
+
 test('an unknown category is refused', () => {
   assertThrows(() => parseFormatFile(format('tiktok'), 'f.format'), 'category must be');
 });

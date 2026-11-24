@@ -3273,8 +3273,8 @@ function parseFormatFile(content, fileName) {
         sublabel = value;
         break;
       case "category":
-        if (value !== "instagram" && value !== "facebook" && value !== "linkedin" && value !== "print" && value !== "signage" && value !== "presentation")
-          throw new Error(`${fileName}:${lineNum}: category must be instagram, facebook, linkedin, print, signage, or presentation, got "${value}"`);
+        if (value !== "instagram" && value !== "facebook" && value !== "linkedin" && value !== "print" && value !== "signage" && value !== "presentation" && value !== "digital-signage")
+          throw new Error(`${fileName}:${lineNum}: category must be instagram, facebook, linkedin, print, signage, presentation, or digital-signage, got "${value}"`);
         category = value;
         break;
       case "post":
