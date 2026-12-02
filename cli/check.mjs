@@ -1601,8 +1601,14 @@ function parseBrandFile(content, fileName) {
           inPairs = false;
           continue;
         }
+        if (key2 === "strong") {
+          if (currentFamily.strong) throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" declares strong: twice`);
+          currentFamily.strong = { value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum };
+          inPairs = false;
+          continue;
+        }
         if (colonIdx2 === -1 || !FAMILY_ROLES.has(key2)) {
-          throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}": expected season / core / accent / contrast / signal / level / pairs, got "${trimmed}"`);
+          throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}": expected season / core / accent / contrast / strong / signal / level / pairs, got "${trimmed}"`);
         }
         inPairs = false;
         currentFamily.colors.push({ role: key2, value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum });
@@ -2395,6 +2401,20 @@ background ${id}
           colorWarnings.push(`${themeName} (${check.ground} / ${check.figure}) rejected: ${check.reasons.join("; ")}`);
         }
       });
+      if (raw.strong) {
+        const { value, line } = raw.strong;
+        const parts = value.split("/").map((p) => p.trim());
+        if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error(`${fileName}:${line}: family "${family.name}" strong must be "ground / figure", got "${value}"`);
+        const [ground, figure] = parts.map((part) => {
+          const found = part.startsWith("$") ? lookupColorRef(part.slice(1), brandColors, tones?.colors) : part;
+          const hex = found ? normalizeHex(found) : null;
+          if (!hex || !isHex6(hex)) throw new Error(`${fileName}:${line}: strong color "${part}" is not a known 6-digit color`);
+          return hex;
+        });
+        const pair = family.pairs.find((p) => p.theme && p.ground === ground && p.figure === figure);
+        if (pair) family.strong = pair.theme;
+        else colorWarnings.push(`${family.name}: strong: ${value} is not one of the family's valid pairs \u2014 ignored`);
+      }
     });
   }
   for (const theme of Object.values(themes)) {
@@ -5538,6 +5558,16 @@ function checkFiles(files) {
         }
       }
     });
+  }
+  const asking = purposes.filter((p) => p.palette === "strong");
+  if (brand && asking.length) {
+    const families = brand.colorFamilies?.families ?? [];
+    const lacking = families.filter((f) => f.season !== void 0 && !f.strong).map((f) => f.name);
+    for (const purpose of asking) {
+      const file = `${purpose.id}.purpose`;
+      if (!families.some((f) => f.strong)) warning(file, "palette: strong, but no color family of the .brand names a strong: pair");
+      else if (lacking.length) warning(file, `palette: strong, but ${lacking.length > 1 ? "families" : "family"} ${lacking.join(", ")} ${lacking.length > 1 ? "name" : "names"} no strong: pair`);
+    }
   }
   if (brand) errorsOf(`${brand.id}.brand`, checkBrand(brand, { time, people, groups, works }, `${brand.id}.brand`));
   for (const p of people) errorsOf(`${p.id}.person`, checkPerson(p, { groups, places }, `${p.id}.person`));

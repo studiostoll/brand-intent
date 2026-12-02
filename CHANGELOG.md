@@ -2,6 +2,12 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.70 · 2 Dec 2026
+
+- **Brand.** A colour family takes `strong: ground / figure` (`#HEX` or `$ref`), its strong pair. It must be one of the family's valid `pairs`; otherwise it is ignored with a warning.
+- **Purpose.** `palette: strong` asks for the strong pair of the colour family in season, or of the family chosen for the page or story, also on a later page of a story.
+- **Tooling.** `checkFiles` warns when a purpose asks for `palette: strong` and no family, or a family with a `season:`, names one.
+
 ## v0.69.1 · 24 Nov 2026
 
 0.69.0 has the scrim keys; 0.69.1 adds the `brand-colors` comment fix.

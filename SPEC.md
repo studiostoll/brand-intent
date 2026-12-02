@@ -549,6 +549,7 @@ color-families
     accent:   #4E6458  Sage
     accent:   #C4D0D8
     contrast: #2C3520  Olive
+    strong:   #2C3520 / $pale-blue   # optional: the pair `palette: strong` asks for
     pairs
       #2F6FD6 / #F4F7B0
       #2C3520 / $pale-blue
@@ -575,6 +576,7 @@ color-families
 - Values are `#HEX`, optionally followed by a display name, or a `$ref` (`$ref.step`) to a color declared elsewhere. Unnamed colors get `{family}-{role}`, accents numbered (`winter-accent-2`). Use `$ref` when families share a color: declare it once in `brand-colors`, reference it in each family.
 - `season: NAME` (optional) — the [`.time`](#time-time) season this family is for. A family is in season when its season is; apps pick it then (`familyIndexForDate`), e.g. as the default family or for a seasonal app icon. Each season is named by at most one family. `checkBrand` reports a season the `.time` doesn't declare.
 - Families without `season:` next to seasonal ones are **hand-picked contexts** (e.g. a plain context with only the logo color): never in season, off the borrow cycle (they don't borrow and aren't borrowed from). Apps offer them by hand, per page or purpose.
+- `strong: ground / figure` (optional, v0.70) — the family's strong pair, `#HEX` or `$ref` values. It must be one of the family's valid `pairs`; otherwise it is ignored with a warning. A purpose asks for it with [`palette: strong`](#palette-field).
 - `signal: VALUE / VALUE` and `level NAME` overrides: see `levels` below.
 - All inline family colors join the flat `brandColors` projection (name lowercased, spaces → hyphens), so themes can reference them. A name colliding with an existing brand color is a hard error. `$ref` colors are already there and don't join again.
 
@@ -1516,12 +1518,14 @@ Determines which color palette to use for this purpose. The brand defines availa
 | `<ThemeName>` | Always use this named theme (e.g. `palette: Basic`) |
 | `rotate <T1>, <T2>, ...` | Cycle through named themes on shuffle |
 | `family <Name>` | Use a color family: its curated pairs, or pairs generated within its reach when the brand is guided |
+| `strong` | The strong pair (`strong:`) of the color family: the family in season, or the one chosen for the page or story (v0.70). A page whose purpose asks for it takes it wherever it stands in a story, not the colours the story starts with; a page's `theme:` wins over it. `checkFiles` warns when no family, or a family with a `season:`, names none |
 
 ```yaml
 palette: dynamic          # photo-derived colors (default)
 palette: Basic            # always use the Basic theme
 palette: rotate Basic, Warm   # alternate between two themes
 palette: family Winter    # pairs of the Winter color family
+palette: strong           # the family's strong pair
 ```
 
 When `palette` is absent, behaviour is `dynamic` — colors are derived from the photo when one is present, or randomized when no photo is set.
@@ -1779,7 +1783,7 @@ A story is an ordered set of pages, posted or shared together: a carousel, a seq
 | `photo:` | comma list or `camera` | No | Photo ids from the `.brand`. This page starts with one of them instead of the purpose's `photo:` list; with several, implementations pick one per story date, the same one every time for that date (like `illustration:`). `checkStory` reports an unknown id. `photo: camera` instead: the page starts without a photo and asks for one taken now (today's light, today's place); implementations offer the camera in its photo region. It stands alone, and `checkStory` reports it on a purpose with `camera: false` |
 | `video:` | comma list | No | Video ids from the `.brand`. The page's ground is a video instead of a photo. With several, or beside `photo:`, they are one pool, the photos first, then the videos: implementations pick one per story date, the same one every time for that date, so a recurring post shows a photo on one day and a video on another. Implementations that post the story post a page whose pick is a video as a video where the format takes one, and show a frame of it elsewhere. Not beside `photo: camera`. `checkStory` reports an unknown id. Since v0.53; a list, and beside `photo:`, since v0.56 |
 | `placeholder:` | bool | No | `true`: the page's `photo:` or `video:` ids only hold the place. A person replaces them before the page goes out, by camera or upload, with a photo or a video; implementations refuse to publish the page until then, and a post that goes out on its own asks for the photo first. Needs a `photo:` or `video:` on the page, and not `photo: camera`, which has no placeholder and takes the camera only. `checkStory` reports it on a purpose with `camera: false`. Default: `false`. Since v0.58 |
-| `theme:` | string | No | Theme name from the `.brand`. This page uses that theme instead of the colours the story starts with (the first page's purpose `palette:`). `checkStory` reports an unknown theme |
+| `theme:` | string | No | Theme name from the `.brand`. This page uses that theme instead of the colours the story starts with (the first page's purpose `palette:`), or of its own purpose's `palette: strong`. `checkStory` reports an unknown theme |
 | `background:` | `#RRGGBB`, `{item}` or a background name | No | The page's background: a plain colour or a [`background` block](#background-name-block). A plain colour (`#RRGGBB`, or `{item}`, the day's [item](#items) of the page's work: a colour of the day) is the page's ground, instead of the theme's `background`, and the page stays plain: no gradient or pattern of its theme lies on it. Text and logo follow the brand's contrast rule against it. A name is the `background NAME` block of the `.brand` that lies under the page, instead of the one its theme would get; it must lie under the page's theme. Without `background:` the page takes its theme's ground and one of its theme's backgrounds. Names since v0.68. `checkStory` reports `{item}` without a work, without `items:`, or with an item that is not `#RRGGBB`, and a name the `.brand` doesn't declare or whose `themes:` leave out the page's `theme:` |
 | `topic:` | string | No | Page topic: what this page adds to the story |
 | `person:` | string | No | [Person](#person-person) id this page speaks about, instead of the story's. One page can name one person; a carousel of three regulars is three pages |
