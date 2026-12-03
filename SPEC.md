@@ -883,13 +883,13 @@ font primary
 | `autofit-max:` | float | No | Maximum autofit size (cqmin) |
 | `italic` | flag | No | Enable italic |
 | `uppercase` | flag | No | Enable uppercase transform |
-| `trim:` | `cap` \| `none` | No | Vertical trim of the text box, see [Vertical trim](#vertical-trim). Default: `none` (since v0.66) |
+| `trim:` | `cap` \| `side` \| `cap side` \| `none` | No | Trim of the text: `cap` top and bottom, see [Vertical trim](#vertical-trim) (since v0.66); `side` left and right, see [Side trim](#side-trim) (since v0.72). Default: `none` |
 | `wrap:` | `balance` \| `none` | No | How the text breaks into lines, see [Balanced lines](#balanced-lines). Default: `none` (since v0.71) |
 | `balance-shrink:` | percentage | No | With `wrap: balance` and autofit, how much smaller the text may be set to save a line, `0%`–`15%`, see [Balanced lines](#balanced-lines). Default: `0%` (since v0.71) |
 
 #### Vertical trim
 
-A line box is taller than its letters: the line height adds room above the capitals and below the baseline, more or less of it depending on the font. With `trim: none` a text box is its full line boxes, so the space between two blocks is the distance plus that room. With `trim: cap` the box runs from the cap height of its first line to the baseline of its last line; the line height between the lines stays as it is.
+A line box is taller than its letters: the line height adds room above the capitals and below the baseline, more or less of it depending on the font. Without `cap` (`trim: none`) a text box is its full line boxes, so the space between two blocks is the distance plus that room. With `trim: cap` the box runs from the cap height of its first line to the baseline of its last line; the line height between the lines stays as it is.
 
 ```yaml
 typography headline
@@ -903,7 +903,26 @@ Every distance then measures to the trimmed box: a `spacer-TOKEN` between two sl
 
 Descenders (g, p, y) hang below a trimmed box, and accents on capitals (É, Å) above it. The box doesn't make room for them, and the safe area must still hold them: a trimmed text whose last baseline sits on the safe area's bottom line (`flow: bottom` without a distance) puts its descenders outside the safe area. A composition that sets trimmed text on an edge gives it a distance at least as deep as the descenders, `flow: bottom s` rather than `flow: bottom`.
 
-`trim:` is a property of the style, so a slot can change it in its `override:` (`trim: none` turns a style's `cap` off for one slot). An unknown value is an error.
+`trim:` is a property of the style, so a slot can change it in its `override:`. The slot's value replaces the style's whole value (`trim: cap` on a style with `cap side` keeps the vertical trim only, `trim: none` turns both off). An unknown value is an error.
+
+#### Side trim
+
+A glyph also carries room at its sides, its side bearings, and fonts differ in how much. Where two fonts or two sizes share an edge, their letters then don't line up: the larger or wider-set line starts visibly inside it. With `trim: side` each line stands with its ink on the edge it is aligned to. `side` combines with the vertical trim as `cap side`, written in that order.
+
+```yaml
+typography headline
+  weight:     700
+  size:       8
+  lineHeight: 1.1
+  trim:       cap side
+```
+
+- A left-aligned line moves left by the left side bearing of its first glyph.
+- A right-aligned line moves right by the right side bearing of its last glyph, together with any letter spacing set after that glyph.
+- A justified line moves as a left-aligned one; one stretched to the full width also ends with its ink on the right edge.
+- A centred line stays where it is: it is aligned to an axis, not to an edge another text shares.
+
+The bearing is taken per line, from the glyph that line begins or ends with, in the font and at the size it is set. A glyph that reaches past its advance (a negative bearing) moves the line the other way, so its ink stops on the edge too. The trim only moves lines: line breaks, autofit sizes and the box are those of the same text without it. It applies to lines that stand on the page; list items and text on a ground of its own (`scrim:`, a `label` or `cta` badge) keep their bearings.
 
 #### Balanced lines
 

@@ -40,10 +40,15 @@ test('hyphenate: bare, true, false, fit', () => {
   assertEq(h('hyphenate: fit'), 'fit', 'fit');
 });
 
-test('trim: cap or none per slot, anything else throws', () => {
+test('trim: cap, side, cap side or none per slot, anything else throws', () => {
   const t = (line: string) => parsePurposeFile(PURPOSE(`    ${line}\n`), 'p.purpose').slots[0].typographyOverrides?.trim;
   assertEq(t('trim: cap'), 'cap', 'cap');
   assertEq(t('trim: none'), 'none', 'none');
+  assertEq(t('trim: side'), 'side', 'side');
+  assertEq(t('trim: cap side'), 'cap side', 'both');
+  let order = '';
+  try { t('trim: side cap'); } catch (e) { order = (e as Error).message; }
+  assertEq(order.includes('expected cap, side, cap side or none'), true, 'one order');
   let said = '';
   try { t('trim: x-height'); } catch (e) { said = (e as Error).message; }
   assertEq(/invalid trim "x-height"/.test(said), true, 'unknown');

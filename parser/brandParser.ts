@@ -378,7 +378,8 @@ export interface ParsedTypographyDef {
   autofitMin?: number;
   /** Autofit maximum font size in cqmin. If absent, autofit is disabled (fixed size). */
   autofitMax?: number;
-  /** `cap`: the text box runs from the first line's cap height to the last line's baseline. Absent: `none`, the full line boxes. */
+  /** `cap`: the text box runs from the first line's cap height to the last line's baseline. `side`: each line stands
+   *  with its ink on the edge it is aligned to, without its outer glyph's side bearing. `cap side`: both. Absent: `none`. */
   trim?: TextTrim;
   /** `balance`: a paragraph's lines are of even length, in as few lines as it takes anyway. Absent: `none`, each line is filled. */
   wrap?: TextWrap;
@@ -386,9 +387,15 @@ export interface ParsedTypographyDef {
   balanceShrink?: number;
 }
 
-/** How a text box is trimmed vertically: `cap` to cap height and baseline, `none` not at all. */
-export type TextTrim = 'cap' | 'none';
-export const TEXT_TRIMS: readonly TextTrim[] = ['cap', 'none'];
+/** How a text is trimmed: `cap` its box to cap height and baseline, `side` its lines to their ink on the alignment
+ *  edge, `cap side` both, `none` not at all. */
+export type TextTrim = 'cap' | 'side' | 'cap side' | 'none';
+export const TEXT_TRIMS: readonly TextTrim[] = ['cap', 'side', 'cap side', 'none'];
+/** A `trim:` value with its spaces evened out; undefined for a value the language doesn't have. */
+export function parseTextTrim(value: string): TextTrim | undefined {
+  const v = value.trim().replace(/\s+/g, ' ');
+  return (TEXT_TRIMS as readonly string[]).includes(v) ? v as TextTrim : undefined;
+}
 
 /** How a paragraph breaks into lines: `balance` evens their lengths, `none` fills each line. */
 export type TextWrap = 'balance' | 'none';
@@ -1004,7 +1011,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         if (colonIdx !== -1) {
           const key = trimmed.slice(0, colonIdx).trim();
           const value = trimmed.slice(colonIdx + 1).trim();
-          if (key === 'trim' && !(TEXT_TRIMS as readonly string[]).includes(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap or none, got "${value}"`);
+          if (key === 'trim' && !parseTextTrim(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap, side, cap side or none, got "${value}"`);
           if (key === 'wrap' && !(TEXT_WRAPS as readonly string[]).includes(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value}"`);
           if (key === 'balance-shrink' && parseBalanceShrink(value) === undefined) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" balance-shrink: must be a percentage from 0% to 15%, got "${value}"`);
           typographiesRaw[currentTypographyName][key] = value;
@@ -2138,7 +2145,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       if (raw['strong'] !== undefined) def.strong = parseInt(raw['strong'], 10);
       if (raw['autofit-min'] !== undefined) def.autofitMin = parseFloat(raw['autofit-min']);
       if (raw['autofit-max'] !== undefined) def.autofitMax = parseFloat(raw['autofit-max']);
-      if (raw['trim'] === 'cap') def.trim = 'cap';
+      const trim = parseTextTrim(raw['trim'] ?? '');
+      if (trim && trim !== 'none') def.trim = trim;
       if (raw['wrap'] === 'balance') def.wrap = 'balance';
       const balanceShrink = parseBalanceShrink(raw['balance-shrink'] ?? '');
       if (balanceShrink) def.balanceShrink = balanceShrink;
