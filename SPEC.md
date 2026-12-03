@@ -916,7 +916,9 @@ typography headline
   wrap:       balance
 ```
 
-A balanced paragraph has the number of lines it has with `wrap: none`: it is set in the narrowest width that still gives that number, so nothing gets taller. A line break written in the text stays, and each paragraph between such breaks is balanced on its own. The text box keeps its width and position; only the lines inside it get shorter, aligned as before (a left-aligned text starts where it started, a centred one stays centred). Balancing never breaks inside a word and never adds a hyphenated break: where the narrower width could only be reached that way, the paragraph stays wider. Justified text (`textAlign: justify`) fills its width and ignores the key.
+A balanced paragraph has the number of lines it has with `wrap: none` at the same size: it is set in the narrowest width that still gives that number, so nothing gets taller. A line break written in the text stays, and each paragraph between such breaks is balanced on its own. The text box keeps its width and position; only the lines inside it get shorter, aligned as before (a left-aligned text starts where it started, a centred one stays centred). Balancing never breaks inside a word and never adds a hyphenated break: where the narrower width could only be reached that way, the paragraph stays wider. Justified text (`textAlign: justify`) fills its width and ignores the key.
+
+Narrowing alone can't help where a word misses its line by a little and takes a line of its own. So a balanced slot with autofit may also be set up to 5 % smaller, never below `autofit-min`, when that sets its text in fewer lines; implementations take the largest such size. A size someone set by hand stays.
 
 `wrap:` is a property of the style, so a slot can change it in its `override:` (`wrap: none` turns a style's `balance` off for one slot). An unknown value is an error.
 
