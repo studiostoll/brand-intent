@@ -2,6 +2,12 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.71 · 3 Dec 2026
+
+- **Brand.** A `typography` style takes `wrap: balance | none`: with `balance` the lines of a paragraph are of even length, in as many lines as without it. Default `none`.
+- **Brand.** `balance-shrink: N%`, `0%`–`15%`, lets a balanced style with autofit be set up to N % smaller, never below `autofit-min`, when that saves a line. Default `0%`.
+- **Purpose.** A slot's `override:` takes `wrap:` and `balance-shrink:`; the slot wins over its style.
+
 ## v0.70.1 · 3 Dec 2026
 
 - **Brand.** The text of a family's `strong:` pair is its figure, not a derived text colour; below `color-rules.text` on the ground, the parser warns.
