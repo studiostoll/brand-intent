@@ -551,6 +551,7 @@ color-families
     accent:   #4E6458  Sage
     accent:   #C4D0D8
     contrast: #2C3520  Olive
+    strong:   #2C3520 / $pale-blue   # optional: the pair `palette: strong` asks for
     pairs
       #2F6FD6 / #F4F7B0
       #2C3520 / $pale-blue
@@ -577,6 +578,7 @@ color-families
 - Values are `#HEX`, optionally followed by a display name, or a `$ref` (`$ref.step`) to a color declared elsewhere. Unnamed colors get `{family}-{role}`, accents numbered (`winter-accent-2`). Use `$ref` when families share a color: declare it once in `brand-colors`, reference it in each family.
 - `season: NAME` (optional) — the [`.time`](#time-time) season this family is for. A family is in season when its season is; apps pick it then (`familyIndexForDate`), e.g. as the default family or for a seasonal app icon. Each season is named by at most one family. `checkBrand` reports a season the `.time` doesn't declare.
 - Families without `season:` next to seasonal ones are **hand-picked contexts** (e.g. a plain context with only the logo color): never in season, off the borrow cycle (they don't borrow and aren't borrowed from). Apps offer them by hand, per page or purpose.
+- `strong: ground / figure` (optional, v0.70) — the family's strong pair, `#HEX` or `$ref` values. It must be one of the family's valid `pairs`; otherwise it is ignored with a warning. A purpose asks for it with [`palette: strong`](#palette-field). The strong pair is set in its two colors: its pair theme's text is the figure (v0.70.1), not a derived text color; where that misses `color-rules.text`, the parser warns.
 - `signal: VALUE / VALUE` and `level NAME` overrides: see `levels` below.
 - All inline family colors join the flat `brandColors` projection (name lowercased, spaces → hyphens), so themes can reference them. A name colliding with an existing brand color is a hard error. `$ref` colors are already there and don't join again.
 
@@ -887,6 +889,8 @@ font primary
 | `trim:` | `cap` \| `none` | No | Vertical trim of the text box, see [Vertical trim](#vertical-trim). Default: `none` (since v0.66) |
 | `label:` | string | No | The style's name where the brand's scale is shown (`Headline 1`). Default: the style's id |
 | `group:` | string | No | The group of the scale the style stands in. Styles name the same group by the same words; groups follow in the order they first appear |
+| `wrap:` | `balance` \| `none` | No | How the text breaks into lines, see [Balanced lines](#balanced-lines). Default: `none` (since v0.71) |
+| `balance-shrink:` | percentage | No | With `wrap: balance` and autofit, how much smaller the text may be set to save a line, `0%`–`15%`, see [Balanced lines](#balanced-lines). Default: `0%` (since v0.71) |
 
 #### Vertical trim
 
@@ -907,6 +911,26 @@ Descenders (g, p, y) hang below a trimmed box, and accents on capitals (É, Å) 
 `trim:` is a property of the style, so a slot can change it in its `override:` (`trim: none` turns a style's `cap` off for one slot). An unknown value is an error.
 
 A style is the one source for type, on screen and in print. `size:` is its size on a screen format, `cap:` its size in print; font, weight and line height are the same in both. A style with `cap:` and no `size:` is a style for print only.
+
+#### Balanced lines
+
+With `wrap: none` each line takes as many words as fit, so a headline can end on a single short word under long lines. With `wrap: balance` the lines of a paragraph are of even length.
+
+```yaml
+typography headline
+  weight:     700
+  size:       8
+  lineHeight: 1.1
+  wrap:       balance
+  autofit-min:    5
+  balance-shrink: 5%
+```
+
+A balanced paragraph has the number of lines it has with `wrap: none` at the same size: it is set in the narrowest width that still gives that number, so nothing gets taller. A line break written in the text stays, and each paragraph between such breaks is balanced on its own. The text box keeps its width and position; only the lines inside it get shorter, aligned as before (a left-aligned text starts where it started, a centred one stays centred). Balancing never breaks inside a word and never adds a hyphenated break: where the narrower width could only be reached that way, the paragraph stays wider. Justified text (`textAlign: justify`) fills its width and ignores the key.
+
+Narrowing alone can't help where a word misses its line by a little and takes a line of its own. With `balance-shrink: N%` a balanced slot with autofit may also be set up to N % smaller, never below `autofit-min`, when that sets its text in fewer lines; implementations take the largest such size. A size someone set by hand stays. Without the key (`0%`), balancing only narrows and the size stays. The value is a percentage from `0%` to `15%`; any other value is an error. The key does nothing without `wrap: balance` or without autofit.
+
+`wrap:` and `balance-shrink:` are properties of the style, so a slot can change them in its `override:` (`wrap: none` turns a style's `balance` off for one slot, `balance-shrink: 0%` its shrinking); the slot wins. An unknown `wrap:` value is an error.
 
 ### `roles KIND` Block
 
@@ -1477,7 +1501,7 @@ On a `.story` page the same slot can take the place's facts: `Hours: {week-hours
 
 #### `override:` Sub-Block (4-space indent)
 
-Any typography property can be overridden: `weight`, `size`, `opsz`, `lineHeight`, `letterSpacing`, `italic`, `uppercase`, `autofit-min`, `autofit-max`, `autofit: none`, `textAlign`, `hyphenate`, `trim`. `lineHeight` reads a multiplier or a percentage (`1.1` or `110%`), as in the brand's styles.
+Any typography property can be overridden: `weight`, `size`, `opsz`, `lineHeight`, `letterSpacing`, `italic`, `uppercase`, `autofit-min`, `autofit-max`, `autofit: none`, `textAlign`, `hyphenate`, `trim`, `wrap`, `balance-shrink`. `lineHeight` reads a multiplier or a percentage (`1.1` or `110%`), as in the brand's styles.
 
 `hyphenate` sets how a slot may hyphenate (German syllables):
 
@@ -1615,12 +1639,14 @@ Determines which color palette to use for this purpose. The brand defines availa
 | `<ThemeName>` | Always use this named theme (e.g. `palette: Basic`) |
 | `rotate <T1>, <T2>, ...` | Cycle through named themes on shuffle |
 | `family <Name>` | Use a color family: its curated pairs, or pairs generated within its reach when the brand is guided |
+| `strong` | The strong pair (`strong:`) of the color family: the family in season, or the one chosen for the page or story (v0.70). A page whose purpose asks for it takes it wherever it stands in a story, not the colours the story starts with; a page's `theme:` wins over it. `checkFiles` warns when no family, or a family with a `season:`, names none |
 
 ```yaml
 palette: dynamic          # photo-derived colors (default)
 palette: Basic            # always use the Basic theme
 palette: rotate Basic, Warm   # alternate between two themes
 palette: family Winter    # pairs of the Winter color family
+palette: strong           # the family's strong pair
 ```
 
 When `palette` is absent, behaviour is `dynamic` — colors are derived from the photo when one is present, or randomized when no photo is set.
@@ -1956,7 +1982,7 @@ A story is an ordered set of pages, posted or shared together: a carousel, a seq
 | `photo:` | comma list or `camera` | No | Photo ids from the `.brand`. This page starts with one of them instead of the purpose's `photo:` list; with several, implementations pick one per story date, the same one every time for that date (like `illustration:`). `checkStory` reports an unknown id. `photo: camera` instead: the page starts without a photo and asks for one taken now (today's light, today's place); implementations offer the camera in its photo region. It stands alone, and `checkStory` reports it on a purpose with `camera: false` |
 | `video:` | comma list | No | Video ids from the `.brand`. The page's ground is a video instead of a photo. With several, or beside `photo:`, they are one pool, the photos first, then the videos: implementations pick one per story date, the same one every time for that date, so a recurring post shows a photo on one day and a video on another. Implementations that post the story post a page whose pick is a video as a video where the format takes one, and show a frame of it elsewhere. Not beside `photo: camera`. `checkStory` reports an unknown id. Since v0.53; a list, and beside `photo:`, since v0.56 |
 | `placeholder:` | bool | No | `true`: the page's `photo:` or `video:` ids only hold the place. A person replaces them before the page goes out, by camera or upload, with a photo or a video; implementations refuse to publish the page until then, and a post that goes out on its own asks for the photo first. Needs a `photo:` or `video:` on the page, and not `photo: camera`, which has no placeholder and takes the camera only. `checkStory` reports it on a purpose with `camera: false`. Default: `false`. Since v0.58 |
-| `theme:` | string | No | Theme name from the `.brand`. This page uses that theme instead of the colours the story starts with (the first page's purpose `palette:`). `checkStory` reports an unknown theme |
+| `theme:` | string | No | Theme name from the `.brand`. This page uses that theme instead of the colours the story starts with (the first page's purpose `palette:`), or of its own purpose's `palette: strong`. `checkStory` reports an unknown theme |
 | `background:` | `#RRGGBB`, `{item}` or a background name | No | The page's background: a plain colour or a [`background` block](#background-name-block). A plain colour (`#RRGGBB`, or `{item}`, the day's [item](#items) of the page's work: a colour of the day) is the page's ground, instead of the theme's `background`, and the page stays plain: no gradient or pattern of its theme lies on it. Text and logo follow the brand's contrast rule against it. A name is the `background NAME` block of the `.brand` that lies under the page, instead of the one its theme would get; it must lie under the page's theme. Without `background:` the page takes its theme's ground and one of its theme's backgrounds. Names since v0.68. `checkStory` reports `{item}` without a work, without `items:`, or with an item that is not `#RRGGBB`, and a name the `.brand` doesn't declare or whose `themes:` leave out the page's `theme:` |
 | `topic:` | string | No | Page topic: what this page adds to the story |
 | `person:` | string | No | [Person](#person-person) id this page speaks about, instead of the story's. One page can name one person; a carousel of three regulars is three pages |
@@ -2117,6 +2143,7 @@ example
 | Key | Indent | Description |
 |-----|--------|-------------|
 | `topic:` | 2 | Story topic for this example |
+| `when:` | 2 | Name of a [`.time`](#time-time) window or season (v0.70.1). The example is only picked [in season](#when-in-season): for a new story and for each date it is posted on; all of them when none is |
 | `page N` | 2 | Texts for page N (1-based) |
 | `topic:` | 4 | Page topic for page N |
 | `photo:` | 4 | One photo id from the `.brand` that belongs to this example's texts (the coffee bag its name is about). It overrides the page's `photo:` while the story is filled from this example |

@@ -424,6 +424,10 @@ export interface ParsedTypographyDef {
   group?: string;
   /** `cap`: the text box runs from the first line's cap height to the last line's baseline. Absent: `none`, the full line boxes. */
   trim?: TextTrim;
+  /** `balance`: a paragraph's lines are of even length, in as few lines as it takes anyway. Absent: `none`, each line is filled. */
+  wrap?: TextWrap;
+  /** With `wrap: balance` and autofit: how much smaller, in percent, the text may be set to save a line. Absent: 0. */
+  balanceShrink?: number;
 }
 
 /** A line height: a multiplier (`1.1`) or a percentage (`110%`), the same value. NaN when it is neither. */
@@ -435,6 +439,17 @@ export function parseLineHeight(value: string): number {
 /** How a text box is trimmed vertically: `cap` to cap height and baseline, `none` not at all. */
 export type TextTrim = 'cap' | 'none';
 export const TEXT_TRIMS: readonly TextTrim[] = ['cap', 'none'];
+
+/** How a paragraph breaks into lines: `balance` evens their lengths, `none` fills each line. */
+export type TextWrap = 'balance' | 'none';
+export const TEXT_WRAPS: readonly TextWrap[] = ['balance', 'none'];
+
+/** `balance-shrink:` as a number of percent, 0 to 15; undefined for any other value. */
+export function parseBalanceShrink(value: string): number | undefined {
+  const m = /^(\d+(?:\.\d+)?)%$/.exec(value);
+  const n = m ? Number(m[1]) : NaN;
+  return n <= 15 ? n : undefined;
+}
 
 export interface ParsedDividerDef {
   /** Line thickness in cqmin */
@@ -634,7 +649,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   const tonesRaw: Array<{ name: string; values: string[]; line: number }> = [];
   type RawSlot = { slot: string; value: string; line: number };
   type RawLevel = { name: string; line: number; slots: RawSlot[] };
-  type RawFamily = { name: string; line: number; season?: string; colors: Array<{ role: string; value: string; line: number }>; pairs: Array<{ ground: string; figure: string; line: number }>; signal?: { value: string; line: number }; levels: RawLevel[] };
+  type RawFamily = { name: string; line: number; season?: string; colors: Array<{ role: string; value: string; line: number }>; pairs: Array<{ ground: string; figure: string; line: number }>; signal?: { value: string; line: number }; strong?: { value: string; line: number }; levels: RawLevel[] };
   const levelsRaw: RawLevel[] = [];
   let levelsDeclared = false;
   let currentLevel: RawLevel | null = null;
@@ -981,8 +996,14 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
           inPairs = false;
           continue;
         }
+        if (key === 'strong') {
+          if (currentFamily.strong) throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" declares strong: twice`);
+          currentFamily.strong = { value: trimmed.slice(colonIdx + 1).trim(), line: lineNum };
+          inPairs = false;
+          continue;
+        }
         if (colonIdx === -1 || !FAMILY_ROLES.has(key as FamilyRole)) {
-          throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}": expected season / core / accent / contrast / signal / level / pairs, got "${trimmed}"`);
+          throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}": expected season / core / accent / contrast / strong / signal / level / pairs, got "${trimmed}"`);
         }
         inPairs = false;
         currentFamily.colors.push({ role: key, value: trimmed.slice(colonIdx + 1).trim(), line: lineNum });
@@ -1038,6 +1059,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
           const key = trimmed.slice(0, colonIdx).trim();
           const value = trimmed.slice(colonIdx + 1).replace(/\s+#.*$/, '').trim();
           if (key === 'trim' && !(TEXT_TRIMS as readonly string[]).includes(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap or none, got "${value}"`);
+          if (key === 'wrap' && !(TEXT_WRAPS as readonly string[]).includes(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value}"`);
+          if (key === 'balance-shrink' && parseBalanceShrink(value) === undefined) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" balance-shrink: must be a percentage from 0% to 15%, got "${value}"`);
           typographiesRaw[currentTypographyName][key] = value;
         } else if (trimmed === 'italic' || trimmed === 'uppercase') {
           // Bare flag — presence means true
@@ -1924,6 +1947,32 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
           colorWarnings.push(`${themeName} (${check.ground} / ${check.figure}) rejected: ${check.reasons.join('; ')}`);
         }
       });
+      if (raw.strong) {
+        const { value, line } = raw.strong;
+        const parts = value.split('/').map(p => p.trim());
+        if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error(`${fileName}:${line}: family "${family.name}" strong must be "ground / figure", got "${value}"`);
+        const [ground, figure] = parts.map(part => {
+          const found = part.startsWith('$') ? lookupColorRef(part.slice(1), brandColors, tones?.colors) : part;
+          const hex = found ? normalizeHex(found) : null;
+          if (!hex || !isHex6(hex)) throw new Error(`${fileName}:${line}: strong color "${part}" is not a known 6-digit color`);
+          return hex;
+        });
+        const pair = family.pairs.find(p => p.theme && p.ground === ground && p.figure === figure);
+        if (pair) {
+          family.strong = pair.theme;
+          // The strong pair is set in its two colors: its text is the figure, also where that misses the text rule.
+          const ratio = contrastRatio(ground, figure);
+          themes[pair.theme!] = derivePairSlots(ground, figure, figure);
+          themePairs[pair.theme!] = { ...themePairs[pair.theme!], text: figure };
+          const stale = colorWarnings.findIndex(w => w.startsWith(`${pair.theme}: no text color`));
+          if (stale >= 0) colorWarnings.splice(stale, 1);
+          pair.text = figure;
+          pair.textRatio = ratio;
+          pair.textPasses = ratio >= rules.text;
+          if (!pair.textPasses) colorWarnings.push(`${pair.theme}: strong pair text ${figure} on ${ground} is ${ratio.toFixed(2)}:1, below ${rules.text}:1`);
+        }
+        else colorWarnings.push(`${family.name}: strong: ${value} is not one of the family's valid pairs — ignored`);
+      }
     });
   }
 
@@ -2195,6 +2244,9 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         if (!raw['group']) throw new Error(`${fileName}: typography "${name}": group: names a group of the scale, got nothing`);
         def.group = raw['group'];
       }
+      if (raw['wrap'] === 'balance') def.wrap = 'balance';
+      const balanceShrink = parseBalanceShrink(raw['balance-shrink'] ?? '');
+      if (balanceShrink) def.balanceShrink = balanceShrink;
       typographies[name] = def;
     }
     result.typographies = typographies;

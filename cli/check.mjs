@@ -1172,6 +1172,12 @@ function parseLineHeight(value) {
   return m ? m[2] ? parseFloat(m[1]) / 100 : parseFloat(m[1]) : NaN;
 }
 var TEXT_TRIMS = ["cap", "none"];
+var TEXT_WRAPS = ["balance", "none"];
+function parseBalanceShrink(value) {
+  const m = /^(\d+(?:\.\d+)?)%$/.exec(value);
+  const n = m ? Number(m[1]) : NaN;
+  return n <= 15 ? n : void 0;
+}
 var GROUP_KEYWORDS = /* @__PURE__ */ new Set(["primary", "secondary", "accent", "neutral"]);
 var NEUTRAL_ROLES = /* @__PURE__ */ new Set(["light", "subtle", "mid", "muted", "dark"]);
 var STATE_KEYS = /* @__PURE__ */ new Set(["problem", "warning", "success", "info", "inactive"]);
@@ -1609,8 +1615,14 @@ function parseBrandFile(content, fileName) {
           inPairs = false;
           continue;
         }
+        if (key2 === "strong") {
+          if (currentFamily.strong) throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" declares strong: twice`);
+          currentFamily.strong = { value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum };
+          inPairs = false;
+          continue;
+        }
         if (colonIdx2 === -1 || !FAMILY_ROLES.has(key2)) {
-          throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}": expected season / core / accent / contrast / signal / level / pairs, got "${trimmed}"`);
+          throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}": expected season / core / accent / contrast / strong / signal / level / pairs, got "${trimmed}"`);
         }
         inPairs = false;
         currentFamily.colors.push({ role: key2, value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum });
@@ -1664,6 +1676,8 @@ function parseBrandFile(content, fileName) {
           const key2 = trimmed.slice(0, colonIdx2).trim();
           const value2 = trimmed.slice(colonIdx2 + 1).replace(/\s+#.*$/, "").trim();
           if (key2 === "trim" && !TEXT_TRIMS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap or none, got "${value2}"`);
+          if (key2 === "wrap" && !TEXT_WRAPS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value2}"`);
+          if (key2 === "balance-shrink" && parseBalanceShrink(value2) === void 0) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" balance-shrink: must be a percentage from 0% to 15%, got "${value2}"`);
           typographiesRaw[currentTypographyName][key2] = value2;
         } else if (trimmed === "italic" || trimmed === "uppercase") {
           typographiesRaw[currentTypographyName][trimmed] = "true";
@@ -2437,6 +2451,30 @@ background ${id}
           colorWarnings.push(`${themeName} (${check.ground} / ${check.figure}) rejected: ${check.reasons.join("; ")}`);
         }
       });
+      if (raw.strong) {
+        const { value, line } = raw.strong;
+        const parts = value.split("/").map((p) => p.trim());
+        if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error(`${fileName}:${line}: family "${family.name}" strong must be "ground / figure", got "${value}"`);
+        const [ground, figure] = parts.map((part) => {
+          const found = part.startsWith("$") ? lookupColorRef(part.slice(1), brandColors, tones?.colors) : part;
+          const hex = found ? normalizeHex(found) : null;
+          if (!hex || !isHex6(hex)) throw new Error(`${fileName}:${line}: strong color "${part}" is not a known 6-digit color`);
+          return hex;
+        });
+        const pair = family.pairs.find((p) => p.theme && p.ground === ground && p.figure === figure);
+        if (pair) {
+          family.strong = pair.theme;
+          const ratio = contrastRatio(ground, figure);
+          themes[pair.theme] = derivePairSlots(ground, figure, figure);
+          themePairs[pair.theme] = { ...themePairs[pair.theme], text: figure };
+          const stale = colorWarnings.findIndex((w) => w.startsWith(`${pair.theme}: no text color`));
+          if (stale >= 0) colorWarnings.splice(stale, 1);
+          pair.text = figure;
+          pair.textRatio = ratio;
+          pair.textPasses = ratio >= rules.text;
+          if (!pair.textPasses) colorWarnings.push(`${pair.theme}: strong pair text ${figure} on ${ground} is ${ratio.toFixed(2)}:1, below ${rules.text}:1`);
+        } else colorWarnings.push(`${family.name}: strong: ${value} is not one of the family's valid pairs \u2014 ignored`);
+      }
     });
   }
   for (const theme of Object.values(themes)) {
@@ -2687,6 +2725,9 @@ background ${id}
         if (!raw["group"]) throw new Error(`${fileName}: typography "${name}": group: names a group of the scale, got nothing`);
         def.group = raw["group"];
       }
+      if (raw["wrap"] === "balance") def.wrap = "balance";
+      const balanceShrink = parseBalanceShrink(raw["balance-shrink"] ?? "");
+      if (balanceShrink) def.balanceShrink = balanceShrink;
       typographies[name] = def;
     }
     result.typographies = typographies;
@@ -3890,6 +3931,19 @@ ${text}` : text;
           const v = prop.slice(5).trim();
           if (v !== "cap" && v !== "none") throw new Error(`${fileName}:${lineNum}: invalid trim "${v}" \u2014 expected cap or none`);
           currentSlot.typographyOverrides.trim = v;
+          continue;
+        }
+        if (prop.startsWith("wrap:")) {
+          const v = prop.slice(5).trim();
+          if (v !== "balance" && v !== "none") throw new Error(`${fileName}:${lineNum}: invalid wrap "${v}" \u2014 expected balance or none`);
+          currentSlot.typographyOverrides.wrap = v;
+          continue;
+        }
+        if (prop.startsWith("balance-shrink:")) {
+          const v = prop.slice(15).trim();
+          const n = parseBalanceShrink(v);
+          if (n === void 0) throw new Error(`${fileName}:${lineNum}: invalid balance-shrink "${v}" \u2014 expected a percentage from 0% to 15%`);
+          currentSlot.typographyOverrides.balanceShrink = n;
           continue;
         }
         if (prop.startsWith("textAlign:")) {
@@ -5614,6 +5668,13 @@ function parseStoryFile(content, fileName) {
           examplePageLines.set(currentExamplePage, lineNum);
           continue;
         }
+        if (line.startsWith("when:")) {
+          const value = line.slice(5).trim();
+          if (!ID.test(value)) throw new Error(`${fileName}:${lineNum}: invalid when "${value}" (expected the name of one .time window or season)`);
+          if (currentExample.when) throw new Error(`${fileName}:${lineNum}: duplicate "when" in example`);
+          currentExample.when = value;
+          continue;
+        }
         if (line.startsWith("topic:")) {
           const value = line.slice(6).trim();
           if (!value) throw new Error(`${fileName}:${lineNum}: empty topic`);
@@ -5621,7 +5682,7 @@ function parseStoryFile(content, fileName) {
           currentExample.topic = value;
           continue;
         }
-        throw new Error(`${fileName}:${lineNum}: expected "topic:" or "page N" in example, got "${line}"`);
+        throw new Error(`${fileName}:${lineNum}: expected "topic:", "when:" or "page N" in example, got "${line}"`);
       }
       if (indent === 6 && currentItem) {
         const read = readKey(line, lineNum, currentItem, [], false);
@@ -5850,6 +5911,7 @@ function checkStory(story, brand, fileName) {
     return entry;
   };
   whenEntry(story.when, "");
+  story.examples.forEach((ex, i) => whenEntry(ex.when, `example ${i + 1}: `));
   const persons = people && new Map(people.map((p) => [p.id, p]));
   const groupMap = groups && new Map(groups.map((g) => [g.id, g]));
   const workMap = works && new Map(works.map((w) => [w.id, w]));
@@ -6091,6 +6153,16 @@ function checkFiles(files) {
         }
       }
     });
+  }
+  const asking = purposes.filter((p) => p.palette === "strong");
+  if (brand && asking.length) {
+    const families = brand.colorFamilies?.families ?? [];
+    const lacking = families.filter((f) => f.season !== void 0 && !f.strong).map((f) => f.name);
+    for (const purpose of asking) {
+      const file = `${purpose.id}.purpose`;
+      if (!families.some((f) => f.strong)) warning(file, "palette: strong, but no color family of the .brand names a strong: pair");
+      else if (lacking.length) warning(file, `palette: strong, but ${lacking.length > 1 ? "families" : "family"} ${lacking.join(", ")} ${lacking.length > 1 ? "name" : "names"} no strong: pair`);
+    }
   }
   if (brand) errorsOf(`${brand.id}.brand`, checkBrand(brand, { time, people, groups, works }, `${brand.id}.brand`));
   for (const p of people) errorsOf(`${p.id}.person`, checkPerson(p, { groups, places }, `${p.id}.person`));

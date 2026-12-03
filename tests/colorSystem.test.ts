@@ -290,6 +290,34 @@ test('rejected pair names its owning family', () => {
   assertEq(out.themes!['Winter-1'], undefined, 'rejected pair emits no theme');
 });
 
+const withStrong = (line: string) => seasons('both').replace('    contrast: #193410\n', `    contrast: #193410\n    ${line}\n`);
+
+test('strong: names one of the family pairs', () => {
+  const out = parseBrandFile(withStrong('strong:   #193410 / #B6C7FC'), 't.brand');
+  assertEq(out.colorFamilies!.families[0].strong, 'Winter-2');
+  assertEq(out.colorFamilies!.families[1].strong, undefined);
+  assertEq(Object.keys(out.themes!).length, 28, 'no extra theme');
+});
+
+test('strong: the pair is written in its figure where that reads', () => {
+  const out = parseBrandFile(withStrong('strong:   #193410 / #B6C7FC'), 't.brand');
+  assertEq(out.themes!['Winter-2']['text-primary'], '#B6C7FC');
+  assertEq(out.themes!['Winter-2']['headline'], '#B6C7FC');
+  assertEq(out.themePairs!['Winter-2'].text, '#B6C7FC');
+});
+
+test('strong: that is no valid pair is ignored with a warning', () => {
+  const out = parseBrandFile(withStrong('strong: #B6C7FC / #193410'), 't.brand');
+  assertEq(out.colorFamilies!.families[0].strong, undefined);
+  assertEq((out.colorWarnings ?? []).some(w => /Winter: strong: .* not one of/.test(w)), true);
+});
+
+test('strong: needs two known colors, once', () => {
+  assertThrows(() => parseBrandFile(withStrong('strong: #193410'), 't.brand'), /ground \/ figure/, 'one color');
+  assertThrows(() => parseBrandFile(withStrong('strong: $nope / #B6C7FC'), 't.brand'), /not a known/, 'unknown ref');
+  assertThrows(() => parseBrandFile(withStrong('strong: #193410 / #B6C7FC\n    strong: #193410 / #B6C7FC'), 't.brand'), /twice/, 'twice');
+});
+
 test('guided passes with families and no grouped brand-colors', () => {
   assertEq(parseBrandFile(seasons('both'), 't.brand').colorMode, 'guided');
 });
@@ -317,7 +345,7 @@ test('family needs exactly one core', () => {
 
 test('unknown family key is rejected', () => {
   const src = `${HEADER}brand-colors\n  w: #FFFFFF\ncolor-families\n  family A\n    core: #000000\n    highlight: #111111\n`;
-  assertThrows(() => parseBrandFile(src, 't.brand'), /expected season \/ core \/ accent \/ contrast \/ signal \/ level \/ pairs/, 'bad role');
+  assertThrows(() => parseBrandFile(src, 't.brand'), /expected season \/ core \/ accent \/ contrast \/ strong \/ signal \/ level \/ pairs/, 'bad role');
 });
 
 test('invalid borrow is rejected', () => {

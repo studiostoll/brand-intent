@@ -2,6 +2,23 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.71 · 3 Dec 2026
+
+- **Brand.** A `typography` style takes `wrap: balance | none`: with `balance` the lines of a paragraph are of even length, in as many lines as without it. Default `none`.
+- **Brand.** `balance-shrink: N%`, `0%`–`15%`, lets a balanced style with autofit be set up to N % smaller, never below `autofit-min`, when that saves a line. Default `0%`.
+- **Purpose.** A slot's `override:` takes `wrap:` and `balance-shrink:`; the slot wins over its style.
+
+## v0.70.1 · 3 Dec 2026
+
+- **Brand.** The text of a family's `strong:` pair is its figure, not a derived text colour; below `color-rules.text` on the ground, the parser warns.
+- **Story.** An `example` takes `when:`, a `.time` window or season it fits; `checkStory` reports an unknown name.
+
+## v0.70 · 2 Dec 2026
+
+- **Brand.** A colour family takes `strong: ground / figure` (`#HEX` or `$ref`), its strong pair. It must be one of the family's valid `pairs`; otherwise it is ignored with a warning.
+- **Purpose.** `palette: strong` asks for the strong pair of the colour family in season, or of the family chosen for the page or story, also on a later page of a story.
+- **Tooling.** `checkFiles` warns when a purpose asks for `palette: strong` and no family, or a family with a `season:`, names one.
+
 ## v0.69.1 · 24 Nov 2026
 
 0.69.0 has the scrim keys; 0.69.1 adds the `brand-colors` comment fix.

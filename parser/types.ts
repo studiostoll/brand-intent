@@ -188,6 +188,8 @@ export interface ColorFamily {
   season?: string;
   colors: FamilyColor[];
   pairs: FamilyPair[];
+  /** Theme name of the family's strong pair (`strong:`), one of its valid `pairs`. A purpose asks for it with `palette: strong`. */
+  strong?: string;
 }
 
 export interface ColorFamilies {

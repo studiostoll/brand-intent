@@ -229,5 +229,14 @@ test('stories and fact files are checked, with the file as its own field', () =>
   assertEq(!!story && !story.message.startsWith(story.file), true, 'a story problem without its file prefix');
 });
 
+test('palette: strong needs families that name a strong pair', () => {
+  const file = `${purpose(base()).id}.purpose`;
+  assertEq(added(f => { purpose(f).palette = 'strong'; f.brand!.colorFamilies = undefined; }).filter(i => i.includes('strong')), [`warning ${file}: palette: strong, but no color family of the .brand names a strong: pair`]);
+  const family = (name: string, strong?: string) => ({ name, season: name.toLowerCase(), colors: [], pairs: [], ...(strong ? { strong } : {}) });
+  const system = (...families: ReturnType<typeof family>[]) => ({ order: 'cycle' as const, borrow: 'both' as const, distance: 1, shared: [], families });
+  assertEq(added(f => { purpose(f).palette = 'strong'; f.brand!.colorFamilies = system(family('Dawn', 'Dawn-1'), family('Dusk')); }).filter(i => i.includes('strong')), [`warning ${file}: palette: strong, but family Dusk names no strong: pair`]);
+  assertEq(added(f => { purpose(f).palette = 'strong'; f.brand!.colorFamilies = system(family('Dawn', 'Dawn-1')); }).filter(i => i.includes('strong')), []);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

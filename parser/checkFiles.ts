@@ -154,6 +154,18 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
     });
   }
 
+  // ── `palette: strong` needs a strong pair in every family that can be in season ──
+  const asking = purposes.filter(p => p.palette === 'strong');
+  if (brand && asking.length) {
+    const families = brand.colorFamilies?.families ?? [];
+    const lacking = families.filter(f => f.season !== undefined && !f.strong).map(f => f.name);
+    for (const purpose of asking) {
+      const file = `${purpose.id}.purpose`;
+      if (!families.some(f => f.strong)) warning(file, 'palette: strong, but no color family of the .brand names a strong: pair');
+      else if (lacking.length) warning(file, `palette: strong, but ${lacking.length > 1 ? 'families' : 'family'} ${lacking.join(', ')} ${lacking.length > 1 ? 'name' : 'names'} no strong: pair`);
+    }
+  }
+
   // ── The fact files, and what names them ────────────────────────────────────
   if (brand) errorsOf(`${brand.id}.brand`, checkBrand(brand, { time, people, groups, works }, `${brand.id}.brand`));
   for (const p of people) errorsOf(`${p.id}.person`, checkPerson(p, { groups, places }, `${p.id}.person`));

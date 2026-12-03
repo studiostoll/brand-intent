@@ -22,6 +22,7 @@
     { "include": "#color-families-property" },
     { "include": "#family-header" },
     { "include": "#family-season" },
+    { "include": "#family-strong" },
     { "include": "#family-role" },
     { "include": "#family-pairs-keyword" },
     { "include": "#color-mode-enum" },
@@ -210,6 +211,18 @@
         "2": { "name": "support.type.property-name.brand-intent-brand" },
         "3": { "name": "punctuation.separator.key-value.brand-intent-brand" },
         "4": { "name": "entity.name.type.brand-intent-brand" }
+      }
+    },
+    "family-strong": {
+      "comment": "Family strong pair: strong: ground / figure (hex or $ref)",
+      "match": "^(\\s{4,})(strong)(:\\s*)(#[0-9A-Fa-f]{3,6}|\\$[\\w-]+(?:\\.\\d+)?)(\\s*/\\s*)(#[0-9A-Fa-f]{3,6}|\\$[\\w-]+(?:\\.\\d+)?)(\\s+#\\s.*)?\\s*$",
+      "captures": {
+        "2": { "name": "support.type.property-name.brand-intent-brand" },
+        "3": { "name": "punctuation.separator.key-value.brand-intent-brand" },
+        "4": { "name": "constant.other.color.rgb-value.brand-intent-brand" },
+        "5": { "name": "punctuation.separator.key-value.brand-intent-brand" },
+        "6": { "name": "constant.other.color.rgb-value.brand-intent-brand" },
+        "7": { "name": "comment.line.number-sign.brand-intent-brand" }
       }
     },
     "family-pairs-keyword": {
@@ -424,7 +437,7 @@
     },
     "typography-value": {
       "comment": "Indented typography block properties; font ref colored teal as a cross-reference",
-      "match": "^(\\s{2,})(font)(:\\s*)(\\$[\\w]+)|^(\\s{2,})(weight|strong|size|opsz|lineHeight|letterSpacing|autofit-min|autofit-max|cap)(:\\s*)(\\S+)|^(\\s{2,})(italic|uppercase)\\s*$|^(\\s{2,})(trim)(:\\s*)(cap|none)\\s*$|^(\\s{2,})(label|group)(:\\s*)([^#]+)",
+      "match": "^(\\s{2,})(font)(:\\s*)(\\$[\\w]+)|^(\\s{2,})(weight|strong|size|opsz|lineHeight|letterSpacing|autofit-min|autofit-max|cap)(:\\s*)(\\S+)|^(\\s{2,})(italic|uppercase)\\s*$|^(\\s{2,})(trim|wrap|balance-shrink)(:\\s*)(cap|balance|none|\\d+(?:\\.\\d+)?%)\\s*$|^(\\s{2,})(label|group)(:\\s*)([^#]+)",
       "captures": {
         "2": { "name": "support.type.property-name.brand-intent-brand" },
         "3": { "name": "punctuation.separator.key-value.brand-intent-brand" },
