@@ -1169,6 +1169,11 @@ function splitLabelledItem(text) {
 var FINISH_BLENDS = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"];
 var TEXT_TRIMS = ["cap", "none"];
 var TEXT_WRAPS = ["balance", "none"];
+function parseBalanceShrink(value) {
+  const m = /^(\d+(?:\.\d+)?)%$/.exec(value);
+  const n = m ? Number(m[1]) : NaN;
+  return n <= 15 ? n : void 0;
+}
 var GROUP_KEYWORDS = /* @__PURE__ */ new Set(["primary", "secondary", "accent", "neutral"]);
 var NEUTRAL_ROLES = /* @__PURE__ */ new Set(["light", "subtle", "mid", "muted", "dark"]);
 var STATE_KEYS = /* @__PURE__ */ new Set(["problem", "warning", "success", "info", "inactive"]);
@@ -1664,6 +1669,7 @@ function parseBrandFile(content, fileName) {
           const value2 = trimmed.slice(colonIdx2 + 1).trim();
           if (key2 === "trim" && !TEXT_TRIMS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap or none, got "${value2}"`);
           if (key2 === "wrap" && !TEXT_WRAPS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value2}"`);
+          if (key2 === "balance-shrink" && parseBalanceShrink(value2) === void 0) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" balance-shrink: must be a percentage from 0% to 15%, got "${value2}"`);
           typographiesRaw[currentTypographyName][key2] = value2;
         } else if (trimmed === "italic" || trimmed === "uppercase") {
           typographiesRaw[currentTypographyName][trimmed] = "true";
@@ -2665,6 +2671,8 @@ background ${id}
       if (raw["autofit-max"] !== void 0) def.autofitMax = parseFloat(raw["autofit-max"]);
       if (raw["trim"] === "cap") def.trim = "cap";
       if (raw["wrap"] === "balance") def.wrap = "balance";
+      const balanceShrink = parseBalanceShrink(raw["balance-shrink"] ?? "");
+      if (balanceShrink) def.balanceShrink = balanceShrink;
       typographies[name] = def;
     }
     result.typographies = typographies;
@@ -3698,6 +3706,13 @@ ${text}` : text;
           const v = prop.slice(5).trim();
           if (v !== "balance" && v !== "none") throw new Error(`${fileName}:${lineNum}: invalid wrap "${v}" \u2014 expected balance or none`);
           currentSlot.typographyOverrides.wrap = v;
+          continue;
+        }
+        if (prop.startsWith("balance-shrink:")) {
+          const v = prop.slice(15).trim();
+          const n = parseBalanceShrink(v);
+          if (n === void 0) throw new Error(`${fileName}:${lineNum}: invalid balance-shrink "${v}" \u2014 expected a percentage from 0% to 15%`);
+          currentSlot.typographyOverrides.balanceShrink = n;
           continue;
         }
         if (prop.startsWith("textAlign:")) {

@@ -382,6 +382,8 @@ export interface ParsedTypographyDef {
   trim?: TextTrim;
   /** `balance`: a paragraph's lines are of even length, in as few lines as it takes anyway. Absent: `none`, each line is filled. */
   wrap?: TextWrap;
+  /** With `wrap: balance` and autofit: how much smaller, in percent, the text may be set to save a line. Absent: 0. */
+  balanceShrink?: number;
 }
 
 /** How a text box is trimmed vertically: `cap` to cap height and baseline, `none` not at all. */
@@ -391,6 +393,13 @@ export const TEXT_TRIMS: readonly TextTrim[] = ['cap', 'none'];
 /** How a paragraph breaks into lines: `balance` evens their lengths, `none` fills each line. */
 export type TextWrap = 'balance' | 'none';
 export const TEXT_WRAPS: readonly TextWrap[] = ['balance', 'none'];
+
+/** `balance-shrink:` as a number of percent, 0 to 15; undefined for any other value. */
+export function parseBalanceShrink(value: string): number | undefined {
+  const m = /^(\d+(?:\.\d+)?)%$/.exec(value);
+  const n = m ? Number(m[1]) : NaN;
+  return n <= 15 ? n : undefined;
+}
 
 export interface ParsedDividerDef {
   /** Line thickness in cqmin */
@@ -997,6 +1006,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
           const value = trimmed.slice(colonIdx + 1).trim();
           if (key === 'trim' && !(TEXT_TRIMS as readonly string[]).includes(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap or none, got "${value}"`);
           if (key === 'wrap' && !(TEXT_WRAPS as readonly string[]).includes(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value}"`);
+          if (key === 'balance-shrink' && parseBalanceShrink(value) === undefined) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" balance-shrink: must be a percentage from 0% to 15%, got "${value}"`);
           typographiesRaw[currentTypographyName][key] = value;
         } else if (trimmed === 'italic' || trimmed === 'uppercase') {
           // Bare flag — presence means true
@@ -2130,6 +2140,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       if (raw['autofit-max'] !== undefined) def.autofitMax = parseFloat(raw['autofit-max']);
       if (raw['trim'] === 'cap') def.trim = 'cap';
       if (raw['wrap'] === 'balance') def.wrap = 'balance';
+      const balanceShrink = parseBalanceShrink(raw['balance-shrink'] ?? '');
+      if (balanceShrink) def.balanceShrink = balanceShrink;
       typographies[name] = def;
     }
     result.typographies = typographies;

@@ -181,7 +181,7 @@
           }
         },
         {
-          "match": "^\\s{4,}(trim)(:)\\s+(cap|none)\\s*$|^\\s{4,}(wrap)(:)\\s+(balance|none)\\s*$",
+          "match": "^\\s{4,}(trim)(:)\\s+(cap|none)\\s*$|^\\s{4,}(wrap|balance-shrink)(:)\\s+(balance|none|\\d+(?:\\.\\d+)?%)\\s*$",
           "captures": {
             "4": { "name": "support.type.property-name.brand-intent-purpose" },
             "5": { "name": "punctuation.separator.brand-intent-purpose" },

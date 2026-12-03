@@ -885,6 +885,7 @@ font primary
 | `uppercase` | flag | No | Enable uppercase transform |
 | `trim:` | `cap` \| `none` | No | Vertical trim of the text box, see [Vertical trim](#vertical-trim). Default: `none` (since v0.66) |
 | `wrap:` | `balance` \| `none` | No | How the text breaks into lines, see [Balanced lines](#balanced-lines). Default: `none` (since v0.71) |
+| `balance-shrink:` | percentage | No | With `wrap: balance` and autofit, how much smaller the text may be set to save a line, `0%`–`15%`, see [Balanced lines](#balanced-lines). Default: `0%` (since v0.71) |
 
 #### Vertical trim
 
@@ -914,13 +915,15 @@ typography headline
   size:       8
   lineHeight: 1.1
   wrap:       balance
+  autofit-min:    5
+  balance-shrink: 5%
 ```
 
 A balanced paragraph has the number of lines it has with `wrap: none` at the same size: it is set in the narrowest width that still gives that number, so nothing gets taller. A line break written in the text stays, and each paragraph between such breaks is balanced on its own. The text box keeps its width and position; only the lines inside it get shorter, aligned as before (a left-aligned text starts where it started, a centred one stays centred). Balancing never breaks inside a word and never adds a hyphenated break: where the narrower width could only be reached that way, the paragraph stays wider. Justified text (`textAlign: justify`) fills its width and ignores the key.
 
-Narrowing alone can't help where a word misses its line by a little and takes a line of its own. So a balanced slot with autofit may also be set up to 5 % smaller, never below `autofit-min`, when that sets its text in fewer lines; implementations take the largest such size. A size someone set by hand stays.
+Narrowing alone can't help where a word misses its line by a little and takes a line of its own. With `balance-shrink: N%` a balanced slot with autofit may also be set up to N % smaller, never below `autofit-min`, when that sets its text in fewer lines; implementations take the largest such size. A size someone set by hand stays. Without the key (`0%`), balancing only narrows and the size stays. The value is a percentage from `0%` to `15%`; any other value is an error. The key does nothing without `wrap: balance` or without autofit.
 
-`wrap:` is a property of the style, so a slot can change it in its `override:` (`wrap: none` turns a style's `balance` off for one slot). An unknown value is an error.
+`wrap:` and `balance-shrink:` are properties of the style, so a slot can change them in its `override:` (`wrap: none` turns a style's `balance` off for one slot, `balance-shrink: 0%` its shrinking); the slot wins. An unknown `wrap:` value is an error.
 
 ### `spacing:` Block
 
@@ -1421,7 +1424,7 @@ On a `.story` page the same slot can take the place's facts: `Hours: {week-hours
 
 #### `override:` Sub-Block (4-space indent)
 
-Any typography property can be overridden: `weight`, `size`, `opsz`, `lineHeight`, `letterSpacing`, `italic`, `uppercase`, `autofit-min`, `autofit-max`, `autofit: none`, `textAlign`, `hyphenate`, `trim`, `wrap`.
+Any typography property can be overridden: `weight`, `size`, `opsz`, `lineHeight`, `letterSpacing`, `italic`, `uppercase`, `autofit-min`, `autofit-max`, `autofit: none`, `textAlign`, `hyphenate`, `trim`, `wrap`, `balance-shrink`.
 
 `hyphenate` sets how a slot may hyphenate (German syllables):
 

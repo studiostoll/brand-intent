@@ -11,7 +11,7 @@ import type { IconRef } from './icons';
 import { SAMPLE_WINDOW_MARKER } from './dateWindows';
 import { timeEntryNames, type ParsedTime } from './timeParser';
 import type { ParsedWork } from './workParser';
-import type { TextTrim, TextWrap } from './brandParser';
+import { parseBalanceShrink, type TextTrim, type TextWrap } from './brandParser';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -167,6 +167,8 @@ export interface ParsedPurposeSlot {
     trim: TextTrim;
     /** The typography's `wrap:`, per slot; `none` turns a style's `balance` off. */
     wrap: TextWrap;
+    /** The typography's `balance-shrink:` in percent, per slot; 0 turns a style's off. */
+    balanceShrink: number;
   }>;
 }
 
@@ -664,6 +666,13 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
           const v = prop.slice(5).trim();
           if (v !== 'balance' && v !== 'none') throw new Error(`${fileName}:${lineNum}: invalid wrap "${v}" — expected balance or none`);
           currentSlot.typographyOverrides.wrap = v;
+          continue;
+        }
+        if (prop.startsWith('balance-shrink:')) {
+          const v = prop.slice(15).trim();
+          const n = parseBalanceShrink(v);
+          if (n === undefined) throw new Error(`${fileName}:${lineNum}: invalid balance-shrink "${v}" — expected a percentage from 0% to 15%`);
+          currentSlot.typographyOverrides.balanceShrink = n;
           continue;
         }
         if (prop.startsWith('textAlign:')) {

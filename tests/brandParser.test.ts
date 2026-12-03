@@ -878,6 +878,20 @@ test('typography trim: cap, none or absent; anything else is an error', () => {
   assertEq(said, 'test.brand:9: typography "headline" trim: must be cap or none, got "baseline"', 'unknown');
 });
 
+test('typography balance-shrink: a percentage from 0% to 15%; anything else is an error', () => {
+  const typo = (line: string) => parseBrandFile(`${HEADER}typography headline\n  weight: 700\n  size: 8\n  lineHeight: 1.1\n${line}`, 'test.brand').typographies?.headline;
+  assertEq(typo('  balance-shrink: 5%\n')?.balanceShrink, 5, '5%');
+  assertEq(typo('  balance-shrink: 2.5%\n')?.balanceShrink, 2.5, 'a fraction');
+  assertEq(typo('  balance-shrink: 15%\n')?.balanceShrink, 15, 'the most');
+  assertEq(typo('  balance-shrink: 0%\n')?.balanceShrink, undefined, '0% is the default');
+  assertEq(typo('')?.balanceShrink, undefined, 'absent');
+  for (const bad of ['16%', '5', '-5%', 'some']) {
+    let said = '';
+    try { typo(`  balance-shrink: ${bad}\n`); } catch (e) { said = (e as Error).message; }
+    assertEq(said, `test.brand:9: typography "headline" balance-shrink: must be a percentage from 0% to 15%, got "${bad}"`, bad);
+  }
+});
+
 test('typography wrap: balance, none or absent; anything else is an error', () => {
   const typo = (line: string) => parseBrandFile(`${HEADER}typography headline\n  weight: 700\n  size: 8\n  lineHeight: 1.1\n${line}`, 'test.brand').typographies?.headline;
   assertEq(typo('  wrap: balance\n')?.wrap, 'balance', 'balance');
