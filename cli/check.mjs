@@ -1171,7 +1171,11 @@ function parseLineHeight(value) {
   const m = value.trim().match(/^(\d+(?:\.\d+)?)(%?)$/);
   return m ? m[2] ? parseFloat(m[1]) / 100 : parseFloat(m[1]) : NaN;
 }
-var TEXT_TRIMS = ["cap", "none"];
+var TEXT_TRIMS = ["cap", "side", "cap side", "none"];
+function parseTextTrim(value) {
+  const v = value.trim().replace(/\s+/g, " ");
+  return TEXT_TRIMS.includes(v) ? v : void 0;
+}
 var TEXT_WRAPS = ["balance", "none"];
 function parseBalanceShrink(value) {
   const m = /^(\d+(?:\.\d+)?)%$/.exec(value);
@@ -1675,7 +1679,7 @@ function parseBrandFile(content, fileName) {
         if (colonIdx2 !== -1) {
           const key2 = trimmed.slice(0, colonIdx2).trim();
           const value2 = trimmed.slice(colonIdx2 + 1).replace(/\s+#.*$/, "").trim();
-          if (key2 === "trim" && !TEXT_TRIMS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap or none, got "${value2}"`);
+          if (key2 === "trim" && !parseTextTrim(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap, side, cap side or none, got "${value2}"`);
           if (key2 === "wrap" && !TEXT_WRAPS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value2}"`);
           if (key2 === "balance-shrink" && parseBalanceShrink(value2) === void 0) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" balance-shrink: must be a percentage from 0% to 15%, got "${value2}"`);
           typographiesRaw[currentTypographyName][key2] = value2;
@@ -2716,7 +2720,8 @@ background ${id}
         if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}: typography "${name}": cap is the height of the capitals in x (e.g. "2x"), got "${raw["cap"]}"`);
         def.cap = parseFloat(m[1]);
       }
-      if (raw["trim"] === "cap") def.trim = "cap";
+      const trim = parseTextTrim(raw["trim"] ?? "");
+      if (trim && trim !== "none") def.trim = trim;
       if (raw["label"] !== void 0) {
         if (!raw["label"]) throw new Error(`${fileName}: typography "${name}": label: names the style, got nothing`);
         def.label = raw["label"];
@@ -3928,8 +3933,8 @@ ${text}` : text;
           continue;
         }
         if (prop.startsWith("trim:")) {
-          const v = prop.slice(5).trim();
-          if (v !== "cap" && v !== "none") throw new Error(`${fileName}:${lineNum}: invalid trim "${v}" \u2014 expected cap or none`);
+          const raw2 = prop.slice(5).trim(), v = parseTextTrim(raw2);
+          if (!v) throw new Error(`${fileName}:${lineNum}: invalid trim "${raw2}" \u2014 expected cap, side, cap side or none`);
           currentSlot.typographyOverrides.trim = v;
           continue;
         }

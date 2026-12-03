@@ -11,7 +11,7 @@ import type { IconRef } from './icons';
 import { SAMPLE_WINDOW_MARKER } from './dateWindows';
 import { timeEntryNames, type ParsedTime } from './timeParser';
 import type { ParsedWork } from './workParser';
-import { parseBalanceShrink, parseLineHeight, type TextTrim, type TextWrap } from './brandParser';
+import { parseBalanceShrink, parseLineHeight, parseTextTrim, type TextTrim, type TextWrap } from './brandParser';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -185,7 +185,7 @@ export interface ParsedPurposeSlot {
     textAlign: 'left' | 'center' | 'right' | 'justify';
     /** true = hyphenate freely (body text); 'fit' = only when a word doesn't fit at autofit-min. */
     hyphenate: boolean | 'fit';
-    /** The typography's `trim:`, per slot; `none` turns a style's `cap` off. */
+    /** The typography's `trim:`, per slot; the slot's value replaces the style's, `none` turns it off. */
     trim: TextTrim;
     /** The typography's `wrap:`, per slot; `none` turns a style's `balance` off. */
     wrap: TextWrap;
@@ -729,8 +729,8 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
           continue;
         }
         if (prop.startsWith('trim:')) {
-          const v = prop.slice(5).trim();
-          if (v !== 'cap' && v !== 'none') throw new Error(`${fileName}:${lineNum}: invalid trim "${v}" — expected cap or none`);
+          const raw = prop.slice(5).trim(), v = parseTextTrim(raw);
+          if (!v) throw new Error(`${fileName}:${lineNum}: invalid trim "${raw}" — expected cap, side, cap side or none`);
           currentSlot.typographyOverrides.trim = v;
           continue;
         }

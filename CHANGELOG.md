@@ -2,6 +2,11 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.72 · 3 Dec 2026
+
+- **Brand.** `trim:` in a `typography` style also takes `side` and `cap side`: with `side` a left-aligned line stands with the ink of its first glyph on the edge, a right-aligned one with the ink of its last, measured per line; a centred line stays.
+- **Purpose.** A slot's `override: trim:` takes the same values; it replaces the style's whole value.
+
 ## v0.71 · 3 Dec 2026
 
 - **Brand.** A `typography` style takes `wrap: balance | none`: with `balance` the lines of a paragraph are of even length, in as many lines as without it. Default `none`.

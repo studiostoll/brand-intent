@@ -976,14 +976,17 @@ test('a page has one finish: two finishes may not cover one theme', () => {
 
 // ── Summary ──────────────────────────────────────────────────────────────────
 
-test('typography trim: cap, none or absent; anything else is an error', () => {
+test('typography trim: cap, side, cap side, none or absent; anything else is an error', () => {
   const typo = (line: string) => parseBrandFile(`${HEADER}typography headline\n  weight: 700\n  size: 8\n  lineHeight: 1.1\n${line}`, 'test.brand').typographies?.headline;
   assertEq(typo('  trim: cap\n')?.trim, 'cap', 'cap');
+  assertEq(typo('  trim: side\n')?.trim, 'side', 'side');
+  assertEq(typo('  trim: cap side\n')?.trim, 'cap side', 'both');
+  assertEq(typo('  trim:   cap   side\n')?.trim, 'cap side', 'spaces');
   assertEq(typo('  trim: none\n')?.trim, undefined, 'none is the default');
   assertEq(typo('')?.trim, undefined, 'absent');
   let said = '';
   try { typo('  trim: baseline\n'); } catch (e) { said = (e as Error).message; }
-  assertEq(said, 'test.brand:9: typography "headline" trim: must be cap or none, got "baseline"', 'unknown');
+  assertEq(said, 'test.brand:9: typography "headline" trim: must be cap, side, cap side or none, got "baseline"', 'unknown');
 });
 
 test('typography balance-shrink: a percentage from 0% to 15%; anything else is an error', () => {
