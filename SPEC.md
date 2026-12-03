@@ -576,7 +576,7 @@ color-families
 - Values are `#HEX`, optionally followed by a display name, or a `$ref` (`$ref.step`) to a color declared elsewhere. Unnamed colors get `{family}-{role}`, accents numbered (`winter-accent-2`). Use `$ref` when families share a color: declare it once in `brand-colors`, reference it in each family.
 - `season: NAME` (optional) — the [`.time`](#time-time) season this family is for. A family is in season when its season is; apps pick it then (`familyIndexForDate`), e.g. as the default family or for a seasonal app icon. Each season is named by at most one family. `checkBrand` reports a season the `.time` doesn't declare.
 - Families without `season:` next to seasonal ones are **hand-picked contexts** (e.g. a plain context with only the logo color): never in season, off the borrow cycle (they don't borrow and aren't borrowed from). Apps offer them by hand, per page or purpose.
-- `strong: ground / figure` (optional, v0.70) — the family's strong pair, `#HEX` or `$ref` values. It must be one of the family's valid `pairs`; otherwise it is ignored with a warning. A purpose asks for it with [`palette: strong`](#palette-field).
+- `strong: ground / figure` (optional, v0.70) — the family's strong pair, `#HEX` or `$ref` values. It must be one of the family's valid `pairs`; otherwise it is ignored with a warning. A purpose asks for it with [`palette: strong`](#palette-field). The strong pair is set in its two colors: its pair theme's text is the figure (v0.70.1), not a derived text color; where that misses `color-rules.text`, the parser warns.
 - `signal: VALUE / VALUE` and `level NAME` overrides: see `levels` below.
 - All inline family colors join the flat `brandColors` projection (name lowercased, spaces → hyphens), so themes can reference them. A name colliding with an existing brand color is a hard error. `$ref` colors are already there and don't join again.
 
@@ -1943,6 +1943,7 @@ example
 | Key | Indent | Description |
 |-----|--------|-------------|
 | `topic:` | 2 | Story topic for this example |
+| `when:` | 2 | Name of a [`.time`](#time-time) window or season (v0.70.1). The example is only picked [in season](#when-in-season): for a new story and for each date it is posted on; all of them when none is |
 | `page N` | 2 | Texts for page N (1-based) |
 | `topic:` | 4 | Page topic for page N |
 | `photo:` | 4 | One photo id from the `.brand` that belongs to this example's texts (the coffee bag its name is about). It overrides the page's `photo:` while the story is filled from this example |

@@ -2412,8 +2412,18 @@ background ${id}
           return hex;
         });
         const pair = family.pairs.find((p) => p.theme && p.ground === ground && p.figure === figure);
-        if (pair) family.strong = pair.theme;
-        else colorWarnings.push(`${family.name}: strong: ${value} is not one of the family's valid pairs \u2014 ignored`);
+        if (pair) {
+          family.strong = pair.theme;
+          const ratio = contrastRatio(ground, figure);
+          themes[pair.theme] = derivePairSlots(ground, figure, figure);
+          themePairs[pair.theme] = { ...themePairs[pair.theme], text: figure };
+          const stale = colorWarnings.findIndex((w) => w.startsWith(`${pair.theme}: no text color`));
+          if (stale >= 0) colorWarnings.splice(stale, 1);
+          pair.text = figure;
+          pair.textRatio = ratio;
+          pair.textPasses = ratio >= rules.text;
+          if (!pair.textPasses) colorWarnings.push(`${pair.theme}: strong pair text ${figure} on ${ground} is ${ratio.toFixed(2)}:1, below ${rules.text}:1`);
+        } else colorWarnings.push(`${family.name}: strong: ${value} is not one of the family's valid pairs \u2014 ignored`);
       }
     });
   }
@@ -5124,6 +5134,13 @@ function parseStoryFile(content, fileName) {
           examplePageLines.set(currentExamplePage, lineNum);
           continue;
         }
+        if (line.startsWith("when:")) {
+          const value = line.slice(5).trim();
+          if (!ID.test(value)) throw new Error(`${fileName}:${lineNum}: invalid when "${value}" (expected the name of one .time window or season)`);
+          if (currentExample.when) throw new Error(`${fileName}:${lineNum}: duplicate "when" in example`);
+          currentExample.when = value;
+          continue;
+        }
         if (line.startsWith("topic:")) {
           const value = line.slice(6).trim();
           if (!value) throw new Error(`${fileName}:${lineNum}: empty topic`);
@@ -5131,7 +5148,7 @@ function parseStoryFile(content, fileName) {
           currentExample.topic = value;
           continue;
         }
-        throw new Error(`${fileName}:${lineNum}: expected "topic:" or "page N" in example, got "${line}"`);
+        throw new Error(`${fileName}:${lineNum}: expected "topic:", "when:" or "page N" in example, got "${line}"`);
       }
       if (indent === 4 && currentExamplePage) {
         const read = readKey(line, lineNum, currentExamplePage, ["photo"], false);
@@ -5335,6 +5352,7 @@ function checkStory(story, brand, fileName) {
     return entry;
   };
   whenEntry(story.when, "");
+  story.examples.forEach((ex, i) => whenEntry(ex.when, `example ${i + 1}: `));
   const persons = people && new Map(people.map((p) => [p.id, p]));
   const groupMap = groups && new Map(groups.map((g) => [g.id, g]));
   const workMap = works && new Map(works.map((w) => [w.id, w]));

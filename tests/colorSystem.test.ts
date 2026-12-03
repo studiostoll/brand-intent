@@ -299,6 +299,13 @@ test('strong: names one of the family pairs', () => {
   assertEq(Object.keys(out.themes!).length, 28, 'no extra theme');
 });
 
+test('strong: the pair is written in its figure where that reads', () => {
+  const out = parseBrandFile(withStrong('strong:   #193410 / #B6C7FC'), 't.brand');
+  assertEq(out.themes!['Winter-2']['text-primary'], '#B6C7FC');
+  assertEq(out.themes!['Winter-2']['headline'], '#B6C7FC');
+  assertEq(out.themePairs!['Winter-2'].text, '#B6C7FC');
+});
+
 test('strong: that is no valid pair is ignored with a warning', () => {
   const out = parseBrandFile(withStrong('strong: #B6C7FC / #193410'), 't.brand');
   assertEq(out.colorFamilies!.families[0].strong, undefined);

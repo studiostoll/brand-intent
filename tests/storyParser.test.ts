@@ -346,6 +346,13 @@ test('when: names the .time entry the story fits', () => {
   assertEq(checkStory(s, BRAND, 's.story'), [], 'not checked when unknown');
 });
 
+test('an example may name its season with when:', () => {
+  const s = parse('page\n  purpose: notice\nexample\n  when: christmas\n  page 1\n    topic: A\nexample\n  page 1\n    topic: B\n');
+  assertEq(s.examples.map(e => e.when), ['christmas', undefined], 'parsed');
+  assertThrows(() => parse('page\n  purpose: notice\nexample\n  when: Not A Name\n  page 1\n    topic: A\n'), 'invalid when');
+  assertEq(checkStory(s, { ...BRAND, time: NO_TIME }, 's.story').filter(m => m.includes('when')), ['s.story: example 1: when "christmas" is not in the .time'], 'unknown');
+});
+
 test('a page has no when: since v0.44; an occasion is a work', () => {
   assertThrows(() => parse('page\n  purpose: notice\n  when: tasting\n'), 'when: is not a page key');
 });

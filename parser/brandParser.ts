@@ -1849,7 +1849,19 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
           return hex;
         });
         const pair = family.pairs.find(p => p.theme && p.ground === ground && p.figure === figure);
-        if (pair) family.strong = pair.theme;
+        if (pair) {
+          family.strong = pair.theme;
+          // The strong pair is set in its two colors: its text is the figure, also where that misses the text rule.
+          const ratio = contrastRatio(ground, figure);
+          themes[pair.theme!] = derivePairSlots(ground, figure, figure);
+          themePairs[pair.theme!] = { ...themePairs[pair.theme!], text: figure };
+          const stale = colorWarnings.findIndex(w => w.startsWith(`${pair.theme}: no text color`));
+          if (stale >= 0) colorWarnings.splice(stale, 1);
+          pair.text = figure;
+          pair.textRatio = ratio;
+          pair.textPasses = ratio >= rules.text;
+          if (!pair.textPasses) colorWarnings.push(`${pair.theme}: strong pair text ${figure} on ${ground} is ${ratio.toFixed(2)}:1, below ${rules.text}:1`);
+        }
         else colorWarnings.push(`${family.name}: strong: ${value} is not one of the family's valid pairs — ignored`);
       }
     });

@@ -178,6 +178,8 @@ export interface ParsedStoryPage {
 /** One `example` block: texts for the open slots of several pages, about one story topic. */
 export interface ParsedStoryExample {
   topic?: string;
+  /** `when:`: the `.time` window or season this example fits; implementations pick it only then. */
+  when?: string;
   pages: ParsedStoryExamplePage[];
 }
 
@@ -455,6 +457,13 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
           examplePageLines.set(currentExamplePage, lineNum);
           continue;
         }
+        if (line.startsWith('when:')) {
+          const value = line.slice(5).trim();
+          if (!ID.test(value)) throw new Error(`${fileName}:${lineNum}: invalid when "${value}" (expected the name of one .time window or season)`);
+          if (currentExample.when) throw new Error(`${fileName}:${lineNum}: duplicate "when" in example`);
+          currentExample.when = value;
+          continue;
+        }
         if (line.startsWith('topic:')) {
           const value = line.slice(6).trim();
           if (!value) throw new Error(`${fileName}:${lineNum}: empty topic`);
@@ -462,7 +471,7 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
           currentExample.topic = value;
           continue;
         }
-        throw new Error(`${fileName}:${lineNum}: expected "topic:" or "page N" in example, got "${line}"`);
+        throw new Error(`${fileName}:${lineNum}: expected "topic:", "when:" or "page N" in example, got "${line}"`);
       }
       if (indent === 4 && currentExamplePage) {
         const read = readKey(line, lineNum, currentExamplePage, ['photo'], false);
@@ -734,6 +743,7 @@ export function checkStory(
     return entry;
   };
   whenEntry(story.when, '');
+  story.examples.forEach((ex, i) => whenEntry(ex.when, `example ${i + 1}: `));
   const persons = people && new Map(people.map(p => [p.id, p]));
   const groupMap = groups && new Map(groups.map(g => [g.id, g]));
   const workMap = works && new Map(works.map(w => [w.id, w]));

@@ -2,6 +2,11 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.70.1 · 3 Dec 2026
+
+- **Brand.** The text of a family's `strong:` pair is its figure, not a derived text colour; below `color-rules.text` on the ground, the parser warns.
+- **Story.** An `example` takes `when:`, a `.time` window or season it fits; `checkStory` reports an unknown name.
+
 ## v0.70 · 2 Dec 2026
 
 - **Brand.** A colour family takes `strong: ground / figure` (`#HEX` or `$ref`), its strong pair. It must be one of the family's valid `pairs`; otherwise it is ignored with a warning.
