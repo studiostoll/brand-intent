@@ -878,6 +878,16 @@ test('typography trim: cap, none or absent; anything else is an error', () => {
   assertEq(said, 'test.brand:9: typography "headline" trim: must be cap or none, got "baseline"', 'unknown');
 });
 
+test('typography wrap: balance, none or absent; anything else is an error', () => {
+  const typo = (line: string) => parseBrandFile(`${HEADER}typography headline\n  weight: 700\n  size: 8\n  lineHeight: 1.1\n${line}`, 'test.brand').typographies?.headline;
+  assertEq(typo('  wrap: balance\n')?.wrap, 'balance', 'balance');
+  assertEq(typo('  wrap: none\n')?.wrap, undefined, 'none is the default');
+  assertEq(typo('')?.wrap, undefined, 'absent');
+  let said = '';
+  try { typo('  wrap: pretty\n'); } catch (e) { said = (e as Error).message; }
+  assertEq(said, 'test.brand:9: typography "headline" wrap: must be balance or none, got "pretty"', 'unknown');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) {
   console.log('\nFailures:');

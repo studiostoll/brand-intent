@@ -884,6 +884,7 @@ font primary
 | `italic` | flag | No | Enable italic |
 | `uppercase` | flag | No | Enable uppercase transform |
 | `trim:` | `cap` \| `none` | No | Vertical trim of the text box, see [Vertical trim](#vertical-trim). Default: `none` (since v0.66) |
+| `wrap:` | `balance` \| `none` | No | How the text breaks into lines, see [Balanced lines](#balanced-lines). Default: `none` (since v0.71) |
 
 #### Vertical trim
 
@@ -902,6 +903,22 @@ Every distance then measures to the trimmed box: a `spacer-TOKEN` between two sl
 Descenders (g, p, y) hang below a trimmed box, and accents on capitals (É, Å) above it. The box doesn't make room for them, and the safe area must still hold them: a trimmed text whose last baseline sits on the safe area's bottom line (`flow: bottom` without a distance) puts its descenders outside the safe area. A composition that sets trimmed text on an edge gives it a distance at least as deep as the descenders, `flow: bottom s` rather than `flow: bottom`.
 
 `trim:` is a property of the style, so a slot can change it in its `override:` (`trim: none` turns a style's `cap` off for one slot). An unknown value is an error.
+
+#### Balanced lines
+
+With `wrap: none` each line takes as many words as fit, so a headline can end on a single short word under long lines. With `wrap: balance` the lines of a paragraph are of even length.
+
+```yaml
+typography headline
+  weight:     700
+  size:       8
+  lineHeight: 1.1
+  wrap:       balance
+```
+
+A balanced paragraph has the number of lines it has with `wrap: none`: it is set in the narrowest width that still gives that number, so nothing gets taller. A line break written in the text stays, and each paragraph between such breaks is balanced on its own. The text box keeps its width and position; only the lines inside it get shorter, aligned as before (a left-aligned text starts where it started, a centred one stays centred). Balancing never breaks inside a word and never adds a hyphenated break: where the narrower width could only be reached that way, the paragraph stays wider. Justified text (`textAlign: justify`) fills its width and ignores the key.
+
+`wrap:` is a property of the style, so a slot can change it in its `override:` (`wrap: none` turns a style's `balance` off for one slot). An unknown value is an error.
 
 ### `spacing:` Block
 
@@ -1402,7 +1419,7 @@ On a `.story` page the same slot can take the place's facts: `Hours: {week-hours
 
 #### `override:` Sub-Block (4-space indent)
 
-Any typography property can be overridden: `weight`, `size`, `opsz`, `lineHeight`, `letterSpacing`, `italic`, `uppercase`, `autofit-min`, `autofit-max`, `autofit: none`, `textAlign`, `hyphenate`, `trim`.
+Any typography property can be overridden: `weight`, `size`, `opsz`, `lineHeight`, `letterSpacing`, `italic`, `uppercase`, `autofit-min`, `autofit-max`, `autofit: none`, `textAlign`, `hyphenate`, `trim`, `wrap`.
 
 `hyphenate` sets how a slot may hyphenate (German syllables):
 

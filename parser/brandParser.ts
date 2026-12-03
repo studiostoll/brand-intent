@@ -380,11 +380,17 @@ export interface ParsedTypographyDef {
   autofitMax?: number;
   /** `cap`: the text box runs from the first line's cap height to the last line's baseline. Absent: `none`, the full line boxes. */
   trim?: TextTrim;
+  /** `balance`: a paragraph's lines are of even length, in as few lines as it takes anyway. Absent: `none`, each line is filled. */
+  wrap?: TextWrap;
 }
 
 /** How a text box is trimmed vertically: `cap` to cap height and baseline, `none` not at all. */
 export type TextTrim = 'cap' | 'none';
 export const TEXT_TRIMS: readonly TextTrim[] = ['cap', 'none'];
+
+/** How a paragraph breaks into lines: `balance` evens their lengths, `none` fills each line. */
+export type TextWrap = 'balance' | 'none';
+export const TEXT_WRAPS: readonly TextWrap[] = ['balance', 'none'];
 
 export interface ParsedDividerDef {
   /** Line thickness in cqmin */
@@ -990,6 +996,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
           const key = trimmed.slice(0, colonIdx).trim();
           const value = trimmed.slice(colonIdx + 1).trim();
           if (key === 'trim' && !(TEXT_TRIMS as readonly string[]).includes(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap or none, got "${value}"`);
+          if (key === 'wrap' && !(TEXT_WRAPS as readonly string[]).includes(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value}"`);
           typographiesRaw[currentTypographyName][key] = value;
         } else if (trimmed === 'italic' || trimmed === 'uppercase') {
           // Bare flag — presence means true
@@ -2122,6 +2129,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       if (raw['autofit-min'] !== undefined) def.autofitMin = parseFloat(raw['autofit-min']);
       if (raw['autofit-max'] !== undefined) def.autofitMax = parseFloat(raw['autofit-max']);
       if (raw['trim'] === 'cap') def.trim = 'cap';
+      if (raw['wrap'] === 'balance') def.wrap = 'balance';
       typographies[name] = def;
     }
     result.typographies = typographies;

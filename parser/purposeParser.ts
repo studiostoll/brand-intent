@@ -11,7 +11,7 @@ import type { IconRef } from './icons';
 import { SAMPLE_WINDOW_MARKER } from './dateWindows';
 import { timeEntryNames, type ParsedTime } from './timeParser';
 import type { ParsedWork } from './workParser';
-import type { TextTrim } from './brandParser';
+import type { TextTrim, TextWrap } from './brandParser';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -165,6 +165,8 @@ export interface ParsedPurposeSlot {
     hyphenate: boolean | 'fit';
     /** The typography's `trim:`, per slot; `none` turns a style's `cap` off. */
     trim: TextTrim;
+    /** The typography's `wrap:`, per slot; `none` turns a style's `balance` off. */
+    wrap: TextWrap;
   }>;
 }
 
@@ -656,6 +658,12 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
           const v = prop.slice(5).trim();
           if (v !== 'cap' && v !== 'none') throw new Error(`${fileName}:${lineNum}: invalid trim "${v}" — expected cap or none`);
           currentSlot.typographyOverrides.trim = v;
+          continue;
+        }
+        if (prop.startsWith('wrap:')) {
+          const v = prop.slice(5).trim();
+          if (v !== 'balance' && v !== 'none') throw new Error(`${fileName}:${lineNum}: invalid wrap "${v}" — expected balance or none`);
+          currentSlot.typographyOverrides.wrap = v;
           continue;
         }
         if (prop.startsWith('textAlign:')) {

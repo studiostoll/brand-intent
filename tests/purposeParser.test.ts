@@ -49,6 +49,15 @@ test('trim: cap or none per slot, anything else throws', () => {
   assertEq(/invalid trim "x-height"/.test(said), true, 'unknown');
 });
 
+test('wrap: balance or none per slot, anything else throws', () => {
+  const t = (line: string) => parsePurposeFile(PURPOSE(`    ${line}\n`), 'p.purpose').slots[0].typographyOverrides?.wrap;
+  assertEq(t('wrap: balance'), 'balance', 'balance');
+  assertEq(t('wrap: none'), 'none', 'none');
+  let said = '';
+  try { t('wrap: pretty'); } catch (e) { said = (e as Error).message; }
+  assertEq(/invalid wrap "pretty"/.test(said), true, 'unknown');
+});
+
 test('a purpose without slots is a page without text', () => {
   const p = parsePurposeFile('id: plain\ncompositions: panel\n', 'plain.purpose');
   assertEq(p.slots.length, 0, 'slots');

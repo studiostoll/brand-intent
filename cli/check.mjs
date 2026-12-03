@@ -1168,6 +1168,7 @@ function splitLabelledItem(text) {
 // parser/brandParser.ts
 var FINISH_BLENDS = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"];
 var TEXT_TRIMS = ["cap", "none"];
+var TEXT_WRAPS = ["balance", "none"];
 var GROUP_KEYWORDS = /* @__PURE__ */ new Set(["primary", "secondary", "accent", "neutral"]);
 var NEUTRAL_ROLES = /* @__PURE__ */ new Set(["light", "subtle", "mid", "muted", "dark"]);
 var STATE_KEYS = /* @__PURE__ */ new Set(["problem", "warning", "success", "info", "inactive"]);
@@ -1662,6 +1663,7 @@ function parseBrandFile(content, fileName) {
           const key2 = trimmed.slice(0, colonIdx2).trim();
           const value2 = trimmed.slice(colonIdx2 + 1).trim();
           if (key2 === "trim" && !TEXT_TRIMS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap or none, got "${value2}"`);
+          if (key2 === "wrap" && !TEXT_WRAPS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value2}"`);
           typographiesRaw[currentTypographyName][key2] = value2;
         } else if (trimmed === "italic" || trimmed === "uppercase") {
           typographiesRaw[currentTypographyName][trimmed] = "true";
@@ -2662,6 +2664,7 @@ background ${id}
       if (raw["autofit-min"] !== void 0) def.autofitMin = parseFloat(raw["autofit-min"]);
       if (raw["autofit-max"] !== void 0) def.autofitMax = parseFloat(raw["autofit-max"]);
       if (raw["trim"] === "cap") def.trim = "cap";
+      if (raw["wrap"] === "balance") def.wrap = "balance";
       typographies[name] = def;
     }
     result.typographies = typographies;
@@ -3689,6 +3692,12 @@ ${text}` : text;
           const v = prop.slice(5).trim();
           if (v !== "cap" && v !== "none") throw new Error(`${fileName}:${lineNum}: invalid trim "${v}" \u2014 expected cap or none`);
           currentSlot.typographyOverrides.trim = v;
+          continue;
+        }
+        if (prop.startsWith("wrap:")) {
+          const v = prop.slice(5).trim();
+          if (v !== "balance" && v !== "none") throw new Error(`${fileName}:${lineNum}: invalid wrap "${v}" \u2014 expected balance or none`);
+          currentSlot.typographyOverrides.wrap = v;
           continue;
         }
         if (prop.startsWith("textAlign:")) {
