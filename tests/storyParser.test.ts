@@ -631,5 +631,15 @@ test('items: an example page lists its items, their slots at 6 spaces', () => {
   assertThrows(() => parseStoryFile(`id: b\nformat: b\n\npage\n  purpose: b\n\nexample\n  page 1\n    way\n        arrow: ←\n`, 'b.story'), 'unexpected indent in example');
 });
 
+test('items: an item names its own photo, which must exist', () => {
+  const text = `id: board\nformat: board\n\npage\n  purpose: board\n\nexample\n  page 1\n    way\n      photo: quay\n      destination: Harbour\n    way\n      destination: Museum\n`;
+  const story = parseStoryFile(text, 'board.story');
+  assertEq(story.examples[0].pages[0].items, [{ item: 'way', texts: { destination: 'Harbour' }, photo: 'quay' }, { item: 'way', texts: { destination: 'Museum' } }]);
+  const problems = (photos?: string[]) => checkStory(story, { ...BRAND, photos }, 'b.story').filter(p => p.includes('photo'));
+  assertEq(problems(['other']), ['b.story: example 1, page 1, way 1: photo "quay" does not exist'], 'unknown');
+  assertEq(problems(['quay']), [], 'known');
+  assertThrows(() => parseStoryFile(text.replace('photo: quay', 'photo: quay, pier'), 'b.story'), 'names one photo');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

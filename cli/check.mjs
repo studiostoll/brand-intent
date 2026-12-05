@@ -4476,9 +4476,10 @@ function parseCompositionFile(content, fileName) {
             break;
           }
           case "photo": {
-            once(region.photo);
-            if (words.length !== 1) throw new Error(`${at}: invalid photo "${value}" (expected its columns, e.g. "9-12")`);
-            region.photo = rangeOf(words[0], "photo columns");
+            once(region.photo ?? region.photoItem);
+            if (words.length !== 1) throw new Error(`${at}: invalid photo "${value}" (expected its columns, e.g. "9-12", or "item": each item's own photo)`);
+            if (words[0] === "item") region.photoItem = true;
+            else region.photo = rangeOf(words[0], "photo columns");
             break;
           }
           case "logo": {
@@ -4922,6 +4923,7 @@ function parseCompositionFile(content, fileName) {
       if (r.stack && "field" in r.stack && Array.isArray(r.fields) && r.stack.field > r.fields[1] - r.fields[0] + 1) {
         throw new Error(`${fileName}:${stackLines.get(r)}: region "${r.id}": stack field ${r.stack.field}, the region has ${r.fields[1] - r.fields[0] + 1} fields`);
       }
+      if (r.photoItem && !r.columns) throw new Error(`${at}: region "${r.id}": "photo: item" stands above an item in its column, the region needs "repeat:" and "columns:"`);
       if (r.columns && !r.repeat) throw new Error(`${at}: region "${r.id}" has columns, what flows down them are the items of a "repeat:"`);
       if (r.balanceColumns && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
       if ((r.breakEntries || r.breakLines) && !r.columns) throw new Error(`${at}: region "${r.id}": "break:" is how its items break between its columns, it has none`);
@@ -5691,10 +5693,13 @@ function parseStoryFile(content, fileName) {
         throw new Error(`${fileName}:${lineNum}: expected "topic:", "when:" or "page N" in example, got "${line}"`);
       }
       if (indent === 6 && currentItem) {
-        const read = readKey(line, lineNum, currentItem, [], false);
+        const read = readKey(line, lineNum, currentItem, ["photo"], false);
         if (read && "multi" in read) {
           multiKey = read.multi;
           multiIndent = 8;
+        } else if (read?.key === "photo") {
+          if (read.value.includes(",")) throw new Error(`${fileName}:${lineNum}: an item names one photo`);
+          currentItem.photo = read.value;
         }
         continue;
       }
@@ -5792,7 +5797,7 @@ function parseStoryFile(content, fileName) {
       ...ex,
       pages: ex.pages.map((p) => {
         const { line: _l, keys: _k, ...rest } = p;
-        return rest.items ? { ...rest, items: rest.items.map(({ item, texts }) => ({ item, texts })) } : rest;
+        return rest.items ? { ...rest, items: rest.items.map(({ item, texts, photo }) => ({ item, texts, ...photo ? { photo } : {} })) } : rest;
       })
     })),
     ...promptLines.length ? { prompt: promptLines.join("\n") } : {},
@@ -6064,6 +6069,7 @@ function checkStory(story, brand, fileName) {
         else checkTexts(`${where}, ${entry.item} ${n + 1}`, purpose, entry.texts, ...pageFacts[ep.page - 1]);
       }
       if (ep.photo && brand.photos && !brand.photos.includes(ep.photo)) say(`example ${i + 1}, page ${ep.page}: photo "${ep.photo}" does not exist`);
+      for (const [n, entry] of (ep.items ?? []).entries()) if (entry.photo && brand.photos && !brand.photos.includes(entry.photo)) say(`example ${i + 1}, page ${ep.page}, ${entry.item} ${n + 1}: photo "${entry.photo}" does not exist`);
     }
   });
   return problems;

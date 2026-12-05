@@ -91,6 +91,9 @@ export interface ParsedPurposeItem {
 export interface ParsedItemTexts {
   item: string;
   texts: Partial<Record<SlotId, string>>;
+  /** `photo:` in an item block of a story's example: the photo of this item (a `.brand` photo id). A region that says
+   *  `photo: item` shows it. A photo is no slot. */
+  photo?: string;
 }
 
 /** One `example` block: a whole page about one topic. */

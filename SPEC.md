@@ -1593,6 +1593,8 @@ example
 
 An item's slots are written only in its blocks, every other slot only outside them. A slot counts as filled when an item of some example fills it.
 
+In a story's example an item block may also name the item's photo, `photo: ID`, one `.brand` photo. It is no slot: the purpose declares nothing for it, and a region that says [`photo: item`](#items-down-columns) shows it above the item.
+
 **Deprecated: slot `samples:`.** Files written before `example` blocks list texts per slot (`samples: A | B` or multi-line `- ` entries, with a trailing ` @name` window marker). Parsers still read them, pair the samples by position into examples (`@name` becomes `when:`) and warn. Implementations should show the warning to the people editing the brand. A purpose with `example` blocks must not also have slot `samples:`.
 
 ### Icon References
@@ -1766,6 +1768,7 @@ region foot
 | `line: Nx` | Instead of `fields:`: a line without fields of its own, N x tall (a sender, a foot line). It stands on the edge of the fields of the region above it (the first region: below it), the last line on the bottom margin, and takes its height from that region, a gutter apart. Not with `stack: field` |
 | `box: A-B Nmm Nx` | The region's slots in an outlined box across columns A to B: its line in mm, the space between line and text in x. As tall as what it holds, on the region's bottom edge |
 | `photo: A-B` | The page's photo across columns A to B and the region's full height, inside the margins, on one side of the region (from column 1 or to the last). The slots stand on the other columns |
+| `photo: item` | With `columns:`: each item's own photo stands above its slots, as wide as its column, in the photo's ratio: see [items down columns](#items-down-columns) |
 | `logo: top\|bottom left\|right` | The brand's print logo in that corner of the region. At most one region per composition |
 | `place: SLOT top\|bottom [left\|right] A-B` | The slot stands on the region's top or bottom edge, aligned left (default) or right, across columns A to B (1-based). Repeatable; a slot is placed once |
 | `group: SLOT ...` | Lines that belong together; the distances between them follow the brand's spacers. A grouped slot no `place:` names stands across the region's columns. Needs `stack:` |
@@ -1804,6 +1807,24 @@ region story
   repeat: article
   columns: 1-4 5-8 9-12
   break: lines
+```
+
+With `photo: item` an item may show a photo of its own, the one its block in the story's example names (`photo: ID`). It stands above the item's slots, below its rule where the region has one, as wide as the item's column and in the photo's own ratio, nothing cropped; the slots start the gutter below it. An item without a photo has none: no placeholder, no gap. The photo is part of the item: it counts for the room the item takes, it never stands alone at a column's or page's foot but moves with at least what stays of the item's first slot, and where an item breaks it stands with the first part only. A photo too tall for a column together with that doesn't hold.
+
+```
+region story
+  fields: rest
+  repeat: article
+  columns: 1-4 5-8 9-12
+  photo: item
+  break: lines
+
+example
+  page 1
+    article
+      photo: loaves
+      headline: The rye week
+      body: Three breads from mild to dark.
 ```
 
 With `balance: columns` the columns are as short as they can be while every item still fits in them: the items flow as above, down columns of that height, so the columns end about level and the last one isn't left half empty. Items and breaks follow the same rules. What doesn't fit in the region's full height is the page's rest as before; balancing never leaves out an item the columns could take.
@@ -2179,6 +2200,7 @@ example
 | `photo:` | 4 | One photo id from the `.brand` that belongs to this example's texts (the coffee bag its name is about). It overrides the page's `photo:` while the story is filled from this example |
 | `SLOTID:` | 4 | Text for an open slot of page N; a bare `SLOTID:` takes the following 6-space lines |
 | `ITEM` | 4 | One item of page N's list, in order, when the page's purpose has [items](#items-in-an-example): its slots' texts below it at 6 spaces (a bare `SLOTID:` takes the following 8-space lines) |
+| `photo:` | 6 | In an item block: the item's own photo, one photo id from the `.brand`. A region that says [`photo: item`](#items-down-columns) shows it |
 
 **Rules:**
 - `page N` must exist in the story; each page appears at most once per example. A [page list](#page-lists)'s page may appear several times, once per copy in order, up to its MAX; the example then starts the story with that many copies.

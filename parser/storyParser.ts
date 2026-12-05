@@ -489,8 +489,12 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
       }
       // An item of the page's list: its name, its slots' texts below it
       if (indent === 6 && currentItem) {
-        const read = readKey(line, lineNum, currentItem, [], false);
+        const read = readKey(line, lineNum, currentItem, ['photo'], false);
         if (read && 'multi' in read) { multiKey = read.multi; multiIndent = 8; }
+        else if (read?.key === 'photo') {
+          if (read.value.includes(',')) throw new Error(`${fileName}:${lineNum}: an item names one photo`);
+          currentItem.photo = read.value;
+        }
         continue;
       }
       if (indent === 4 && currentExamplePage && ID.test(line)) {
@@ -592,7 +596,7 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
       ...ex,
       pages: ex.pages.map(p => {
         const { line: _l, keys: _k, ...rest } = p as ParsedStoryExamplePage & { line: number; keys: Set<string> };
-        return rest.items ? { ...rest, items: rest.items.map(({ item, texts }) => ({ item, texts })) } : rest;
+        return rest.items ? { ...rest, items: rest.items.map(({ item, texts, photo }) => ({ item, texts, ...(photo ? { photo } : {}) })) } : rest;
       }),
     })),
     ...(promptLines.length ? { prompt: promptLines.join('\n') } : {}),
@@ -918,6 +922,7 @@ export function checkStory(
         else checkTexts(`${where}, ${entry.item} ${n + 1}`, purpose, entry.texts, ...pageFacts[ep.page - 1]);
       }
       if (ep.photo && brand.photos && !brand.photos.includes(ep.photo)) say(`example ${i + 1}, page ${ep.page}: photo "${ep.photo}" does not exist`);
+      for (const [n, entry] of (ep.items ?? []).entries()) if (entry.photo && brand.photos && !brand.photos.includes(entry.photo)) say(`example ${i + 1}, page ${ep.page}, ${entry.item} ${n + 1}: photo "${entry.photo}" does not exist`);
     }
   });
   return problems;

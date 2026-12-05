@@ -83,6 +83,9 @@ export interface ParsedRegion {
   /** A line above the region's content (`rule: 0.8mm 0.5x`): its thickness and the space between it and the text
    *  in x. In a repeated region a line above each item. */
   rule?: { mm: number; spaceX: number };
+  /** `photo: item`, with `columns:`: each item's own photo (`photo:` in its example block) stands above its slots, as
+   *  wide as its column, in the photo's ratio. */
+  photoItem?: true;
   /** With `columns:`: an item breaks between the entries of its list where a column is full (`break: entries`), two
    *  at least on either side, instead of moving on whole. */
   breakEntries?: true;
@@ -447,9 +450,10 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
             break;
           }
           case 'photo': {
-            once(region.photo);
-            if (words.length !== 1) throw new Error(`${at}: invalid photo "${value}" (expected its columns, e.g. "9-12")`);
-            region.photo = rangeOf(words[0], 'photo columns');
+            once(region.photo ?? region.photoItem);
+            if (words.length !== 1) throw new Error(`${at}: invalid photo "${value}" (expected its columns, e.g. "9-12", or "item": each item's own photo)`);
+            if (words[0] === 'item') region.photoItem = true;
+            else region.photo = rangeOf(words[0], 'photo columns');
             break;
           }
           case 'logo': {
@@ -935,6 +939,7 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
       }
       // A repeated region stands once per item, each as tall as what it holds; the logo stands once
       // Its items flow down its columns and fill its fields; without columns each item takes the fields it needs
+      if (r.photoItem && !r.columns) throw new Error(`${at}: region "${r.id}": "photo: item" stands above an item in its column, the region needs "repeat:" and "columns:"`);
       if (r.columns && !r.repeat) throw new Error(`${at}: region "${r.id}" has columns, what flows down them are the items of a "repeat:"`);
       if (r.balanceColumns && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
       if ((r.breakEntries || r.breakLines) && !r.columns) throw new Error(`${at}: region "${r.id}": "break:" is how its items break between its columns, it has none`);

@@ -296,6 +296,11 @@ test('regions mode: items flowing down a region\'s columns, a rule above each', 
   assertThrows(() => two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  balance: rows\n'), /invalid balance/, 'balance: columns only');
   assertThrows(() => two('  fields: rest\n  balance: columns\n'), /it has none/, 'balance needs columns');
   assertThrows(() => two('  fields: rest\n  repeat: month\n'), /or they flow down its "columns:"/, 'repeat without columns needs content');
+  const photos = two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  photo: item\n').regions?.[1];
+  assertEq([photos?.photoItem, photos?.photo], [true, undefined], 'a photo per item');
+  assertThrows(() => parseCompositionFile(`id: b\nimage: none\n\nregion head\n  fields: rest\n  place: title top 1-4\n\nregion months\n  fields: content\n  repeat: month\n  photo: item\n`, 'b.composition'), /needs "repeat:" and "columns:"/, 'an item photo stands in a column');
+  assertThrows(() => two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  photo: 9-12\n'), /groups nothing/, 'no region photo beside columns');
+  assertThrows(() => two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  photo: item\n  photo: item\n'), /twice/, 'once');
 });
 
 // ── anchored flows ───────────────────────────────────────────────────────────
