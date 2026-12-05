@@ -180,6 +180,7 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
         purposes, places, time, people, groups, works,
         compositions: [...compositionIds],
         formats: formats.map(f => f.id),
+        formatPages: formats,
         themes: Object.keys(brand.themes ?? {}),
         backgrounds: (brand.backgrounds ?? []).map(b => ({ id: b.id, themes: b.themes })),
         photos: files.photos ?? (brand.assets?.photos ?? []).map(p => p.id),

@@ -1335,7 +1335,8 @@ The format file describes a canvas: platform, dimensions, safe zones. It knows n
 | `crop:` | insets or `none` | No | Pixels/mm that may be cropped by UI (default: `none`) |
 | `comfort:` | float | No | Safe reading margin (default: `0`) |
 | `dpi:` | int | No | Print resolution (default: `300` for print/signage) |
-| `bleed:` | float | No | Print bleed margin in mm |
+| `bleed:` | float | No | Print bleed margin in mm. `0`: the printer takes none |
+| `pages:` | `MIN-MAX` or `MIN-MAX by STEP` | No | Print only. How many pages a document in this format may have: MIN to MAX, a multiple of STEP (default 1), e.g. `4-64 by 4` for a folded newspaper. MIN and MAX are multiples of STEP. Without it, any number. `checkStory` reports a [story](#story-story) that starts with another count |
 | `purposes:` | list | No | Valid purpose IDs for this format (default: all) |
 
 ### Safe Zone Model
@@ -2052,6 +2053,8 @@ Every slot of the purpose is one of three kinds on a page:
 | Open | slot not named | Filled from the story's examples, by the person, by AI writing, or by the story's [prompt](#prompt-block) |
 
 A slot with `value:` in the purpose is fixed there and is never named on a page.
+
+Where the story's format has [`pages:`](#layer-3-format-format), the pages the story starts with are a count it allows: its pages as written and, with a [page list](#page-lists), as many copies as each example fills (MIN copies without an example). `checkStory` reports another count.
 
 ### Page lists
 

@@ -641,5 +641,31 @@ test('items: an item names its own photo, which must exist', () => {
   assertThrows(() => parseStoryFile(text.replace('photo: quay', 'photo: quay, pier'), 'b.story'), 'names one photo');
 });
 
+console.log('\npages: of the format');
+
+const PAPER = { ...BRAND, formats: ['paper'], formatPages: [{ id: 'paper', pages: { min: 4, max: 12, step: 4 } }] };
+const pagesOf = (n: number, rest = '') => parseStoryFile('id: s\nformat: paper\n' + 'page\n  purpose: notice\n  primary: Fixed\n\n'.repeat(n) + rest, 's.story');
+
+test('a page count the format takes passes', () => {
+  assertEq(checkStory(pagesOf(4), PAPER, 's.story'), [], '4');
+  assertEq(checkStory(pagesOf(8), PAPER, 's.story'), [], '8');
+});
+
+test('a count outside the range or between the steps is reported', () => {
+  assertEq(checkStory(pagesOf(6), PAPER, 's.story'), ['s.story: 6 pages, format "paper" takes 4 to 12, in multiples of 4'], '6');
+  assertEq(checkStory(pagesOf(16), PAPER, 's.story'), ['s.story: 16 pages, format "paper" takes 4 to 12, in multiples of 4'], '16');
+});
+
+test('a format without pages takes any count', () => {
+  assertEq(checkStory(pagesOf(3), { ...PAPER, formatPages: [{ id: 'paper' }] }, 's.story'), [], '3');
+});
+
+test('a page list counts as each example fills it, MIN copies without one', () => {
+  const list = 'page\n  purpose: notice\n  repeat: 1-5\n\n';
+  assertEq(checkStory(pagesOf(3, list), PAPER, 's.story'), [], 'MIN fills 4');
+  const filled = pagesOf(3, list + 'example\n  page 4\n    primary: One\n  page 4\n    primary: Two\n');
+  assertEq(checkStory(filled, PAPER, 's.story'), ['s.story: example 1: 5 pages, format "paper" takes 4 to 12, in multiples of 4'], 'two copies');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

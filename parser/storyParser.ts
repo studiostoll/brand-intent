@@ -8,6 +8,7 @@
  */
 
 import { isSlotIdShape, type SlotId } from './types';
+import type { ParsedFormat } from './formatParser';
 import type { ParsedItemTexts } from './purposeParser';
 import type { ParsedPurpose } from './purposeParser';
 import { addressStreet, weekOpeningDays, type ParsedPlace, type WeekHours } from './placeParser';
@@ -754,6 +755,23 @@ function longestText(text: string, { place, time, person, group, work, byNames }
   });
 }
 
+/** How many format pages one page of a story is. */
+const formatPagesOf = (_page: ParsedStoryPage): number => 1;
+
+/** The page counts a story starts with, each with where it comes from: as written; with a page list, as each example
+ *  fills it, or with MIN copies where there is no example. */
+function startingPageCounts(story: ParsedStory): [string, number][] {
+  const total = (copies: number) => story.pages.reduce((n, page) => n + formatPagesOf(page) * (page.repeat ? copies : 1), 0);
+  const at = story.pages.findIndex(page => page.repeat);
+  if (at < 0) return [['', total(1)]];
+  const { min, max } = story.pages[at].repeat!;
+  if (!story.examples.length) return [['', total(min)]];
+  return story.examples.map((ex, i) => {
+    const filled = ex.pages.filter(p => p.page === at + 1).length;
+    return [`example ${i + 1}: `, total(Math.min(max, Math.max(min, filled || min)))];
+  });
+}
+
 /** Checks a story against the brand's other files. Returns problems as "file: message";
  *  empty when the story fits. Variables count at their longest form for `maxLength`.
  *  `location: false` reports sky and weather variables (the brand has no `location` block) unless
@@ -763,15 +781,22 @@ function longestText(text: string, { place, time, person, group, work, byNames }
  *  `time` (the brand's .time, `null` when it has none) is checked when given: every `when:`, and what
  *  the time variables need. `people` (the brand's .person files, empty when none) likewise:
  *  every `person:`, a purpose's `person: required`, and what the person variables need. `groups` and
- *  `works` the same for `group:` and `work:`. `name` is the brand's name, what `{by}` shows without `by:`. */
+ *  `works` the same for `group:` and `work:`. `name` is the brand's name, what `{by}` shows without `by:`.
+ *  `formatPages` (the brand's .format files) is checked when given: the story's page count against its format's
+ *  `pages:`. */
 export function checkStory(
   story: ParsedStory,
-  brand: { purposes: ParsedPurpose[]; compositions: string[]; formats: string[]; illustrations?: string[]; photos?: string[]; videos?: string[]; themes?: string[]; backgrounds?: { id: string; themes?: string[] }[]; location?: boolean; places?: ParsedPlace[]; time?: ParsedTime | null; people?: ParsedPerson[]; groups?: ParsedGroup[]; works?: ParsedWork[]; name?: string },
+  brand: { purposes: ParsedPurpose[]; compositions: string[]; formats: string[]; formatPages?: Pick<ParsedFormat, 'id' | 'pages'>[]; illustrations?: string[]; photos?: string[]; videos?: string[]; themes?: string[]; backgrounds?: { id: string; themes?: string[] }[]; location?: boolean; places?: ParsedPlace[]; time?: ParsedTime | null; people?: ParsedPerson[]; groups?: ParsedGroup[]; works?: ParsedWork[]; name?: string },
   fileName: string,
 ): string[] {
   const problems: string[] = [];
   const say = (msg: string) => problems.push(`${fileName}: ${msg}`);
   if (!brand.formats.includes(story.format)) say(`format "${story.format}" does not exist`);
+  const allowed = brand.formatPages?.find(f => f.id === story.format)?.pages;
+  if (allowed) for (const [where, count] of startingPageCounts(story)) {
+    const wrong = count < allowed.min || count > allowed.max || count % allowed.step !== 0;
+    if (wrong) say(`${where}${count} page${count === 1 ? '' : 's'}, format "${story.format}" takes ${allowed.min} to ${allowed.max}${allowed.step > 1 ? `, in multiples of ${allowed.step}` : ''}`);
+  }
   const place = brand.places ? storyPlace(story, brand.places) : undefined;
   if (brand.places && story.place && !place) say(`place "${story.place}" does not exist`);
 

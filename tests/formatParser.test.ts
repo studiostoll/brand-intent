@@ -86,5 +86,20 @@ test('values keep their meaning when a comment follows', () => {
   assertEq(f.purposes, ['daily-bread', 'seasonal-special'], 'purposes');
 });
 
+console.log('\npages:');
+
+test('pages is a range, with a step', () => {
+  assertEq(parseFormatFile(format('print') + 'pages: 4-64 by 4\n', 'f.format').pages, { min: 4, max: 64, step: 4 }, 'by 4');
+  assertEq(parseFormatFile(format('print') + 'pages: 1-8\n', 'f.format').pages, { min: 1, max: 8, step: 1 }, 'no step');
+  assertEq(parseFormatFile(format('print'), 'f.format').pages, undefined, 'absent');
+});
+
+test('a malformed pages range is refused', () => {
+  assertThrows(() => parseFormatFile(format('print') + 'pages: 8\n', 'f.format'), 'pages must be');
+  assertThrows(() => parseFormatFile(format('print') + 'pages: 8-4\n', 'f.format'), 'MIN ≤ MAX');
+  assertThrows(() => parseFormatFile(format('print') + 'pages: 4-62 by 4\n', 'f.format'), 'multiples of STEP');
+  assertThrows(() => parseFormatFile(format('instagram') + 'pages: 1-4\n', 'f.format'), 'print format');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

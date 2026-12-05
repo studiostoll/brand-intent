@@ -30,6 +30,9 @@ export interface ParsedFormat {
   heightMm?: number;
   dpi?: number;
   bleedMm?: number;
+  /** Print only (`pages: 4-64 by 4`): how many pages a document in this format may have: `min` to `max`, a multiple
+   *  of `step` (1 without `by`). Absent: any number. */
+  pages?: FormatPages;
   // Optional grid override — absent means auto portrait/landscape selection
   grid?: { rows: number; cols: number };
   // Zones — always stored in px (mm values converted during parse)
@@ -40,6 +43,8 @@ export interface ParsedFormat {
   /** Allowed purpose IDs from the `purposes:` field. Absent = all purposes allowed. */
   purposes?: string[];
 }
+
+export interface FormatPages { min: number; max: number; step: number }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -106,6 +111,8 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
   let heightMm: number | undefined;
   let dpi: number | undefined;
   let bleedMm: number | undefined;
+  let pages: FormatPages | undefined;
+  let pagesLine = 0;
   let grid: ParsedFormat['grid'] | undefined;
   let danger: ZoneInsets = ZONE_NONE;
   let gridCrop: ZoneInsets | null = null;
@@ -188,6 +195,17 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
         break;
       }
 
+      case 'pages': {
+        const m = value.match(/^(\d+)-(\d+)(?:\s+by\s+(\d+))?$/);
+        if (!m) throw new Error(`${fileName}:${lineNum}: pages must be "MIN-MAX" or "MIN-MAX by STEP", got "${value}"`);
+        const [min, max, step] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 1)];
+        if (min < 1 || max < min || step < 1) throw new Error(`${fileName}:${lineNum}: pages needs 1 ≤ MIN ≤ MAX and a STEP of 1 or more, got "${value}"`);
+        if (min % step || max % step) throw new Error(`${fileName}:${lineNum}: pages: MIN and MAX are multiples of STEP, got "${value}"`);
+        pages = { min, max, step };
+        pagesLine = lineNum;
+        break;
+      }
+
       case 'grid': {
         const parts = value.split(/\s+/);
         if (parts.length !== 2) throw new Error(`${fileName}:${lineNum}: grid requires "rows cols", got "${value}"`);
@@ -240,6 +258,8 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
   if (!sublabel) throw new Error(`${fileName}: missing required field "sublabel"`);
   if (!category) throw new Error(`${fileName}: missing required field "category"`);
 
+  if (pages && category !== 'print') throw new Error(`${fileName}:${pagesLine}: pages is for a print format, category is ${category}`);
+
   // ── Resolve px dimensions for mm-based formats ───────────────────────────────
   const effectiveDpi = dpi ?? 300;
   if (widthMm !== undefined && heightMm !== undefined) {
@@ -276,6 +296,7 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
     widthMm, heightMm,
     dpi: dpi ?? (category === 'print' || category === 'signage' ? effectiveDpi : undefined),
     bleedMm,
+    pages,
     grid,
     danger, gridCrop,
     comfort, comfortMm,

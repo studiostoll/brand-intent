@@ -3291,6 +3291,8 @@ function parseFormatFile(content, fileName) {
   let heightMm;
   let dpi;
   let bleedMm;
+  let pages;
+  let pagesLine = 0;
   let grid;
   let danger = ZONE_NONE;
   let gridCrop = null;
@@ -3355,6 +3357,16 @@ function parseFormatFile(content, fileName) {
         bleedMm = raw;
         break;
       }
+      case "pages": {
+        const m = value.match(/^(\d+)-(\d+)(?:\s+by\s+(\d+))?$/);
+        if (!m) throw new Error(`${fileName}:${lineNum}: pages must be "MIN-MAX" or "MIN-MAX by STEP", got "${value}"`);
+        const [min, max, step] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 1)];
+        if (min < 1 || max < min || step < 1) throw new Error(`${fileName}:${lineNum}: pages needs 1 \u2264 MIN \u2264 MAX and a STEP of 1 or more, got "${value}"`);
+        if (min % step || max % step) throw new Error(`${fileName}:${lineNum}: pages: MIN and MAX are multiples of STEP, got "${value}"`);
+        pages = { min, max, step };
+        pagesLine = lineNum;
+        break;
+      }
       case "grid": {
         const parts = value.split(/\s+/);
         if (parts.length !== 2) throw new Error(`${fileName}:${lineNum}: grid requires "rows cols", got "${value}"`);
@@ -3399,6 +3411,7 @@ function parseFormatFile(content, fileName) {
   if (!label) throw new Error(`${fileName}: missing required field "label"`);
   if (!sublabel) throw new Error(`${fileName}: missing required field "sublabel"`);
   if (!category) throw new Error(`${fileName}: missing required field "category"`);
+  if (pages && category !== "print") throw new Error(`${fileName}:${pagesLine}: pages is for a print format, category is ${category}`);
   const effectiveDpi = dpi ?? 300;
   if (widthMm !== void 0 && heightMm !== void 0) {
     const pxPerMm = effectiveDpi / 25.4;
@@ -3435,6 +3448,7 @@ function parseFormatFile(content, fileName) {
     heightMm,
     dpi: dpi ?? (category === "print" || category === "signage" ? effectiveDpi : void 0),
     bleedMm,
+    pages,
     grid,
     danger,
     gridCrop,
@@ -5907,10 +5921,27 @@ function longestText(text, { place, time, person, group, work, byNames }, perLin
     return "x".repeat((isShort(v) ? variable?.shortMaxLength : variable?.maxLength) ?? 0);
   });
 }
+var formatPagesOf = (_page) => 1;
+function startingPageCounts(story) {
+  const total = (copies) => story.pages.reduce((n, page) => n + formatPagesOf(page) * (page.repeat ? copies : 1), 0);
+  const at = story.pages.findIndex((page) => page.repeat);
+  if (at < 0) return [["", total(1)]];
+  const { min, max } = story.pages[at].repeat;
+  if (!story.examples.length) return [["", total(min)]];
+  return story.examples.map((ex, i) => {
+    const filled = ex.pages.filter((p) => p.page === at + 1).length;
+    return [`example ${i + 1}: `, total(Math.min(max, Math.max(min, filled || min)))];
+  });
+}
 function checkStory(story, brand, fileName) {
   const problems = [];
   const say = (msg) => problems.push(`${fileName}: ${msg}`);
   if (!brand.formats.includes(story.format)) say(`format "${story.format}" does not exist`);
+  const allowed = brand.formatPages?.find((f) => f.id === story.format)?.pages;
+  if (allowed) for (const [where, count] of startingPageCounts(story)) {
+    const wrong = count < allowed.min || count > allowed.max || count % allowed.step !== 0;
+    if (wrong) say(`${where}${count} page${count === 1 ? "" : "s"}, format "${story.format}" takes ${allowed.min} to ${allowed.max}${allowed.step > 1 ? `, in multiples of ${allowed.step}` : ""}`);
+  }
   const place = brand.places ? storyPlace(story, brand.places) : void 0;
   if (brand.places && story.place && !place) say(`place "${story.place}" does not exist`);
   const { time, people, groups, works } = brand;
@@ -6192,6 +6223,7 @@ function checkFiles(files) {
         works,
         compositions: [...compositionIds],
         formats: formats.map((f) => f.id),
+        formatPages: formats,
         themes: Object.keys(brand.themes ?? {}),
         backgrounds: (brand.backgrounds ?? []).map((b) => ({ id: b.id, themes: b.themes })),
         photos: files.photos ?? (brand.assets?.photos ?? []).map((p) => p.id),
