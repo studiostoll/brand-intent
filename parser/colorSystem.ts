@@ -6,6 +6,7 @@
  * Contrast math follows WCAG 2.x relative luminance.
  */
 
+import type { ParsedBrand } from './brandParser';
 import { seasonForDate, type ParsedTime } from './timeParser';
 import type {
   ColorRules,
@@ -114,14 +115,59 @@ export function derivePairSlots(ground: string, figure: string, text: string): R
   return slots;
 }
 
+// ── combine: ────────────────────────────────────────────────────────────────
+
+/** What the `combine:` functions read of a parsed brand. */
+export type CombineBrand = Pick<ParsedBrand, 'themes' | 'combine' | 'colorRules'>;
+
+/** One theme's ground under another's text colors, measured. */
+export interface Combination {
+  ground: string;
+  text: string;
+  /** Contrast of `text`'s `text-primary` on `ground`'s `background`; absent when either is no 6-digit hex. */
+  ratio?: number;
+  /** The contrast the combination has to reach. */
+  floor: number;
+  /** False below the floor: the combination does not exist. */
+  exists: boolean;
+}
+
+function textContrast(ground: Record<string, string>, text: Record<string, string>): number | undefined {
+  const bg = ground['background'];
+  const fg = text['text-primary'];
+  return bg && fg && isHex6(bg) && isHex6(fg) ? contrastRatio(bg, fg) : undefined;
+}
+
+/**
+ * Every pair of two different themes of the brand's `combine:` lines, with whether it exists. A pair must read
+ * at least as well as the weakest declared theme of its line, and reach the `text:` minimum of the brand's
+ * `color-rules` where it declares them.
+ */
+export function combinations(brand: CombineBrand): Combination[] {
+  const themes = brand.themes ?? {};
+  return (brand.combine ?? []).flatMap(line => {
+    const declared = line.map(t => textContrast(themes[t], themes[t])).filter((r): r is number => r !== undefined);
+    const floor = Math.max(declared.length ? Math.min(...declared) : 1, brand.colorRules?.text ?? 1);
+    return line.flatMap(ground => line.filter(text => text !== ground).map(text => {
+      const ratio = textContrast(themes[ground], themes[text]);
+      return { ground, text, ratio, floor, exists: ratio === undefined || ratio >= floor };
+    }));
+  });
+}
+
 /**
  * Two themes of a `combine:` line put together: the ground of `ground`, every other slot of `text`. A slot of
  * `text` that has its own background's value (the ground showing through, as `label-fg`) takes the new ground.
+ * A theme with itself is the declared theme. Undefined when the combination does not exist: no line holds both,
+ * or it falls below the floor (`combinations`).
  */
-export function combinedThemeSlots(ground: Record<string, string>, text: Record<string, string>): Record<string, string> {
-  const own = text['background']?.toUpperCase();
-  return Object.fromEntries(Object.entries(text).map(([slot, value]) =>
-    [slot, slot === 'background' || value.toUpperCase() === own ? ground['background'] : value]));
+export function combinedThemeSlots(brand: CombineBrand, ground: string, text: string): Record<string, string> | undefined {
+  const themes = brand.themes ?? {};
+  if (ground === text) return brand.combine?.some(line => line.includes(ground)) ? themes[ground] : undefined;
+  if (!combinations(brand).some(c => c.exists && c.ground === ground && c.text === text)) return undefined;
+  const own = themes[text]['background'].toUpperCase();
+  return Object.fromEntries(Object.entries(themes[text]).map(([slot, value]) =>
+    [slot, slot === 'background' || value.toUpperCase() === own ? themes[ground]['background'] : value]));
 }
 
 /**

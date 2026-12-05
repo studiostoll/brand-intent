@@ -14,6 +14,7 @@ export {
   isHex6,
   pairRuleViolations,
   derivePairSlots,
+  combinations,
   combinedThemeSlots,
   resolveTextColor,
   reachableFamilies,
@@ -30,7 +31,7 @@ export {
   familyIndexForDate,
   DEFAULT_COLOR_RULES,
 } from './colorSystem';
-export type { ReachConfig, ToneAnchors } from './colorSystem';
+export type { ReachConfig, ToneAnchors, Combination, CombineBrand } from './colorSystem';
 export type { ParsedBrand, ParsedFontDef, ParsedTypographyDef, ParsedRole, ParsedDividerDef, BrandColorPrintSpec, ParsedAssetDef, ParsedBadgeStyle, LogoAlign, ParsedCounterDef, CounterFormat, CounterShape, ParsedFramingDef, ParsedCameraDef, ParsedLocationDef, ParsedPrintDef, ParsedBackgroundDef, GradientPoint, GradientMotion, ParsedFinishDef, FinishBlend, TextTrim, TextWrap, ParsedPhotoLookDef, PhotoLookKey } from './brandParser';
 
 export { parseDateWindowRanges, isInDateWindow, SAMPLE_WINDOW_MARKER } from './dateWindows';
