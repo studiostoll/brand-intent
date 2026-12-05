@@ -2,6 +2,10 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.74 · 5 Dec 2026
+
+- **Story.** The variable `{wind-direction}`: where the wind of `{wind}` comes from, one of eight compass points in the brand's language (`from the northwest`), at most 18 characters; on a calm day a word for variable. It needs coordinates, as the other weather variables.
+
 ## v0.73 · 5 Dec 2026
 
 - **Composition.** An anchored flow takes `width: N/M [left|center|right]`, its share of the safe area's width, and `on FORMAT: width N/M [SIDE]` for one format; a format has one distance and one width per flow.

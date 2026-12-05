@@ -132,7 +132,7 @@ test('unknown variable is an error, plain braces stay text', () => {
 });
 
 test('sky and weather variables', () => {
-  const s = parse('page\n  purpose: notice\n  primary: {sunrise}–{sunset}, {day-length}\n  detail:\n    {moon}\n    {temperature}, {wind}, {weather}\n');
+  const s = parse('page\n  purpose: notice\n  primary: {sunrise}–{sunset}, {day-length}\n  detail:\n    {moon}\n    {temperature}, {wind}, {wind-direction}, {weather}\n');
   assertEq(storyTextVariables(s.pages[0].texts.primary!), ['sunrise', 'sunset', 'day-length'], 'names with a dash');
 });
 

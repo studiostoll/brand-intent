@@ -4902,6 +4902,8 @@ var STORY_VARIABLES = {
   // "-12 °C"
   wind: { maxLength: 6, location: true },
   // "12 Bft"
+  "wind-direction": { maxLength: 18, location: true },
+  // "from the northwest"
   weather: { maxLength: 13, location: true },
   // "teils bewölkt"
   place: { maxLength: 0, place: true },

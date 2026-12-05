@@ -1887,6 +1887,7 @@ A page text may contain `{name}` placeholders. Implementations resolve them for 
 | `{moon}` | Moon phase, one of eight (below) | `Vollmond`, `full moon` | 20 |
 | `{temperature}` | Highest air temperature of the day | `14 °C` | 6 |
 | `{wind}` | Strongest hourly mean wind between sunrise and sunset, Beaufort | `4 Bft` | 6 |
+| `{wind-direction}` | Where that wind comes from, one of eight compass points (below); since v0.74 | `aus Nordwest`, `from the northwest` | 18 |
 | `{weather}` | The day's condition, one of nine (below) | `teils bewölkt`, `partly cloudy` | 13 |
 | `{place}` | The place's `name:` | `Harbour Café` | its length |
 | `{address}` | The place's `address:` | `Quay 3, Harbour Town` | its length |
@@ -1925,7 +1926,7 @@ A page text may contain `{name}` placeholders. Implementations resolve them for 
 | `{n}` | The page's position in its [page list](#page-lists); only on the page with `repeat:` | `3` | 2 |
 | `{count}` | How many pages the page list has; on any page of a story with a page list | `5` | 2 |
 
-**Calendar** variables (`{weekday}`, `{date}`) and **list** variables (`{n}`, `{count}`) need nothing. **Sky** variables (`{sunrise}`, `{sunset}`, `{day-length}`, `{moon}`) are computed from coordinates: the story's [place](#place-place)'s when it has them, else the brand's [`location`](#location-block). **Weather** variables (`{temperature}`, `{wind}`, `{weather}`) come from a forecast for the same coordinates. `checkStory` reports a sky or weather variable without either.
+**Calendar** variables (`{weekday}`, `{date}`) and **list** variables (`{n}`, `{count}`) need nothing. **Sky** variables (`{sunrise}`, `{sunset}`, `{day-length}`, `{moon}`) are computed from coordinates: the story's [place](#place-place)'s when it has them, else the brand's [`location`](#location-block). **Weather** variables (`{temperature}`, `{wind}`, `{wind-direction}`, `{weather}`) come from a forecast for the same coordinates. `checkStory` reports a sky or weather variable without either.
 
 **Place** variables (`{place}`, `{address}`, `{street}`, `{hours}`, `{week-hours}`, `{opens}`, `{closes}`, `{opening}`, `{hours NAME}`, `{new-week-hours}`, `{new-hours-from}`) come from the story's place: the one its `place:` names, else the brand's only place. `{address}` and `{street}` need the place's `address:`, the hours variables its `hours` block, `{opening}` its `opening:`, `{hours NAME}` that [set of special days](#special-days-hours-name), `{new-week-hours}` and `{new-hours-from}` an [`hours from`](#a-new-week-hours-from-date) block.
 
@@ -1952,7 +1953,7 @@ A page text may contain `{name}` placeholders. Implementations resolve them for 
 
 **What is over is not announced.** After the last day of a set, `{hours NAME}` has no value; from the day an `hours from` block starts, `{new-week-hours}` and `{new-hours-from}` have none, unless a later block follows. A preview shows the placeholder, a scheduled post doesn't go out.
 
-Times are local time in the time zone the story is posted in. Moon phases: new moon, waxing crescent, first quarter, waxing gibbous, full moon, waning gibbous, last quarter, waning crescent. Conditions: clear, partly cloudy, cloudy, fog, rain, sleet, snow, hail, thunderstorm. Implementations translate both into the brand's language.
+Times are local time in the time zone the story is posted in. Moon phases: new moon, waxing crescent, first quarter, waxing gibbous, full moon, waning gibbous, last quarter, waning crescent. Conditions: clear, partly cloudy, cloudy, fog, rain, sleet, snow, hail, thunderstorm. Wind directions: north, northeast, east, southeast, south, southwest, west, northwest, written as where the wind comes from (`aus Nordwest`, `from the northwest`); `{wind-direction}` is the direction of the wind `{wind}` reports, and on a calm day (0 Bft), which has none, it says so in a word (`wechselnd`, `variable`). Implementations translate all three into the brand's language.
 
 **Weather is not guessed.** When no forecast exists for the date (too far ahead, or the service doesn't answer), implementations don't fill in a value: a preview shows a placeholder, a scheduled post doesn't go out. A page that shows a weather value credits its source; implementations add the credit themselves, as the source's terms require it.
 

@@ -21,7 +21,7 @@ import { isHexItem, type ParsedWork } from './workParser';
 export type StoryVariable =
   | 'weekday' | 'date'
   | 'sunrise' | 'sunset' | 'day-length' | 'moon'
-  | 'temperature' | 'wind' | 'weather'
+  | 'temperature' | 'wind' | 'wind-direction' | 'weather'
   | 'place' | 'address' | 'street' | 'hours' | 'week-hours' | 'opens' | 'closes' | 'opening'
   | 'new-week-hours' | 'new-hours-from'
   | 'season' | 'founded' | 'years' | 'daily'
@@ -50,6 +50,7 @@ export const STORY_VARIABLES: Record<StoryVariable, { maxLength: number; shortMa
   moon: { maxLength: 20, location: true },          // "abnehmender Halbmond"
   temperature: { maxLength: 6, location: true },    // "-12 °C"
   wind: { maxLength: 6, location: true },           // "12 Bft"
+  'wind-direction': { maxLength: 18, location: true }, // "from the northwest"
   weather: { maxLength: 13, location: true },       // "teils bewölkt"
   place: { maxLength: 0, place: true },
   address: { maxLength: 0, place: true, needs: 'address' },
