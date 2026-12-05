@@ -4366,6 +4366,21 @@ function checkPurpose(purpose, facts, fileName) {
   return problems;
 }
 
+// parser/textMark.ts
+var TEXT_PARTS = ["before", "mark", "after"];
+var MARK = /==(?=[^\s=])([^=]*?[^\s=])==/g;
+function unmarkedText(text) {
+  return text.replace(MARK, "$1");
+}
+function markCount(text) {
+  return [...text.matchAll(MARK)].length;
+}
+function markedText(text) {
+  const m = [...text.matchAll(MARK)][0];
+  if (!m) return void 0;
+  return { before: text.slice(0, m.index).trim(), mark: m[1], after: text.slice(m.index + m[0].length).trim() };
+}
+
 // parser/compositionParser.ts
 var ILLUSTRATION_ANCHORS = /* @__PURE__ */ new Set([
   "top-left",
@@ -4378,6 +4393,37 @@ var ILLUSTRATION_ANCHORS = /* @__PURE__ */ new Set([
   "bottom-center",
   "bottom-right"
 ]);
+function readGridSize(words, at) {
+  const bad = () => {
+    throw new Error(`${at}: invalid size "${words.join(" ")}" (expected "fit", "fit fold gap", "caps N field(s)" or "caps Nl")`);
+  };
+  const first = words.shift();
+  if (first === "fit") {
+    if (words[0] !== "fold") return { kind: "fit" };
+    if (words[1] !== "gap") {
+      words.unshift("fit");
+      bad();
+    }
+    words.splice(0, 2);
+    return { kind: "fit", foldGap: true };
+  }
+  if (first !== "caps") {
+    words.unshift(first ?? "");
+    bad();
+  }
+  const lines = words[0]?.match(/^(\d+)l$/);
+  if (lines && Number(lines[1]) >= 1) {
+    words.shift();
+    return { kind: "caps", n: Number(lines[1]), unit: "lines" };
+  }
+  if (/^\d+$/.test(words[0] ?? "") && Number(words[0]) >= 1 && /^fields?$/.test(words[1] ?? "")) {
+    const n = Number(words[0]);
+    words.splice(0, 2);
+    return { kind: "caps", n, unit: "fields" };
+  }
+  words.unshift("caps");
+  return bad();
+}
 function readElement(rest, at) {
   const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | logo"';
   const m = rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
@@ -4441,22 +4487,41 @@ function readElement(rest, at) {
         words.splice(i, 2);
       }
       const v = take("top", "bottom") ?? "top", h = take("left", "right") ?? "left";
-      const slots = [], gaps = [];
+      const slots = [], gaps = [], set = [];
       let gap = null;
-      for (const w of words) {
+      while (words.length) {
+        const w = words.shift();
+        if (w === "role" || w === "size") {
+          if (!slots.length || gap !== null) throw new Error(`${at}: "${w}" follows the slot it speaks of`);
+          const of = set[slots.length - 1] ??= {};
+          if (of[w] !== void 0) throw new Error(`${at}: "${w}" twice for "${slots[slots.length - 1]}"`);
+          if (w === "role") of.role = id(words.shift(), 'a role after "role"');
+          else of.size = readGridSize(words, at);
+          continue;
+        }
         const n = w.match(/^(\d+)l$/);
         if (n) {
           if (!slots.length || gap !== null) throw new Error(`${at}: a distance stands between two slots, got "${w}"`);
           gap = Number(n[1]);
           continue;
         }
-        if (!checkSlotName(w, at)) throw new Error(`${at}: "${w}" is no slot name (expected lowercase letters, digits and hyphens)`);
+        const [slot, part, ...more] = w.split(".");
+        if (more.length || part !== void 0 && !TEXT_PARTS.includes(part)) throw new Error(`${at}: invalid slot "${w}" (expected "SLOT" or "SLOT.${TEXT_PARTS.join("|")}")`);
+        if (!checkSlotName(slot, at)) throw new Error(`${at}: "${w}" is no slot name (expected lowercase letters, digits and hyphens)`);
         if (slots.length) gaps.push(gap);
-        slots.push(w);
+        if (slots.includes(slot)) throw new Error(`${at}: slot "${slot}" twice in one element`);
+        slots.push(slot);
+        set.push(part ? { part } : null);
         gap = null;
       }
       if (!slots.length || gap !== null) throw new Error(`${at}: text needs its slots, a distance only between two ("text title 2l lead")`);
-      return { ...named(slots[0]), kind, slots, gaps, v, h, ...inset ? { inset } : {} };
+      set.forEach((of, i2) => {
+        if (of?.size?.kind !== "fit") return;
+        if (slots.length > 1) throw new Error(`${at}: "size fit" fills the element's columns, "${slots[i2]}" stands alone in it`);
+        if (h !== "left") throw new Error(`${at}: "size fit" spans the columns, it takes no side`);
+      });
+      const first = set[0]?.part ? `${slots[0]}-${set[0].part}` : slots[0];
+      return { ...named(first), kind, slots, gaps, v, h, ...inset ? { inset } : {}, ...set.some((x) => x) ? { set } : {} };
     }
     default:
       throw new Error(`${at}: unknown element "${kind}" (${form})`);
@@ -4585,9 +4650,11 @@ function parseCompositionFile(content, fileName) {
         if (logoRegionLine) throw new Error(`${at}: the logo stands once (line ${logoRegionLine})`);
         logoRegionLine = lineNum;
       }
-      for (const slot of element.kind === "text" ? element.slots : []) {
-        if (placed.has(slot)) throw new Error(`${at}: slot "${slot}" is placed twice`);
-        placed.add(slot);
+      for (const [i2, slot] of (element.kind === "text" ? element.slots : []).entries()) {
+        const part = element.kind === "text" ? element.set?.[i2]?.part : void 0, key = part ? `${slot}.${part}` : slot;
+        const taken = part ? [key, slot] : [slot, ...TEXT_PARTS.map((p) => `${slot}.${p}`)];
+        if (taken.some((k) => placed.has(k))) throw new Error(`${at}: slot "${key}" is placed twice`);
+        placed.add(key);
       }
       elements.push(element);
       elementLines.set(element, lineNum);
@@ -4749,8 +4816,17 @@ function parseCompositionFile(content, fileName) {
             break;
           }
           case "size": {
-            if (words.length !== 2 && !(words.length === 3 && words[1] === "like")) throw new Error(`${at}: invalid size "${value}" (expected "SLOT Nx" or "SLOT like SLOT")`);
+            if (words[1] === "fit" || words[1] === "caps") {
+              const slot2 = slotName(words[0]), rest = words.slice(1), size = readGridSize(rest, at);
+              if (rest.length) throw new Error(`${at}: invalid size "${value}"`);
+              if (size.kind === "fit" && size.foldGap) throw new Error(`${at}: "fold gap" belongs to an element on cells ("on ...")`);
+              if (slot2 in (region.sizes ?? {}) || slot2 in (region.sizesLike ?? {}) || slot2 in (region.sizesGrid ?? {})) throw new Error(`${at}: size of "${slot2}" twice in region "${region.id}"`);
+              (region.sizesGrid ??= {})[slot2] = size;
+              break;
+            }
+            if (words.length !== 2 && !(words.length === 3 && words[1] === "like")) throw new Error(`${at}: invalid size "${value}" (expected "SLOT Nx", "SLOT like SLOT", "SLOT fit" or "SLOT caps N field(s)|Nl")`);
             const slot = slotName(words[0]);
+            if (slot in (region.sizesGrid ?? {})) throw new Error(`${at}: size of "${slot}" twice in region "${region.id}"`);
             region.sizes ??= {};
             region.sizesLike ??= {};
             if (slot in region.sizes || slot in region.sizesLike) throw new Error(`${at}: size of "${slot}" twice in region "${region.id}"`);
@@ -6266,7 +6342,8 @@ function checkStory(story, brand, fileName) {
       const longest = longestText(text, facts, slot.slotType === "list");
       const parts = slot.slotType === "list" ? longest.split("\n") : [longest];
       if (slot.slotType === "list" && slot.maxItems && parts.length > slot.maxItems) say(`${where}: slot "${slotId}" has ${parts.length} items, maxItems is ${slot.maxItems}`);
-      for (const part of parts.map((p) => slot.slotType === "list" ? parseListItem(p).text : p)) {
+      if (markCount(text) > 1) say(`${where}: slot "${slotId}" marks more than one part (==...==)`);
+      for (const part of parts.map((p) => unmarkedText(slot.slotType === "list" ? parseListItem(p).text : p))) {
         if (part.length > slot.maxLength) say(`${where}: slot "${slotId}" is ${part.length} characters long, maxLength is ${slot.maxLength}`);
       }
     }
@@ -6507,6 +6584,23 @@ function checkFiles(files) {
             const n = story.pages.indexOf(page) + 1;
             if (!page.placedPhotos?.[e.photo] && !story.examples.some((ex) => ex.pages.some((ep) => ep.page === n && ep.placedPhotos?.[e.photo]))) error(file, `composition "${cid}": element "${e.name}": page ${n} names no "photo ${e.photo}:"`);
           }
+          const parted = /* @__PURE__ */ new Map();
+          for (const e of composition?.elements ?? []) if (e.kind === "text") e.slots.forEach((slot2, i) => {
+            const part = e.set?.[i]?.part;
+            if (part) parted.set(slot2, (parted.get(slot2) ?? /* @__PURE__ */ new Set()).add(part));
+          });
+          for (const [slot2, parts] of parted) {
+            const n = story.pages.indexOf(page) + 1;
+            const written = [page.texts[slot2], ...story.examples.flatMap((ex) => ex.pages.filter((ep) => ep.page === n).map((ep) => ep.texts[slot2]))].filter((t) => t !== void 0);
+            for (const text of written) {
+              const marked = markedText(text);
+              if (!marked) {
+                error(file, `composition "${cid}": it places a part of "${slot2}", page ${n} marks none in "${text}" (==...==)`);
+                continue;
+              }
+              for (const part of TEXT_PARTS) if (marked[part] && !parts.has(part)) error(file, `composition "${cid}": page ${n}: "${slot2}" has text ${part === "mark" ? "marked" : `${part} the mark`} ("${marked[part]}"), no element places "${slot2}.${part}"`);
+            }
+          }
           if (!composition || composition.mode !== "regions" || !composition.regions || seen.has(as)) continue;
           seen.add(as);
           const told = /* @__PURE__ */ new Set();
@@ -6569,7 +6663,8 @@ function checkFiles(files) {
             if (r.stack && "neighbour" in r.stack && r.stack.gapX !== void 0 && print?.unit !== void 0 && !print.spacers?.includes(r.stack.gapX)) {
               say(`${where}: stack distance ${r.stack.gapX}x is not one of the brand's print spacers`);
             }
-            for (const id of [...r.group ?? [], ...r.baseline ?? [], ...r.fit ?? [], ...Object.keys(r.sizes ?? {}), ...Object.entries(r.sizesLike ?? {}).flat()]) own(id);
+            for (const size of Object.values(r.sizesGrid ?? {})) if (size.kind === "caps" && size.unit === "lines" && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
+            for (const id of [...Object.keys(r.sizesGrid ?? {}), ...r.group ?? [], ...r.baseline ?? [], ...r.fit ?? [], ...Object.keys(r.sizes ?? {}), ...Object.entries(r.sizesLike ?? {}).flat()]) own(id);
           }
           for (const e of composition.elements ?? []) {
             const where = `element "${e.name}"`;
@@ -6578,6 +6673,12 @@ function checkFiles(files) {
             if (e.kind === "color" && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
             if (e.kind === "text") {
               for (const id of e.slots) slot(id, where);
+              for (const [i, of] of (e.set ?? []).entries()) {
+                if (of?.role && !(purpose.use && brand.roles?.[purpose.use]?.[of.role])) say(`${where}: "${of.role}" is no role of purpose "${purpose.id}"'s kind of use (${purpose.use ?? "it names none"})`);
+                if (of?.size?.kind === "caps" && of.size.unit === "lines" && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
+                if (of?.size?.kind === "caps" && of.size.unit === "fields" && rows !== void 0 && of.size.n > rows) say(`${where}: capitals ${of.size.n} fields high, format "${format.id}" has ${rows} fields`);
+                if (of?.size?.kind === "fit" && of.size.foldGap && !(page.spread && half !== void 0 && e.cols[0] <= half && e.cols[1] > half)) say(`${where}: "fold gap" needs a spread and an element across its fold, "${e.slots[i]}" is not`);
+              }
               const counted = [e.inset, ...e.gaps.map((g) => g ?? void 0)].filter((n) => !!n);
               if (counted.length && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
               for (const g of e.gaps) if (g && format.baseline && !print?.lines?.includes(g)) say(`${where}: distance ${g}l is not one of the brand's print lines`);

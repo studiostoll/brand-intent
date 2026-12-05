@@ -1837,10 +1837,37 @@ on 1-4 / 12: logo bottom left
 | `photo KEY` | The story's photo `KEY` ([`photo KEY:`](#page-block-1)) cropped to fill the cells |
 | `cutout KEY [left\|center\|right]` | The story's photo `KEY`, one with a transparent ground, placed by what is drawn on it, not by the file's edges: as large as fits the cells, its lowest ink on their foot, its ink on the left column edge (default), centred, or on the right one |
 | `color NAME` | The brand colour `NAME` filling the cells. A text or logo element whose cells lie within a colour block written before it stands on that colour: the brand's contrast rule gives it its colours, as on a page's plain `background:` |
-| `text SLOT [Nl] SLOT ... [top\|bottom] [left\|right] [inset Nl]` | The slots one below the other, the first one's capitals on the cells' top (default) or the last one's baseline on their foot; between two slots the distance named in lines, else the brand's spacers. `inset Nl`: N lines in from the cells' top and foot; in from a side is a column |
+| `text SLOT [Nl] SLOT ... [top\|bottom] [left\|right] [inset Nl]` | The slots one below the other, the first one's capitals on the cells' top (default) or the last one's baseline on their foot; between two slots the distance named in lines, else the brand's spacers. `inset Nl`: N lines in from the cells' top and foot; in from a side is a column. After a slot's name: a [part](#a-marked-part-of-a-text) of its text (`SLOT.mark`), `role NAME`, a [`size`](#size-from-the-grid) |
 | `logo [top\|bottom] [left\|right]` | The brand's print logo as large as fits the cells, in that corner of them. The logo stands once in a composition, in an element or a region |
 
-Elements lie over the regions, in the order written: a later one covers an earlier one. They avoid nothing, neither each other nor a region's content, and cells nobody takes stay empty. A slot is placed once, by an element or by a region. An element is known by its name, which is unique in the composition: its photo key, its colour, its first slot, or `logo`; `as NAME` names it otherwise. Implementations expose where each element stands by that name.
+Elements lie over the regions, in the order written: a later one covers an earlier one. They avoid nothing, neither each other nor a region's content, and cells nobody takes stay empty. A slot is placed once, by an element or by a region, whole or each part of it once. An element is known by its name, which is unique in the composition: its photo key, its colour, its first slot, or `logo`; `as NAME` names it otherwise. Implementations expose where each element stands by that name.
+
+#### Size from the grid
+
+A display text can take its size from the grid instead of from its style: on an element's text line after the slot's name (`text title size caps 1 field`), or in a region as `size: SLOT ...`.
+
+| Size | Description |
+|------|-------------|
+| `size caps N field(s)` | The capitals as high as N fields: from a field's capital line to the Nth field's foot. Lines as written (a word that doesn't fit moves on), one baseline per N fields: the line pitch is the capitals plus the distance between two fields |
+| `size caps Nl` | The same by lines of the [line grid](#line-grid): the capitals from a capital line to the Nth baseline; line pitch the capitals plus the distance between two fields |
+| `size fit` | The ink of the widest written line spans the columns exactly, from the first letter's ink to the last's, without side bearings. The text stands alone in its element, set left; a region fits the columns its slot is placed on |
+| `size fit fold gap` | As `fit`, on a [spread](#spreads) and across its fold: the spacing of the letters on each side of one gap between two letters is evened out so that the fold lies in the middle of that gap. Elements only |
+
+The size snaps to the grid. With `caps` it is the size whose capitals have exactly that height. With `fit` on a line grid it is the nearest size whose capitals are a whole number of lines high (from a capital line to a baseline), and what that leaves to the width goes evenly between the letters, so capitals, baseline and both ink edges all lie on the grid; a line of a single letter, and a format without a line grid, keep the exact size and stand with the baseline on a line. Letters are never stretched. Without `fold gap`, an implementation reports where a text across a fold is crossed by it.
+
+Text sized from the grid stands with its ink on the alignment edge, as `trim: cap side` sets it: side bearings are taken out, so a line set left starts exactly on its column's edge. A grid size doesn't shrink to fit: where it doesn't hold, the composition doesn't hold.
+
+#### A marked part of a text
+
+A story marks one part of a slot's text between `==`: `We sell very, ==very== good bread`. An element places a part of that text apart from the rest, by the part's name:
+
+```
+on 1-6 / 6: text lead.before bottom
+on 1-12 / 7-9: text lead.mark role statement size fit bottom
+on 1-6 / 10: text lead.after
+```
+
+`SLOT.before`, `SLOT.mark` and `SLOT.after` are what stands before the mark, the marked words and what follows. Each is set in the slot's role unless the line says `role NAME`, another role of the purpose's kind of use, for it; a part takes `size` like a whole slot. A composition that places any part places all the page's text has: a part with text and no element is an error, and so is a page that marks nothing. Wherever a text is shown without a composition that places its parts (another composition, a caption, a list), the signs are gone and it reads as one text. `==` marks a part only where it opens and closes on a character that is no space; a text marks one part at most, and `maxLength` counts it without the signs.
 
 #### Distances in lines
 

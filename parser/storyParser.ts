@@ -17,6 +17,7 @@ import { personLabel, hasSomethingToShow, type ParsedPerson } from './personPars
 import { groupHasSomethingToShow, type ParsedGroup } from './groupParser';
 import { isHexItem, type ParsedWork } from './workParser';
 import { parseListItem } from './icons';
+import { markCount, unmarkedText } from './textMark';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -927,8 +928,9 @@ export function checkStory(
       const longest = longestText(text, facts, slot.slotType === 'list');
       const parts = slot.slotType === 'list' ? longest.split('\n') : [longest];
       if (slot.slotType === 'list' && slot.maxItems && parts.length > slot.maxItems) say(`${where}: slot "${slotId}" has ${parts.length} items, maxItems is ${slot.maxItems}`);
-      // A list entry counts its text, not the `[icon]` it names
-      for (const part of parts.map(p => slot.slotType === 'list' ? parseListItem(p).text : p)) {
+      if (markCount(text) > 1) say(`${where}: slot "${slotId}" marks more than one part (==...==)`);
+      // A list entry counts its text, not the `[icon]` it names; a mark's signs are no text
+      for (const part of parts.map(p => unmarkedText(slot.slotType === 'list' ? parseListItem(p).text : p))) {
         if (part.length > slot.maxLength) say(`${where}: slot "${slotId}" is ${part.length} characters long, maxLength is ${slot.maxLength}`);
       }
     }

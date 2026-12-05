@@ -9,6 +9,7 @@
  */
 
 import { isSlotIdShape, isReservedSlotName, type SlotId } from './types';
+import { TEXT_PARTS, type TextPart } from './textMark';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -64,10 +65,45 @@ export type ParsedElement = {
   | { kind: 'color'; color: string }
   /** Slots of the page's purpose, one below the other on the cells' top or foot (`v`), `gaps` lines between two where
    *  named; `inset`: that many lines in from the cells' top and foot. */
-  | { kind: 'text'; slots: SlotId[]; gaps: (number | null)[]; v: 'top' | 'bottom'; h: 'left' | 'right'; inset?: number }
+  | { kind: 'text'; slots: SlotId[]; gaps: (number | null)[]; v: 'top' | 'bottom'; h: 'left' | 'right'; inset?: number;
+      /** What the line says of a slot beyond its name, by its place in `slots` (`null`: nothing); absent where it
+       *  says so of none. */
+      set?: (ElementSlot | null)[] }
   /** The brand's print logo, as large as fits the cells, in their corner `v h`. */
   | { kind: 'logo'; v: 'top' | 'bottom'; h: 'left' | 'right' }
 );
+
+/** A size taken from the grid (`size fit`, `size caps 1 field`, `size caps 6l`). `fit`: as large as the text's ink spans
+ *  its columns exactly; `foldGap` (`size fit fold gap`): on a spread the fold falls between two letters. `caps`: the
+ *  capitals as high as that many fields, or lines, of the grid. */
+export type GridSize = { kind: 'fit'; foldGap?: true } | { kind: 'caps'; n: number; unit: 'fields' | 'lines' };
+
+/** What an element's text line says of one slot (`lead.mark role statement size fit`). */
+export interface ElementSlot {
+  /** The part of the slot's text this element shows, by the mark the story writes in it (`markedText`). */
+  part?: TextPart;
+  /** A role of the purpose's kind of use that the slot is set in here, instead of the one its `typography:` names. */
+  role?: string;
+  size?: GridSize;
+}
+
+/** `fit [fold gap]` or `caps N field|fields` / `caps Nl`, from the words after `size`; takes the words it reads. */
+function readGridSize(words: string[], at: string): GridSize {
+  const bad = (): never => { throw new Error(`${at}: invalid size "${words.join(' ')}" (expected "fit", "fit fold gap", "caps N field(s)" or "caps Nl")`); };
+  const first = words.shift();
+  if (first === 'fit') {
+    if (words[0] !== 'fold') return { kind: 'fit' };
+    if (words[1] !== 'gap') { words.unshift('fit'); bad(); }
+    words.splice(0, 2);
+    return { kind: 'fit', foldGap: true };
+  }
+  if (first !== 'caps') { words.unshift(first ?? ''); bad(); }
+  const lines = words[0]?.match(/^(\d+)l$/);
+  if (lines && Number(lines[1]) >= 1) { words.shift(); return { kind: 'caps', n: Number(lines[1]), unit: 'lines' }; }
+  if (/^\d+$/.test(words[0] ?? '') && Number(words[0]) >= 1 && /^fields?$/.test(words[1] ?? '')) { const n = Number(words[0]); words.splice(0, 2); return { kind: 'caps', n, unit: 'fields' }; }
+  words.unshift('caps');
+  return bad();
+}
 
 /** Where each element of a composition stands on a sheet, by name, in mm: `left` and `right` on column edges, `top` and
  *  `foot` on field edges (a text's `inset:` lines in from them). `edges`: the sheet's (`formatEdges`). A cut-out or a
@@ -127,22 +163,42 @@ function readElement(rest: string, at: string): ParsedElement {
         words.splice(i, 2);
       }
       const v = take('top', 'bottom') ?? 'top', h = take('left', 'right') ?? 'left';
-      const slots: SlotId[] = [], gaps: (number | null)[] = [];
+      const slots: SlotId[] = [], gaps: (number | null)[] = [], set: (ElementSlot | null)[] = [];
       let gap: number | null = null;
-      for (const w of words) {
+      while (words.length) {
+        const w = words.shift()!;
+        if (w === 'role' || w === 'size') {
+          if (!slots.length || gap !== null) throw new Error(`${at}: "${w}" follows the slot it speaks of`);
+          const of = set[slots.length - 1] ??= {};
+          if (of[w] !== undefined) throw new Error(`${at}: "${w}" twice for "${slots[slots.length - 1]}"`);
+          if (w === 'role') of.role = id(words.shift(), 'a role after "role"');
+          else of.size = readGridSize(words, at);
+          continue;
+        }
         const n = w.match(/^(\d+)l$/);
         if (n) {
           if (!slots.length || gap !== null) throw new Error(`${at}: a distance stands between two slots, got "${w}"`);
           gap = Number(n[1]);
           continue;
         }
-        if (!checkSlotName(w, at)) throw new Error(`${at}: "${w}" is no slot name (expected lowercase letters, digits and hyphens)`);
+        // `slot.mark`: the part of the slot's text the story marks, or what stands before or after it
+        const [slot, part, ...more] = w.split('.');
+        if (more.length || (part !== undefined && !(TEXT_PARTS as readonly string[]).includes(part))) throw new Error(`${at}: invalid slot "${w}" (expected "SLOT" or "SLOT.${TEXT_PARTS.join('|')}")`);
+        if (!checkSlotName(slot, at)) throw new Error(`${at}: "${w}" is no slot name (expected lowercase letters, digits and hyphens)`);
         if (slots.length) gaps.push(gap);
-        slots.push(w as SlotId);
+        if (slots.includes(slot as SlotId)) throw new Error(`${at}: slot "${slot}" twice in one element`);
+        slots.push(slot as SlotId);
+        set.push(part ? { part: part as TextPart } : null);
         gap = null;
       }
       if (!slots.length || gap !== null) throw new Error(`${at}: text needs its slots, a distance only between two ("text title 2l lead")`);
-      return { ...named(slots[0]), kind, slots, gaps, v, h, ...(inset ? { inset } : {}) };
+      set.forEach((of, i) => {
+        if (of?.size?.kind !== 'fit') return;
+        if (slots.length > 1) throw new Error(`${at}: "size fit" fills the element's columns, "${slots[i]}" stands alone in it`);
+        if (h !== 'left') throw new Error(`${at}: "size fit" spans the columns, it takes no side`);
+      });
+      const first = set[0]?.part ? `${slots[0]}-${set[0].part}` : slots[0];
+      return { ...named(first), kind, slots, gaps, v, h, ...(inset ? { inset } : {}), ...(set.some(x => x) ? { set } : {}) };
     }
     default: throw new Error(`${at}: unknown element "${kind}" (${form})`);
   }
@@ -176,6 +232,8 @@ export interface ParsedRegion {
   sizes?: Record<string, number>;
   /** Slot → the slot whose size it takes (`size: arrow like place`). */
   sizesLike?: Record<string, SlotId>;
+  /** Slot → a size taken from the grid (`size: statement caps 1 field`, `size: title fit`: the columns it is placed on). */
+  sizesGrid?: Record<string, GridSize>;
   /** The region stands once per item of the page's list (`repeat: way`), each time with that item's texts. With
    *  `columns:` it may name several kinds (`repeat: text checklist facts`): the page's items of those kinds flow down
    *  the columns in the order the page writes them, each with its own slots. */
@@ -509,9 +567,12 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
         if (logoRegionLine) throw new Error(`${at}: the logo stands once (line ${logoRegionLine})`);
         logoRegionLine = lineNum;
       }
-      for (const slot of element.kind === 'text' ? element.slots : []) {
-        if (placed.has(slot)) throw new Error(`${at}: slot "${slot}" is placed twice`);
-        placed.add(slot);
+      for (const [i, slot] of (element.kind === 'text' ? element.slots : []).entries()) {
+        // A slot's text is placed whole, or in parts, each once
+        const part = element.kind === 'text' ? element.set?.[i]?.part : undefined, key = part ? `${slot}.${part}` : slot;
+        const taken = part ? [key, slot] : [slot, ...TEXT_PARTS.map(p => `${slot}.${p}`)];
+        if (taken.some(k => placed.has(k))) throw new Error(`${at}: slot "${key}" is placed twice`);
+        placed.add(key);
       }
       elements.push(element);
       elementLines.set(element, lineNum);
@@ -659,9 +720,19 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
           case 'baseline': { once(region.baseline); region.baseline = slotList(); break; }
           case 'fit': { once(region.fit); region.fit = slotList(); break; }
           case 'size': {
+            // `size: SLOT fit` or `size: SLOT caps ...`: a size taken from the grid
+            if (words[1] === 'fit' || words[1] === 'caps') {
+              const slot = slotName(words[0]), rest = words.slice(1), size = readGridSize(rest, at);
+              if (rest.length) throw new Error(`${at}: invalid size "${value}"`);
+              if (size.kind === 'fit' && size.foldGap) throw new Error(`${at}: "fold gap" belongs to an element on cells ("on ...")`);
+              if (slot in (region.sizes ?? {}) || slot in (region.sizesLike ?? {}) || slot in (region.sizesGrid ?? {})) throw new Error(`${at}: size of "${slot}" twice in region "${region.id}"`);
+              (region.sizesGrid ??= {})[slot] = size;
+              break;
+            }
             // `size: SLOT Nx`, or `size: SLOT like OTHER`: as large as another slot of the region
-            if (words.length !== 2 && !(words.length === 3 && words[1] === 'like')) throw new Error(`${at}: invalid size "${value}" (expected "SLOT Nx" or "SLOT like SLOT")`);
+            if (words.length !== 2 && !(words.length === 3 && words[1] === 'like')) throw new Error(`${at}: invalid size "${value}" (expected "SLOT Nx", "SLOT like SLOT", "SLOT fit" or "SLOT caps N field(s)|Nl")`);
             const slot = slotName(words[0]);
+            if (slot in (region.sizesGrid ?? {})) throw new Error(`${at}: size of "${slot}" twice in region "${region.id}"`);
             region.sizes ??= {};
             region.sizesLike ??= {};
             if (slot in region.sizes || slot in region.sizesLike) throw new Error(`${at}: size of "${slot}" twice in region "${region.id}"`);

@@ -425,5 +425,33 @@ test('on: each element\'s edges in mm, a text\'s inset lines in from its cells',
   assertThrows(() => elementEdges(ruled('on 13 / 1: color sand\n'), edges), /outside the sheet/, 'past the columns');
 });
 
+test('on: a slot\'s part, role and size from the grid', () => {
+  const c = ruled('on 1-12 / 1-2: text title size caps 1 field\non 1-6 / 3: text lead.before bottom\non 1-12 / 4-5: text lead.mark role title size fit bottom\non 1-6 / 6: text lead.after role title size caps 3l\n');
+  assertEq(c.elements!.map(e => e.name), ['title', 'lead-before', 'lead-mark', 'lead-after']);
+  assertEq(c.elements![0], { name: 'title', cols: [1, 12], fields: [1, 2], kind: 'text', slots: ['title'], gaps: [], v: 'top', h: 'left', set: [{ size: { kind: 'caps', n: 1, unit: 'fields' } }] });
+  assertEq((c.elements![2] as { set: unknown }).set, [{ part: 'mark', role: 'title', size: { kind: 'fit' } }]);
+  assertEq((c.elements![3] as { set: unknown }).set, [{ part: 'after', role: 'title', size: { kind: 'caps', n: 3, unit: 'lines' } }]);
+  assertEq((ruled('on 7-18 / 1: text title size fit fold gap\n').elements![0] as { set: unknown }).set, [{ size: { kind: 'fit', foldGap: true } }]);
+  assertEq((ruled('on 1 / 1: text title 2l lead size caps 2 fields bottom\n').elements![0] as { slots: unknown; gaps: unknown; v: unknown }).slots, ['title', 'lead']);
+});
+
+test('on: errors of parts and sizes', () => {
+  assertThrows(() => ruled('on 1 / 1: text title.middle\n'), /invalid slot "title.middle"/, 'part');
+  assertThrows(() => ruled('on 1 / 1: text size fit\n'), /follows the slot/, 'no slot');
+  assertThrows(() => ruled('on 1 / 1: text title size big\n'), /invalid size/, 'size');
+  assertThrows(() => ruled('on 1 / 1: text title size caps 2\n'), /invalid size/, 'no unit');
+  assertThrows(() => ruled('on 1 / 1: text title lead size fit\n'), /stands alone/, 'fit in a group');
+  assertThrows(() => ruled('on 1 / 1: text title size fit right\n'), /takes no side/, 'fit right');
+  assertThrows(() => ruled('on 1 / 1: text title.mark\non 2 / 2: text title\n'), /placed twice/, 'part and whole');
+  assertThrows(() => ruled('on 1 / 1: text title.mark\non 2 / 2: text title.mark as again\n'), /placed twice/, 'part twice');
+});
+
+test('region size: from the grid', () => {
+  const c = ruled('region a\n  fields: 1-5\n  place: title top 1-12\n  size: title caps 1 field\n  size: lead fit\n');
+  assertEq(c.regions![0].sizesGrid, { title: { kind: 'caps', n: 1, unit: 'fields' }, lead: { kind: 'fit' } });
+  assertThrows(() => ruled('region a\n  fields: 1-5\n  size: title fit fold gap\n'), /fold gap/, 'fold in a region');
+  assertThrows(() => ruled('region a\n  fields: 1-5\n  size: title 2x\n  size: title fit\n'), /twice/, 'twice');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

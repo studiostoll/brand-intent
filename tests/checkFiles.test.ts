@@ -212,6 +212,23 @@ test('use: the slots name roles of that kind, not styles', () => {
     assertEq(own(added(with_('1-4 / 3', 'sand', false))).some(m => m.includes('names no "photo shot:"')), true, 'photo');
   });
 
+  test('regions: parts of a marked text are marked by the page and all placed, a role is one of the kind, a fold needs a spread', () => {
+    const [a] = purpose(base()).slots.map(sl => sl.id);
+    const own = (m: string[]) => m.filter(x => x.includes('composition "printed"') || x.includes('marks more than one'));
+    const with_ = (line: string, written: string) => (f: BrandFiles) => {
+      regionsBase(f, `id: printed\nimage: none\n\n${line}`);
+      for (const page of f.stories[0].pages) page.texts = { ...page.texts, [a]: written };
+      for (const ex of f.stories[0].examples) for (const ep of ex.pages) delete ep.texts[a];
+    };
+    const parts = `on 1 / 1: text ${a}.before\non 1 / 2: text ${a}.mark\n`;
+    assertEq(own(added(with_(parts, 'Very ==good=='))), [], 'holds');
+    assertEq(own(added(with_(parts, 'Very good'))).some(m => m.includes('marks none')), true, 'no mark');
+    assertEq(own(added(with_(parts, 'Very ==good== bread'))).some(m => m.includes(`no element places "${a}.after"`)), true, 'text lost');
+    assertEq(own(added(with_(parts, '==a== ==b=='))).some(m => m.includes('marks more than one')), true, 'two marks');
+    assertEq(own(added(with_(`on 1 / 1: text ${a} role nope\n`, 'x'))).some(m => m.includes('"nope" is no role')), true, 'role');
+    assertEq(own(added(with_(`on 1-4 / 1: text ${a} size fit fold gap\n`, 'x'))).some(m => m.includes('needs a spread')), true, 'fold');
+  });
+
   test('regions: a repeated region holds its item\'s slots, the others the rest', () => {
     const [a, b] = purpose(base()).slots.map(sl => sl.id);
     // The item's slot moves into item blocks in every example that writes it

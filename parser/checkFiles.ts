@@ -13,6 +13,8 @@ import type { ParsedComposition } from './compositionParser';
 import type { ParsedPurpose } from './purposeParser';
 import { checkPurpose } from './purposeParser';
 import type { ParsedStory } from './storyParser';
+import { markedText, TEXT_PARTS, type TextPart } from './textMark';
+import type { SlotId } from './types';
 import { checkStory, storyPlace, storyTextVariables, variableProblem } from './storyParser';
 import type { ParsedPlace } from './placeParser';
 import type { ParsedTime } from './timeParser';
@@ -213,6 +215,18 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
             const n = story.pages.indexOf(page) + 1;
             if (!page.placedPhotos?.[e.photo] && !story.examples.some(ex => ex.pages.some(ep => ep.page === n && ep.placedPhotos?.[e.photo]))) error(file, `composition "${cid}": element "${e.name}": page ${n} names no "photo ${e.photo}:"`);
           }
+          // A composition that places parts of a slot's text: the page's text marks the part, and every part it has is placed
+          const parted = new Map<string, Set<TextPart>>();
+          for (const e of composition?.elements ?? []) if (e.kind === 'text') e.slots.forEach((slot, i) => { const part = e.set?.[i]?.part; if (part) parted.set(slot, (parted.get(slot) ?? new Set()).add(part)); });
+          for (const [slot, parts] of parted) {
+            const n = story.pages.indexOf(page) + 1;
+            const written = [page.texts[slot as SlotId], ...story.examples.flatMap(ex => ex.pages.filter(ep => ep.page === n).map(ep => ep.texts[slot as SlotId]))].filter((t): t is string => t !== undefined);
+            for (const text of written) {
+              const marked = markedText(text);
+              if (!marked) { error(file, `composition "${cid}": it places a part of "${slot}", page ${n} marks none in "${text}" (==...==)`); continue; }
+              for (const part of TEXT_PARTS) if (marked[part] && !parts.has(part)) error(file, `composition "${cid}": page ${n}: "${slot}" has text ${part === 'mark' ? 'marked' : `${part} the mark`} ("${marked[part]}"), no element places "${slot}.${part}"`);
+            }
+          }
           if (!composition || composition.mode !== 'regions' || !composition.regions || seen.has(as)) continue;
           seen.add(as);
           const told = new Set<string>();
@@ -265,7 +279,8 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
             if (r.stack && 'neighbour' in r.stack && r.stack.gapX !== undefined && print?.unit !== undefined && !print.spacers?.includes(r.stack.gapX)) {
               say(`${where}: stack distance ${r.stack.gapX}x is not one of the brand's print spacers`);
             }
-            for (const id of [...(r.group ?? []), ...(r.baseline ?? []), ...(r.fit ?? []), ...Object.keys(r.sizes ?? {}), ...Object.entries(r.sizesLike ?? {}).flat()]) own(id);
+            for (const size of Object.values(r.sizesGrid ?? {})) if (size.kind === 'caps' && size.unit === 'lines' && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
+            for (const id of [...Object.keys(r.sizesGrid ?? {}), ...(r.group ?? []), ...(r.baseline ?? []), ...(r.fit ?? []), ...Object.keys(r.sizes ?? {}), ...Object.entries(r.sizesLike ?? {}).flat()]) own(id);
           }
           // Elements on cells: inside the format's grid, their slots the purpose's, their colour the brand's, their photos named by the page
           for (const e of composition.elements ?? []) {
@@ -275,6 +290,12 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
             if (e.kind === 'color' && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
             if (e.kind === 'text') {
               for (const id of e.slots) slot(id, where);
+              for (const [i, of] of (e.set ?? []).entries()) {
+                if (of?.role && !(purpose.use && brand.roles?.[purpose.use]?.[of.role])) say(`${where}: "${of.role}" is no role of purpose "${purpose.id}"'s kind of use (${purpose.use ?? 'it names none'})`);
+                if (of?.size?.kind === 'caps' && of.size.unit === 'lines' && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
+                if (of?.size?.kind === 'caps' && of.size.unit === 'fields' && rows !== undefined && of.size.n > rows) say(`${where}: capitals ${of.size.n} fields high, format "${format.id}" has ${rows} fields`);
+                if (of?.size?.kind === 'fit' && of.size.foldGap && !(page.spread && half !== undefined && e.cols[0] <= half && e.cols[1] > half)) say(`${where}: "fold gap" needs a spread and an element across its fold, "${e.slots[i]}" is not`);
+              }
               const counted = [e.inset, ...e.gaps.map(g => g ?? undefined)].filter((n): n is number => !!n);
               if (counted.length && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
               for (const g of e.gaps) if (g && format.baseline && !print?.lines?.includes(g)) say(`${where}: distance ${g}l is not one of the brand's print lines`);

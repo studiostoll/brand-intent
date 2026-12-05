@@ -4,6 +4,7 @@
  * Run: npm test
  */
 
+import { markedText, unmarkedText, markCount } from '../parser/textMark';
 import { parseStoryFile, checkStory, storyPlace, storyTextVariables } from '../parser/storyParser';
 import { addressStreet, type ParsedPlace } from '../parser/placeParser';
 import { parsePurposeFile } from '../parser/purposeParser';
@@ -715,6 +716,13 @@ test('photo KEY: the photos of a page\'s elements, with a crop\'s focus and zoom
   assertThrows(() => parse('page\n  purpose: notice\n  photo a: one focus 40%\n'), 'invalid photo a');
   assertThrows(() => parse('page\n  purpose: notice\n  photo a: one focus 40% 120%\n'), 'a point of the photo');
   assertThrows(() => parse('page\n  purpose: notice\n  photo a: one focus 40% 40% zoom 80%\n'), 'zoom is at least 100%');
+});
+
+test('a marked part of a text: its parts, and the text without the signs', () => {
+  assertEq(markedText('We roast and sell very, ==very== good\nbread'), { before: 'We roast and sell very,', mark: 'very', after: 'good\nbread' });
+  assertEq(markedText('==Bread== daily'), { before: '', mark: 'Bread', after: 'daily' });
+  assertEq([markedText('a == b == c'), unmarkedText('a == b == c'), markCount('==a== and ==b c==')], [undefined, 'a == b == c', 2]);
+  assertEq(unmarkedText('Our ==bread==.'), 'Our bread.');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
