@@ -47,6 +47,107 @@ const ILLUSTRATION_ANCHORS = new Set<string>([
 /** One `place:` line of a region: a slot on the region's top or bottom edge, across columns `cols` (1-based). */
 export interface ParsedRegionPlace { slot: SlotId; edge: 'top' | 'bottom'; side: 'left' | 'right'; cols: [number, number] }
 
+/** An element of a printed piece on a rectangle of cells (`on 1-8 / 3-4: ...`, `mode: regions`): columns by fields,
+ *  both 1-based and inclusive. Elements lie over the regions, in the order written, and may overlap. */
+export type ParsedElement = {
+  /** What the element is known by: `as NAME`, else its photo key, colour, first slot, or `logo`. */
+  name: string;
+  cols: [number, number];
+  fields: [number, number];
+} & (
+  /** A photo of the story (`photo KEY:` there), cropped to fill the cells. */
+  | { kind: 'photo'; photo: string }
+  /** A photo of the story with a transparent ground, placed by what is drawn on it, not by its file's edges: as large
+   *  as fits the cells, its lowest ink on their foot, aligned `h`. */
+  | { kind: 'cutout'; photo: string; h: 'left' | 'center' | 'right' }
+  /** A block of a brand colour that fills the cells. */
+  | { kind: 'color'; color: string }
+  /** Slots of the page's purpose, one below the other on the cells' top or foot (`v`), `gaps` lines between two where
+   *  named; `inset`: that many lines in from the cells' top and foot. */
+  | { kind: 'text'; slots: SlotId[]; gaps: (number | null)[]; v: 'top' | 'bottom'; h: 'left' | 'right'; inset?: number }
+  /** The brand's print logo, as large as fits the cells, in their corner `v h`. */
+  | { kind: 'logo'; v: 'top' | 'bottom'; h: 'left' | 'right' }
+);
+
+/** Where each element of a composition stands on a sheet, by name, in mm: `left` and `right` on column edges, `top` and
+ *  `foot` on field edges (a text's `inset:` lines in from them). `edges`: the sheet's (`formatEdges`). A cut-out or a
+ *  logo is drawn inside this rectangle. */
+export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elements'>, edges: { columns: { left: number; right: number }[]; fields: { top: number; foot: number }[]; lines: number[] }): Record<string, { left: number; right: number; top: number; foot: number }> {
+  const lineMm = edges.lines.length > 1 ? edges.lines[1] - edges.lines[0] : 0;
+  return Object.fromEntries((composition.elements ?? []).map(e => {
+    const l = edges.columns[e.cols[0] - 1], r = edges.columns[e.cols[1] - 1], t = edges.fields[e.fields[0] - 1], f = edges.fields[e.fields[1] - 1];
+    if (!l || !r || !t || !f) throw new Error(`${composition.id}.composition: element "${e.name}" on ${e.cols.join('-')} / ${e.fields.join('-')} lies outside the sheet`);
+    const inset = e.kind === 'text' ? (e.inset ?? 0) * lineMm : 0;
+    return [e.name, { left: l.left, right: r.right, top: t.top + inset, foot: f.foot - inset }];
+  }));
+}
+
+/** `on COLS / FIELDS: KIND ...`, the line's part after `on`. */
+function readElement(rest: string, at: string): ParsedElement {
+  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | logo"';
+  const m = rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
+  if (!m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
+  const range = (v: string, what: string): [number, number] => {
+    const [a, b = a] = v.split('-').map(Number);
+    if (a < 1 || b < a) throw new Error(`${at}: invalid ${what} "${v}" (counted from 1, ascending)`);
+    return [a, b];
+  };
+  const cells = { cols: range(m[1], 'columns'), fields: range(m[2], 'fields') };
+  const words = m[3].trim().split(/\s+/);
+  const kind = words.shift()!;
+  let as: string | undefined;
+  const asAt = words.indexOf('as');
+  if (asAt !== -1) {
+    if (asAt !== words.length - 2) throw new Error(`${at}: "as NAME" stands last in an element's line`);
+    as = words[asAt + 1];
+    words.splice(asAt);
+  }
+  const id = (w: string | undefined, what: string): string => {
+    if (!w || !/^[a-z][a-z0-9-]*$/.test(w)) throw new Error(`${at}: ${kind} needs ${what} (lowercase letters, digits and hyphens), got "${w ?? ''}"`);
+    return w;
+  };
+  const named = (name: string) => ({ name: as === undefined ? name : id(as, 'a name after "as"'), ...cells });
+  const done = () => { if (words.length) throw new Error(`${at}: ${kind}: unexpected "${words.join(' ')}"`); };
+  const take = <T extends string>(...allowed: T[]): T | undefined => {
+    const i = words.findIndex(w => (allowed as string[]).includes(w));
+    return i === -1 ? undefined : words.splice(i, 1)[0] as T;
+  };
+  switch (kind) {
+    case 'photo': { const photo = id(words.shift(), 'a photo key'); done(); return { ...named(photo), kind, photo }; }
+    case 'cutout': { const photo = id(words.shift(), 'a photo key'); const h = take('left', 'center', 'right') ?? 'left'; done(); return { ...named(photo), kind, photo, h }; }
+    case 'color': { const color = id(words.shift(), 'a brand colour'); done(); return { ...named(color), kind, color }; }
+    case 'logo': { const v = take('top', 'bottom') ?? 'top', h = take('left', 'right') ?? 'left'; done(); return { ...named('logo'), kind, v, h }; }
+    case 'text': {
+      let inset: number | undefined;
+      const i = words.indexOf('inset');
+      if (i !== -1) {
+        const n = words[i + 1]?.match(/^(\d+)l$/);
+        if (!n || Number(n[1]) < 1) throw new Error(`${at}: invalid inset "${words[i + 1] ?? ''}" (expected a count of lines, e.g. "1l")`);
+        inset = Number(n[1]);
+        words.splice(i, 2);
+      }
+      const v = take('top', 'bottom') ?? 'top', h = take('left', 'right') ?? 'left';
+      const slots: SlotId[] = [], gaps: (number | null)[] = [];
+      let gap: number | null = null;
+      for (const w of words) {
+        const n = w.match(/^(\d+)l$/);
+        if (n) {
+          if (!slots.length || gap !== null) throw new Error(`${at}: a distance stands between two slots, got "${w}"`);
+          gap = Number(n[1]);
+          continue;
+        }
+        if (!checkSlotName(w, at)) throw new Error(`${at}: "${w}" is no slot name (expected lowercase letters, digits and hyphens)`);
+        if (slots.length) gaps.push(gap);
+        slots.push(w as SlotId);
+        gap = null;
+      }
+      if (!slots.length || gap !== null) throw new Error(`${at}: text needs its slots, a distance only between two ("text title 2l lead")`);
+      return { ...named(slots[0]), kind, slots, gaps, v, h, ...(inset ? { inset } : {}) };
+    }
+    default: throw new Error(`${at}: unknown element "${kind}" (${form})`);
+  }
+}
+
 /** A region of a printed piece: a run of the format's fields, top to bottom (`mode: regions`). */
 export interface ParsedRegion {
   id: string;
@@ -137,6 +238,8 @@ export interface ParsedComposition {
   illustration?: ParsedIllustration;
   /** The regions of a printed piece (`mode: regions` only), top to bottom. */
   regions?: ParsedRegion[];
+  /** The elements on cells (`on ...` lines, `mode: regions` only), in the order written: a later one lies on top. */
+  elements?: ParsedElement[];
 }
 
 /** A sticky (repetition) region — composed elements that don't participate in flow. */
@@ -317,6 +420,8 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
   let description = '';
   let mode: 'flow' | 'grid' | 'regions' | null = null;
   const regions: ParsedRegion[] = [];
+  const elements: ParsedElement[] = [];
+  const elementLines = new Map<ParsedElement, number>();
   let region: ParsedRegion | null = null;
   const regionLines = new Map<ParsedRegion, number>();
   /** Regions whose "fields:" line was read. */
@@ -392,6 +497,27 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
       continue;
     }
 
+
+    // Regions mode: an element on cells, a line of its own; it ends the region block above it
+    const elementHead = line.match(/^on\s+(.*)$/);
+    if (elementHead) {
+      const at = `${fileName}:${lineNum}`;
+      if (mode !== null && mode !== 'regions') throw new Error(`${at}: "on" places an element on cells, it needs "mode: regions" (this composition is in ${mode} mode)`);
+      const element = readElement(elementHead[1].trim(), at);
+      if (elements.some(e => e.name === element.name)) throw new Error(`${at}: more than one element "${element.name}" (name one of them: "as NAME")`);
+      if (element.kind === 'logo') {
+        if (logoRegionLine) throw new Error(`${at}: the logo stands once (line ${logoRegionLine})`);
+        logoRegionLine = lineNum;
+      }
+      for (const slot of element.kind === 'text' ? element.slots : []) {
+        if (placed.has(slot)) throw new Error(`${at}: slot "${slot}" is placed twice`);
+        placed.add(slot);
+      }
+      elements.push(element);
+      elementLines.set(element, lineNum);
+      region = null;
+      continue;
+    }
 
     // Regions mode: "region ID" opens a block, its keys follow until the next region
     const regionHead = line.match(/^region(?:\s+(.*))?$/);
@@ -952,17 +1078,17 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
   }
 
   // Regions mode: inferred from the blocks when no mode line says otherwise
-  if (regions.length && mode === null) mode = 'regions';
+  if ((regions.length || elements.length) && mode === null) mode = 'regions';
   if (mode === 'regions') {
-    if (!regions.length) throw new Error(`${fileName}: "mode: regions" needs at least one "region" block`);
+    if (!regions.length && !elements.length) throw new Error(`${fileName}: "mode: regions" needs a "region" block or an element ("on ...")`);
     if (foreign) throw new Error(`${fileName}:${(foreign as { line: number }).line}: ${(foreign as { what: string }).what} is not allowed in regions mode (a region places its slots itself)`);
     let next = 1;
     const numbered = regions.filter(r => Array.isArray(r.fields)), rests = regions.filter(r => r.fields === 'rest'), lines = regions.filter(r => r.fields === 'line');
     for (const r of regions) if (!fieldsSet.has(r)) throw new Error(`${fileName}:${regionLines.get(r)}: region "${r.id}" needs "fields:" (or "line:")`);
-    if (lines.length === regions.length) throw new Error(`${fileName}:${regionLines.get(regions[0])}: a line stands on the edge of fields, at least one region needs "fields:"`);
+    if (regions.length && lines.length === regions.length) throw new Error(`${fileName}:${regionLines.get(regions[0])}: a line stands on the edge of fields, at least one region needs "fields:"`);
     for (const r of lines) if (r.stack && 'field' in r.stack) throw new Error(`${fileName}:${stackLines.get(r)}: region "${r.id}" is a line, its stack has no field to stand on`);
     if (numbered.length && numbered.length < regions.length - lines.length) throw new Error(`${fileName}:${regionLines.get(regions.find(r => r.fields === 'content' || r.fields === 'rest')!)}: fields by number and "content"/"rest" don't mix in one composition`);
-    if (!numbered.length && rests.length !== 1) throw new Error(`${fileName}:${regionLines.get(rests[1] ?? regions[0])}: a composition with "content" regions has one "rest" region, ${rests.length ? 'not two' : 'none here'}`);
+    if (regions.length && !numbered.length && rests.length !== 1) throw new Error(`${fileName}:${regionLines.get(rests[1] ?? regions[0])}: a composition with "content" regions has one "rest" region, ${rests.length ? 'not two' : 'none here'}`);
     for (const r of regions) {
       const at = `${fileName}:${regionLines.get(r)}`;
       if (Array.isArray(r.fields)) {
@@ -1002,6 +1128,8 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
     }
   } else if (regions.length) {
     throw new Error(`${fileName}:${regionLines.get(regions[0])}: "region" needs "mode: regions"`);
+  } else if (elements.length) {
+    throw new Error(`${fileName}:${elementLines.get(elements[0])}: "on" needs "mode: regions"`);
   }
 
   // Validate required fields
@@ -1013,5 +1141,5 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
   if (flow && anchoredFlows.length) throw new Error(`${fileName}: a plain "flow:" and anchored flows (flow: top|center|bottom) can't be combined`);
   if (!image) image = 'full'; // default to full-bleed image
   if (mode !== 'regions' && !logo && !logoNone && !sticky.length) throw new Error(`${fileName}: missing "logo:" line (or use sticky: block)`);
-  return { id, name, description, mode, image, imageExplicit, logo, logoNone: logoNone || undefined, icon, slots, sticky, flow, anchoredFlows, illustration, ...(mode === 'regions' ? { regions } : {}) };
+  return { id, name, description, mode, image, imageExplicit, logo, logoNone: logoNone || undefined, icon, slots, sticky, flow, anchoredFlows, illustration, ...(mode === 'regions' ? { regions } : {}), ...(elements.length ? { elements } : {}) };
 }

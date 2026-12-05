@@ -71,12 +71,13 @@ export type { ParsedFormat, FormatPages, FormatBaseline, FormatEdges } from './f
 export { parsePurposeFile, checkPurpose } from './purposeParser';
 export type { ParsedPurpose, ParsedPurposeSlot, ParsedPurposeItem, ParsedItemTexts, ParsedExample, CountRange, Density, ListMarker } from './purposeParser';
 
-export { parseCompositionFile } from './compositionParser';
+export { parseCompositionFile, elementEdges } from './compositionParser';
 export type {
   ParsedComposition,
   ParsedFlowRegion,
   ParsedRegion,
   ParsedRegionPlace,
+  ParsedElement,
   ParsedStickyRegion,
   ParsedFlowItem,
   ParsedImageRegion,
@@ -98,7 +99,7 @@ export { parseGroupFile, checkGroup, groupHasSomethingToShow } from './groupPars
 export type { ParsedGroup } from './groupParser';
 export { parseWorkFile, checkWork, isWorkInSeason, daysUntil, isWorkWithdrawn, workItem, isHexItem, colorDistance } from './workParser';
 export type { ParsedWork, WorkDate, WorkItem, WorkReview } from './workParser';
-export type { ParsedStory, ParsedStoryPage, ParsedStoryExample, ParsedStoryExamplePage, StoryVariable } from './storyParser';
+export type { ParsedStory, ParsedStoryPage, ParsedStoryExample, ParsedStoryExamplePage, ParsedPlacedPhoto, StoryVariable } from './storyParser';
 
 export { checkFiles } from './checkFiles';
 export type { BrandFiles, FileIssue } from './checkFiles';

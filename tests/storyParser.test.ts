@@ -707,5 +707,15 @@ test('with a page list the middle is checked for each count it starts with', () 
   assertEq(checkStory(story, { ...PAPER, formatPages: [{ id: 'paper' }] }, 's.story'), ['s.story: example 2: page 2: spread: true lies on the two middle pages, which face each other only where the story\'s page count is a multiple of 4; it has 6'], 'only the longer one');
 });
 
+test('photo KEY: the photos of a page\'s elements, with a crop\'s focus and zoom', () => {
+  const s = parse('page\n  purpose: notice\n  photo large: one\n  photo small: two focus 40% 62.5% zoom 120%\n\nexample\n  page 1\n    photo large: two focus 10% 90%\n');
+  assertEq(s.pages[0].placedPhotos, { large: { photo: 'one' }, small: { photo: 'two', focus: [40, 62.5], zoom: 120 } });
+  assertEq(s.examples[0].pages[0].placedPhotos, { large: { photo: 'two', focus: [10, 90] } });
+  assertThrows(() => parse('page\n  purpose: notice\n  photo a: one\n  photo a: two\n'), 'duplicate "photo a"');
+  assertThrows(() => parse('page\n  purpose: notice\n  photo a: one focus 40%\n'), 'invalid photo a');
+  assertThrows(() => parse('page\n  purpose: notice\n  photo a: one focus 40% 120%\n'), 'a point of the photo');
+  assertThrows(() => parse('page\n  purpose: notice\n  photo a: one focus 40% 40% zoom 80%\n'), 'zoom is at least 100%');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

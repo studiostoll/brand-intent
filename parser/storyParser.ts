@@ -180,9 +180,17 @@ export interface ParsedStoryPage {
   /** `spread: true`: the page lies across two pages of the format, side by side. Its composition counts twice the
    *  format's columns, each half between its own margins. Only on the two middle pages of the story. */
   spread?: true;
+  /** `photo KEY:` lines: the photos of the page's composition's elements, by key. */
+  placedPhotos?: Record<string, ParsedPlacedPhoto>;
   /** Fixed slot texts, may contain `{variable}`s. A slot the page doesn't name is open. */
   texts: Partial<Record<SlotId, string>>;
 }
+
+/** The photo of an element on cells (`photo KEY: ID [focus X% Y% [zoom Z%]]`), which a composition's `photo KEY` or
+ *  `cutout KEY` shows. `focus`: the point of the photo, in % of its width and height, that a crop puts in the middle
+ *  of the element's cells, as near as the photo still fills them; `zoom`: the photo that much larger than it needs
+ *  to be to fill them, in %. */
+export interface ParsedPlacedPhoto { photo: string; focus?: [number, number]; zoom?: number }
 
 /** One `example` block: texts for the open slots of several pages, about one story topic. */
 export interface ParsedStoryExample {
@@ -198,6 +206,8 @@ export interface ParsedStoryExamplePage {
   topic?: string;
   /** Photo id from the `.brand` that goes with this example's texts; overrides the page's photos. */
   photo?: string;
+  /** `photo KEY:` lines: this example's photos for the elements of the page, over the page's own. */
+  placedPhotos?: Record<string, ParsedPlacedPhoto>;
   texts: Partial<Record<SlotId, string>>;
   /** The page's items in order (an `ITEM` block each, its slots at 6 spaces): texts for its purpose's item slots. */
   items?: ParsedItemTexts[];
@@ -298,6 +308,22 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
     checkVariables(value, lineNum, allowVariables);
     target.texts[key as SlotId] = value;
     return null;
+  }
+
+  /** A `photo KEY:` line into its page's or example page's photos; false for any other line. */
+  function readPlacedPhoto(line: string, lineNum: number, target: { placedPhotos?: Record<string, ParsedPlacedPhoto> }): boolean {
+    const m = line.match(/^photo\s+([^\s:]+)\s*:\s*(.*)$/);
+    if (!m) return false;
+    const at = `${fileName}:${lineNum}`, [, key, value] = m;
+    if (!/^[a-z][a-z0-9-]*$/.test(key)) throw new Error(`${at}: invalid photo key "${key}" (expected lowercase letters, digits and hyphens)`);
+    if (target.placedPhotos?.[key]) throw new Error(`${at}: duplicate "photo ${key}"`);
+    const v = value.match(/^([^\s,]+)(?:\s+focus\s+(\d+(?:\.\d+)?)%\s+(\d+(?:\.\d+)?)%(?:\s+zoom\s+(\d+(?:\.\d+)?)%)?)?$/);
+    if (!v) throw new Error(`${at}: invalid photo ${key} "${value}" (expected "ID" or "ID focus X% Y% [zoom Z%]")`);
+    const focus: [number, number] | undefined = v[2] === undefined ? undefined : [Number(v[2]), Number(v[3])], zoom = v[4] === undefined ? undefined : Number(v[4]);
+    if (focus?.some(n => n > 100)) throw new Error(`${at}: photo ${key}: focus is a point of the photo, 0% to 100%`);
+    if (zoom !== undefined && zoom < 100) throw new Error(`${at}: photo ${key}: zoom is at least 100%, the photo always fills its cells`);
+    (target.placedPhotos ??= {})[key] = { photo: v[1], ...(focus ? { focus } : {}), ...(zoom !== undefined ? { zoom } : {}) };
+    return true;
   }
 
   function checkVariables(text: string, lineNum: number, allowed: boolean) {
@@ -415,6 +441,7 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
     // Page lines (2-space)
     if (currentPage) {
       if (indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent in page (page keys use 2 spaces)`);
+      if (readPlacedPhoto(line, lineNum, currentPage)) continue;
       if (/^when\s*:/.test(line)) throw new Error(`${fileName}:${lineNum}: when: is not a page key: a page about an occasion names its work with "work:" (an event is a work since v0.44); a window or season goes on the story`);
       const read = readKey(line, lineNum, currentPage, ['purpose', 'composition', 'illustration', 'photo', 'video', 'placeholder', 'theme', 'background', 'person', 'group', 'work', 'repeat', 'continues', 'spread'], true);
       if (read && 'multi' in read) { multiKey = read.multi; multiIndent = 4; }
@@ -512,6 +539,7 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
       }
       if (indent === 4 && currentExamplePage) {
         currentItem = null;
+        if (readPlacedPhoto(line, lineNum, currentExamplePage)) continue;
         const read = readKey(line, lineNum, currentExamplePage, ['photo'], false);
         if (read && 'multi' in read) { multiKey = read.multi; multiIndent = 6; }
         else if (read?.key === 'photo') {
@@ -584,7 +612,7 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
       const at = `${fileName}:${examplePageLines.get(ep)}`;
       const page = pages[ep.page - 1];
       if (!page) throw new Error(`${at}: example fills page ${ep.page}, the story has ${pages.length}`);
-      if (Object.keys(ep.texts).length === 0 && !ep.items?.length && !ep.topic && !ep.photo) throw new Error(`${at}: example page ${ep.page} is empty`);
+      if (Object.keys(ep.texts).length === 0 && !ep.items?.length && !ep.topic && !ep.photo && !ep.placedPhotos) throw new Error(`${at}: example page ${ep.page} is empty`);
       if (page.continues && ep.items?.length) throw new Error(`${at}: page ${ep.page} continues the page before, its items are those that didn't fit there`);
       for (const slot of Object.keys(ep.texts)) {
         if (page.texts[slot as SlotId] !== undefined) throw new Error(`${at}: slot "${slot}" is fixed on page ${ep.page} and takes no example text`);
@@ -942,6 +970,7 @@ export function checkStory(
     for (const id of page.photos ?? []) {
       if (brand.photos && !brand.photos.includes(id)) say(`${where}: photo "${id}" does not exist`);
     }
+    for (const [key, p] of Object.entries(page.placedPhotos ?? {})) if (brand.photos && !brand.photos.includes(p.photo)) say(`${where}: photo ${key} "${p.photo}" does not exist`);
     if (brand.videos) for (const id of page.videos ?? []) if (!brand.videos.includes(id)) say(`${where}: video "${id}" does not exist`);
     if (page.camera && purpose.camera === false) say(`${where}: photo: camera, but purpose "${purpose.id}" has camera: false`);
     if (page.placeholder && purpose.camera === false) say(`${where}: placeholder: true, but purpose "${purpose.id}" has camera: false, so nobody can replace it`);
@@ -983,6 +1012,7 @@ export function checkStory(
         else checkTexts(`${where}, ${entry.item} ${n + 1}`, purpose, entry.texts, ...pageFacts[ep.page - 1]);
       }
       if (ep.photo && brand.photos && !brand.photos.includes(ep.photo)) say(`example ${i + 1}, page ${ep.page}: photo "${ep.photo}" does not exist`);
+      for (const [key, p] of Object.entries(ep.placedPhotos ?? {})) if (brand.photos && !brand.photos.includes(p.photo)) say(`example ${i + 1}, page ${ep.page}: photo ${key} "${p.photo}" does not exist`);
       for (const [n, entry] of (ep.items ?? []).entries()) if (entry.photo && brand.photos && !brand.photos.includes(entry.photo)) say(`example ${i + 1}, page ${ep.page}, ${entry.item} ${n + 1}: photo "${entry.photo}" does not exist`);
     }
   });

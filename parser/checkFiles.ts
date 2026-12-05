@@ -30,7 +30,7 @@ export interface BrandFiles {
   /** Without an identity, `scope.audience` is not checked. */
   identity?: Pick<ParsedIdentity, 'audiences'>;
   formats: Pick<ParsedFormat, 'id' | 'purposes' | 'grid' | 'widthMm' | 'heightMm' | 'baseline'>[];
-  compositions: (Pick<ParsedComposition, 'id' | 'mode' | 'sticky' | 'regions'> & Partial<Pick<ParsedComposition, 'anchoredFlows'>>)[];
+  compositions: (Pick<ParsedComposition, 'id' | 'mode' | 'sticky' | 'regions'> & Partial<Pick<ParsedComposition, 'anchoredFlows' | 'elements'>>)[];
   purposes: ParsedPurpose[];
   stories: ParsedStory[];
   places: ParsedPlace[];
@@ -207,6 +207,12 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
         for (const cid of candidates) {
           const composition = compositions.find(c => c.id === cid);
           const as = page.spread ? `${cid}|spread` : cid;
+          // Each page names the photos its composition's elements show
+          for (const e of composition?.elements ?? []) {
+            if (e.kind !== 'photo' && e.kind !== 'cutout') continue;
+            const n = story.pages.indexOf(page) + 1;
+            if (!page.placedPhotos?.[e.photo] && !story.examples.some(ex => ex.pages.some(ep => ep.page === n && ep.placedPhotos?.[e.photo]))) error(file, `composition "${cid}": element "${e.name}": page ${n} names no "photo ${e.photo}:"`);
+          }
           if (!composition || composition.mode !== 'regions' || !composition.regions || seen.has(as)) continue;
           seen.add(as);
           const told = new Set<string>();
@@ -260,6 +266,19 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
               say(`${where}: stack distance ${r.stack.gapX}x is not one of the brand's print spacers`);
             }
             for (const id of [...(r.group ?? []), ...(r.baseline ?? []), ...(r.fit ?? []), ...Object.keys(r.sizes ?? {}), ...Object.entries(r.sizesLike ?? {}).flat()]) own(id);
+          }
+          // Elements on cells: inside the format's grid, their slots the purpose's, their colour the brand's, their photos named by the page
+          for (const e of composition.elements ?? []) {
+            const where = `element "${e.name}"`;
+            if (cols !== undefined && e.cols[1] > cols) say(`${where}: columns ${e.cols.join('-')} are outside the format's ${cols} columns`);
+            if (rows !== undefined && e.fields[1] > rows) say(`${where}: fields ${e.fields.join('-')} are outside the format's ${rows} fields`);
+            if (e.kind === 'color' && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
+            if (e.kind === 'text') {
+              for (const id of e.slots) slot(id, where);
+              const counted = [e.inset, ...e.gaps.map(g => g ?? undefined)].filter((n): n is number => !!n);
+              if (counted.length && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
+              for (const g of e.gaps) if (g && format.baseline && !print?.lines?.includes(g)) say(`${where}: distance ${g}l is not one of the brand's print lines`);
+            }
           }
         }
       }

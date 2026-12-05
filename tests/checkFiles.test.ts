@@ -195,6 +195,23 @@ test('use: the slots name roles of that kind, not styles', () => {
     assertEq(added(f => { regionsBase(f); f.brand!.print!.spacers = [0.5, 1]; }), [at('region "foot": stack distance 1.5x is not one of the brand\'s print spacers')]);
   });
 
+  test('regions: elements lie inside the grid, take the purpose\'s slots, the brand\'s colours and the page\'s photos', () => {
+    const [a] = purpose(base()).slots.map(sl => sl.id);
+    const text = (cells: string, color: string) => `id: printed\nimage: none\n\non ${cells}: color ${color}\non 1-4 / 1: text ${a}\non 1-2 / 2: photo shot\n`;
+    const with_ = (cells: string, color: string, photo = true) => (f: BrandFiles) => {
+      regionsBase(f, text(cells, color));
+      f.brand!.brandColors = { ...f.brand!.brandColors, sand: '#ddccaa' };
+      if (photo) for (const page of f.stories[0].pages) page.placedPhotos = { shot: { photo: 'shot-one' } };
+      f.photos = ['shot-one'];
+    };
+    const own = (m: string[]) => m.filter(x => x.includes('composition "printed"'));
+    assertEq(own(added(with_('1-4 / 3-4', 'sand'))), [], 'holds');
+    assertEq(own(added(with_('1-5 / 3-4', 'sand'))), [at('element "sand": columns 1-5 are outside the format\'s 4 columns')], 'columns');
+    assertEq(own(added(with_('1-4 / 3-5', 'sand'))), [at('element "sand": fields 3-5 are outside the format\'s 4 fields')], 'fields');
+    assertEq(own(added(with_('1-4 / 3', 'mud'))), [at('element "mud": "mud" is no brand colour')], 'colour');
+    assertEq(own(added(with_('1-4 / 3', 'sand', false))).some(m => m.includes('names no "photo shot:"')), true, 'photo');
+  });
+
   test('regions: a repeated region holds its item\'s slots, the others the rest', () => {
     const [a, b] = purpose(base()).slots.map(sl => sl.id);
     // The item's slot moves into item blocks in every example that writes it

@@ -4,7 +4,8 @@
  * Run: npm test
  */
 
-import { parseCompositionFile } from '../parser/compositionParser';
+import { elementEdges, parseCompositionFile } from '../parser/compositionParser';
+import { formatEdges, parseFormatFile } from '../parser/formatParser';
 
 let pass = 0;
 let fail = 0;
@@ -247,7 +248,7 @@ test('regions mode: a line without fields, a box', () => {
 test('regions mode: mode conflicts', () => {
   assertThrows(() => sign(t => t.replace('mode: regions', 'mode: grid')), /"region" needs "mode: regions"/, 'grid');
   assertThrows(() => sign(t => t.replace('mode: regions', 'mode: flow')), /"region" needs "mode: regions"/, 'flow');
-  assertThrows(() => parseCompositionFile('id: s\nmode: regions\nimage: none\n', 's.composition'), /needs at least one "region"/, 'no regions');
+  assertThrows(() => parseCompositionFile('id: s\nmode: regions\nimage: none\n', 's.composition'), /needs a "region" block or an element/, 'no regions');
   assertThrows(() => sign(t => t.replace('image: none', 'image: none\nlogo: top left')), /logo: is not allowed in regions mode/, 'top-level logo');
   assertThrows(() => sign(t => t.replace('image: none', 'image: none\nflow:\n  | note left')), /flow: is not allowed in regions mode/, 'flow');
   assertThrows(() => sign(t => t.replace('image: none', 'image: none\nsticky: top\n  | logo left')), /sticky: is not allowed in regions mode/, 'sticky');
@@ -385,6 +386,43 @@ test('regions in lines: errors', () => {
   assertThrows(() => ruled('region a\n  fields: 1\n  gap: 1l 2l\n'), /it has none/, 'gap without columns');
   assertThrows(() => ruled('region a\n  fields: 1\n  repeat: way\n  columns: 1-3 4-6\n  balance: rows\n  break: lines\n'), /breaks none/, 'rows and break');
   assertThrows(() => ruled('region a\n  fields: 1\n  logo: top left 2x\n'), /invalid region logo/, 'logo in x');
+});
+
+// ── Elements on cells ───────────────────────────────────────────────────────
+
+test('on: elements on cells, each kind, named and in the order written; no region needed', () => {
+  const c = parseCompositionFile('id: c\n\non 1-8 / 1-4: photo large\non 9-12 / 3-4: photo small as aside\non 5-12 / 5-8: color sand\non 6-11 / 5-8: text title 2l lead bottom inset 1l\non 3-6 / 5-9: cutout jar center\non 1-4 / 12: logo bottom right\n', 'c.composition');
+  assertEq([c.mode, c.regions], ['regions', []]);
+  assertEq(c.elements!.map(e => e.name), ['large', 'aside', 'sand', 'title', 'jar', 'logo']);
+  assertEq(c.elements![3], { name: 'title', cols: [6, 11], fields: [5, 8], kind: 'text', slots: ['title', 'lead'], gaps: [2], v: 'bottom', h: 'left', inset: 1 });
+  assertEq(c.elements![4], { name: 'jar', cols: [3, 6], fields: [5, 9], kind: 'cutout', photo: 'jar', h: 'center' });
+  assertEq(c.elements![5], { name: 'logo', cols: [1, 4], fields: [12, 12], kind: 'logo', v: 'bottom', h: 'right' });
+});
+
+test('on: beside regions it ends the region above it', () => {
+  const c = ruled('region a\n  fields: 1-4\non 1-4 / 2: color sand\n\nregion b\n  fields: 5\n');
+  assertEq([c.regions!.length, c.elements!.length], [2, 1]);
+});
+
+test('on: its errors', () => {
+  assertThrows(() => ruled('on 1-4: color sand\n'), /invalid element/, 'no fields');
+  assertThrows(() => ruled('on 4-1 / 1: color sand\n'), /invalid columns/, 'descending');
+  assertThrows(() => ruled('on 1 / 1: shape sand\n'), /unknown element "shape"/, 'kind');
+  assertThrows(() => ruled('on 1 / 1: color sand\non 2 / 2: color sand\n'), /more than one element "sand"/, 'name');
+  assertThrows(() => ruled('region a\n  fields: 1\n  logo: top left\non 1 / 1: logo\n'), /logo stands once/, 'logo twice');
+  assertThrows(() => ruled('region a\n  fields: 1\n  place: title top 1\non 1 / 1: text title\n'), /placed twice/, 'slot twice');
+  assertThrows(() => ruled('on 1 / 1: text title 2l\n'), /a distance only between two/, 'trailing gap');
+  assertThrows(() => ruled('on 1 / 1: photo a left\n'), /unexpected "left"/, 'photo takes no side');
+  assertThrows(() => parseCompositionFile('id: c\nmode: grid\nlogo: none\non 1 / 1: color sand\n', 'c.composition'), /needs "mode: regions"/, 'grid mode');
+});
+
+test('on: each element\'s edges in mm, a text\'s inset lines in from its cells', () => {
+  const edges = formatEdges(parseFormatFile('id: s\nlabel: S\nsublabel: S\ncategory: print\nsize: 289mm 380mm\ngrid: 12 12\nbaseline: 12pt\nfields: 6l 1l\nedges: cap 2.346mm\n', 's.format'));
+  const c = ruled('on 2-3 / 1-2: color sand\non 1 / 2: text title inset 1l\n');
+  const at = elementEdges(c, edges), line = edges.lines[1] - edges.lines[0];
+  assertEq(at.sand, { left: edges.columns[1].left, right: edges.columns[2].right, top: edges.fields[0].top, foot: edges.fields[1].foot });
+  assertEq([at.title.top, at.title.foot], [edges.fields[1].top + line, edges.fields[1].foot - line]);
+  assertThrows(() => elementEdges(ruled('on 13 / 1: color sand\n'), edges), /outside the sheet/, 'past the columns');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

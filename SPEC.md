@@ -1812,6 +1812,36 @@ region foot
 | `balance: columns` | With `columns:`: the items are shared out so the columns end about level, instead of each column filled before the next starts: see [items down columns](#items-down-columns) |
 | `rule: Nmm Nx` | A line across the region above what it holds: its thickness in mm, and the space between the line and the capitals below in x. In a region with columns a line above each item, across its column, the same space between the item above and the line |
 
+#### Elements on cells
+
+Beside the regions, or without any, a composition places elements on rectangles of cells: columns by fields.
+
+```
+id: shelf-page
+name: Shelf page
+mode: regions
+image: none
+
+on 1-7 / 1-6: photo shelf
+on 8-12 / 3-6: photo detail
+on 1-12 / 8-11: color sand
+on 2-6 / 9-11: text title 2l lead inset 1l
+on 7-11 / 7-11: cutout jar center
+on 1-4 / 12: logo bottom left
+```
+
+`on A-B / C-D: ELEMENT [as NAME]` puts one element on columns A to B and fields C to D (or one of either, `A`), 1-based; on a [spread](#spreads) the columns count across both pages, and an element may lie across the fold. Its edges are the cells': left and right on the columns', top and foot on the fields' (with [type edges](#line-grid) a capital line and a baseline).
+
+| Element | Description |
+|---------|-------------|
+| `photo KEY` | The story's photo `KEY` ([`photo KEY:`](#page-block-1)) cropped to fill the cells |
+| `cutout KEY [left\|center\|right]` | The story's photo `KEY`, one with a transparent ground, placed by what is drawn on it, not by the file's edges: as large as fits the cells, its lowest ink on their foot, its ink on the left column edge (default), centred, or on the right one |
+| `color NAME` | The brand colour `NAME` filling the cells. A text or logo element whose cells lie within a colour block written before it stands on that colour: the brand's contrast rule gives it its colours, as on a page's plain `background:` |
+| `text SLOT [Nl] SLOT ... [top\|bottom] [left\|right] [inset Nl]` | The slots one below the other, the first one's capitals on the cells' top (default) or the last one's baseline on their foot; between two slots the distance named in lines, else the brand's spacers. `inset Nl`: N lines in from the cells' top and foot; in from a side is a column |
+| `logo [top\|bottom] [left\|right]` | The brand's print logo as large as fits the cells, in that corner of them. The logo stands once in a composition, in an element or a region |
+
+Elements lie over the regions, in the order written: a later one covers an earlier one. They avoid nothing, neither each other nor a region's content, and cells nobody takes stay empty. A slot is placed once, by an element or by a region. An element is known by its name, which is unique in the composition: its photo key, its colour, its first slot, or `logo`; `as NAME` names it otherwise. Implementations expose where each element stands by that name.
+
 #### Distances in lines
 
 On a format with a [line grid](#line-grid):
@@ -2084,6 +2114,7 @@ A story is an ordered set of pages, posted or shared together: a carousel, a seq
 | `repeat:` | `MIN-MAX` | No | The page is a [page list](#page-lists): between MIN and MAX copies of it in a row, e.g. `2-6`. 1 ≤ MIN ≤ MAX. At most one page per story |
 | `continues:` | bool | No | `true`: the page takes the items that didn't fit on the page before it (a region with [`columns:`](#items-down-columns)), in that page's purpose and composition. It may leave out `purpose:` and `composition:`; if it names them, they are those of the page before. Its example lists no items, its other slots are its own (a back page's title). Not on the first page, nor on or after a page list |
 | `spread:` | bool | No | `true`: the page is a [spread](#spreads), across two pages of the format. Only on the two middle pages of the story. Not with `repeat:` or `continues:`, nor before a page that continues it |
+| `photo KEY:` | `ID [focus X% Y% [zoom Z%]]` | No | The photo of the page's composition's [elements](#elements-on-cells) of key `KEY`. `focus`: the point of the photo (in % of its width and height) a crop puts in the middle of the element's cells, as near as the photo still fills them; without it the photo's middle. `zoom`: the photo that much larger than it needs to be to fill them, at least 100%. An example page's `photo KEY:` wins over the page's. `checkStory` reports an unknown photo id; `checkFiles` a key the composition shows and the page doesn't name |
 | `SLOTID:` | string | No | Fixed text for a slot the purpose declares. A bare `SLOTID:` takes the following 4-space lines, as in purpose examples: an empty line between two of them is a paragraph break |
 
 Every slot of the purpose is one of three kinds on a page:
@@ -2259,6 +2290,7 @@ example
 | `when:` | 2 | Name of a [`.time`](#time-time) window or season (v0.70.1). The example is only picked [in season](#when-in-season): for a new story and for each date it is posted on; all of them when none is |
 | `page N` | 2 | Texts for page N (1-based) |
 | `topic:` | 4 | Page topic for page N |
+| `photo KEY:` | 4 | `ID [focus X% Y% [zoom Z%]]`, the photo of an [element](#elements-on-cells), over the page's `photo KEY:` |
 | `photo:` | 4 | One photo id from the `.brand` that belongs to this example's texts (the coffee bag its name is about). It overrides the page's `photo:` while the story is filled from this example |
 | `SLOTID:` | 4 | Text for an open slot of page N; a bare `SLOTID:` takes the following 6-space lines |
 | `ITEM` | 4 | One item of page N's list, in order, when the page's purpose has [items](#items-in-an-example): its slots' texts below it at 6 spaces (a bare `SLOTID:` takes the following 8-space lines) |

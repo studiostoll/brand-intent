@@ -4378,6 +4378,90 @@ var ILLUSTRATION_ANCHORS = /* @__PURE__ */ new Set([
   "bottom-center",
   "bottom-right"
 ]);
+function readElement(rest, at) {
+  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | logo"';
+  const m = rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
+  if (!m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
+  const range = (v, what) => {
+    const [a, b = a] = v.split("-").map(Number);
+    if (a < 1 || b < a) throw new Error(`${at}: invalid ${what} "${v}" (counted from 1, ascending)`);
+    return [a, b];
+  };
+  const cells = { cols: range(m[1], "columns"), fields: range(m[2], "fields") };
+  const words = m[3].trim().split(/\s+/);
+  const kind = words.shift();
+  let as;
+  const asAt = words.indexOf("as");
+  if (asAt !== -1) {
+    if (asAt !== words.length - 2) throw new Error(`${at}: "as NAME" stands last in an element's line`);
+    as = words[asAt + 1];
+    words.splice(asAt);
+  }
+  const id = (w, what) => {
+    if (!w || !/^[a-z][a-z0-9-]*$/.test(w)) throw new Error(`${at}: ${kind} needs ${what} (lowercase letters, digits and hyphens), got "${w ?? ""}"`);
+    return w;
+  };
+  const named = (name) => ({ name: as === void 0 ? name : id(as, 'a name after "as"'), ...cells });
+  const done = () => {
+    if (words.length) throw new Error(`${at}: ${kind}: unexpected "${words.join(" ")}"`);
+  };
+  const take = (...allowed) => {
+    const i = words.findIndex((w) => allowed.includes(w));
+    return i === -1 ? void 0 : words.splice(i, 1)[0];
+  };
+  switch (kind) {
+    case "photo": {
+      const photo = id(words.shift(), "a photo key");
+      done();
+      return { ...named(photo), kind, photo };
+    }
+    case "cutout": {
+      const photo = id(words.shift(), "a photo key");
+      const h = take("left", "center", "right") ?? "left";
+      done();
+      return { ...named(photo), kind, photo, h };
+    }
+    case "color": {
+      const color = id(words.shift(), "a brand colour");
+      done();
+      return { ...named(color), kind, color };
+    }
+    case "logo": {
+      const v = take("top", "bottom") ?? "top", h = take("left", "right") ?? "left";
+      done();
+      return { ...named("logo"), kind, v, h };
+    }
+    case "text": {
+      let inset;
+      const i = words.indexOf("inset");
+      if (i !== -1) {
+        const n = words[i + 1]?.match(/^(\d+)l$/);
+        if (!n || Number(n[1]) < 1) throw new Error(`${at}: invalid inset "${words[i + 1] ?? ""}" (expected a count of lines, e.g. "1l")`);
+        inset = Number(n[1]);
+        words.splice(i, 2);
+      }
+      const v = take("top", "bottom") ?? "top", h = take("left", "right") ?? "left";
+      const slots = [], gaps = [];
+      let gap = null;
+      for (const w of words) {
+        const n = w.match(/^(\d+)l$/);
+        if (n) {
+          if (!slots.length || gap !== null) throw new Error(`${at}: a distance stands between two slots, got "${w}"`);
+          gap = Number(n[1]);
+          continue;
+        }
+        if (!checkSlotName(w, at)) throw new Error(`${at}: "${w}" is no slot name (expected lowercase letters, digits and hyphens)`);
+        if (slots.length) gaps.push(gap);
+        slots.push(w);
+        gap = null;
+      }
+      if (!slots.length || gap !== null) throw new Error(`${at}: text needs its slots, a distance only between two ("text title 2l lead")`);
+      return { ...named(slots[0]), kind, slots, gaps, v, h, ...inset ? { inset } : {} };
+    }
+    default:
+      throw new Error(`${at}: unknown element "${kind}" (${form})`);
+  }
+}
 var SPACING_TOKENS = ["xs", "s", "m", "l", "xl", "2xl", "3xl"];
 function readFlowDistance(raw, edge, where) {
   const fail = (msg) => {
@@ -4430,6 +4514,8 @@ function parseCompositionFile(content, fileName) {
   let description = "";
   let mode = null;
   const regions = [];
+  const elements = [];
+  const elementLines = /* @__PURE__ */ new Map();
   let region = null;
   const regionLines = /* @__PURE__ */ new Map();
   const fieldsSet = /* @__PURE__ */ new Set();
@@ -4487,6 +4573,25 @@ function parseCompositionFile(content, fileName) {
         throw new Error(`${fileName}:${lineNum}: invalid mode "${value}" (expected "flow", "grid" or "regions")`);
       }
       mode = value;
+      continue;
+    }
+    const elementHead = line.match(/^on\s+(.*)$/);
+    if (elementHead) {
+      const at = `${fileName}:${lineNum}`;
+      if (mode !== null && mode !== "regions") throw new Error(`${at}: "on" places an element on cells, it needs "mode: regions" (this composition is in ${mode} mode)`);
+      const element = readElement(elementHead[1].trim(), at);
+      if (elements.some((e) => e.name === element.name)) throw new Error(`${at}: more than one element "${element.name}" (name one of them: "as NAME")`);
+      if (element.kind === "logo") {
+        if (logoRegionLine) throw new Error(`${at}: the logo stands once (line ${logoRegionLine})`);
+        logoRegionLine = lineNum;
+      }
+      for (const slot of element.kind === "text" ? element.slots : []) {
+        if (placed.has(slot)) throw new Error(`${at}: slot "${slot}" is placed twice`);
+        placed.add(slot);
+      }
+      elements.push(element);
+      elementLines.set(element, lineNum);
+      region = null;
       continue;
     }
     const regionHead = line.match(/^region(?:\s+(.*))?$/);
@@ -5017,17 +5122,17 @@ function parseCompositionFile(content, fileName) {
   if (!name) {
     name = id;
   }
-  if (regions.length && mode === null) mode = "regions";
+  if ((regions.length || elements.length) && mode === null) mode = "regions";
   if (mode === "regions") {
-    if (!regions.length) throw new Error(`${fileName}: "mode: regions" needs at least one "region" block`);
+    if (!regions.length && !elements.length) throw new Error(`${fileName}: "mode: regions" needs a "region" block or an element ("on ...")`);
     if (foreign) throw new Error(`${fileName}:${foreign.line}: ${foreign.what} is not allowed in regions mode (a region places its slots itself)`);
     let next = 1;
     const numbered = regions.filter((r) => Array.isArray(r.fields)), rests = regions.filter((r) => r.fields === "rest"), lines2 = regions.filter((r) => r.fields === "line");
     for (const r of regions) if (!fieldsSet.has(r)) throw new Error(`${fileName}:${regionLines.get(r)}: region "${r.id}" needs "fields:" (or "line:")`);
-    if (lines2.length === regions.length) throw new Error(`${fileName}:${regionLines.get(regions[0])}: a line stands on the edge of fields, at least one region needs "fields:"`);
+    if (regions.length && lines2.length === regions.length) throw new Error(`${fileName}:${regionLines.get(regions[0])}: a line stands on the edge of fields, at least one region needs "fields:"`);
     for (const r of lines2) if (r.stack && "field" in r.stack) throw new Error(`${fileName}:${stackLines.get(r)}: region "${r.id}" is a line, its stack has no field to stand on`);
     if (numbered.length && numbered.length < regions.length - lines2.length) throw new Error(`${fileName}:${regionLines.get(regions.find((r) => r.fields === "content" || r.fields === "rest"))}: fields by number and "content"/"rest" don't mix in one composition`);
-    if (!numbered.length && rests.length !== 1) throw new Error(`${fileName}:${regionLines.get(rests[1] ?? regions[0])}: a composition with "content" regions has one "rest" region, ${rests.length ? "not two" : "none here"}`);
+    if (regions.length && !numbered.length && rests.length !== 1) throw new Error(`${fileName}:${regionLines.get(rests[1] ?? regions[0])}: a composition with "content" regions has one "rest" region, ${rests.length ? "not two" : "none here"}`);
     for (const r of regions) {
       const at = `${fileName}:${regionLines.get(r)}`;
       if (Array.isArray(r.fields)) {
@@ -5063,6 +5168,8 @@ function parseCompositionFile(content, fileName) {
     }
   } else if (regions.length) {
     throw new Error(`${fileName}:${regionLines.get(regions[0])}: "region" needs "mode: regions"`);
+  } else if (elements.length) {
+    throw new Error(`${fileName}:${elementLines.get(elements[0])}: "on" needs "mode: regions"`);
   }
   if (flow?.items.some((it) => it.type === "photo")) {
     if (imageExplicit) throw new Error(`${fileName}: "image:" and a "| photo" flow item can't be combined (the flow photo is the page's image)`);
@@ -5071,7 +5178,7 @@ function parseCompositionFile(content, fileName) {
   if (flow && anchoredFlows.length) throw new Error(`${fileName}: a plain "flow:" and anchored flows (flow: top|center|bottom) can't be combined`);
   if (!image) image = "full";
   if (mode !== "regions" && !logo && !logoNone && !sticky.length) throw new Error(`${fileName}: missing "logo:" line (or use sticky: block)`);
-  return { id, name, description, mode, image, imageExplicit, logo, logoNone: logoNone || void 0, icon, slots, sticky, flow, anchoredFlows, illustration, ...mode === "regions" ? { regions } : {} };
+  return { id, name, description, mode, image, imageExplicit, logo, logoNone: logoNone || void 0, icon, slots, sticky, flow, anchoredFlows, illustration, ...mode === "regions" ? { regions } : {}, ...elements.length ? { elements } : {} };
 }
 
 // parser/personParser.ts
@@ -5640,6 +5747,20 @@ function parseStoryFile(content, fileName) {
     target.texts[key] = value;
     return null;
   }
+  function readPlacedPhoto(line, lineNum, target) {
+    const m = line.match(/^photo\s+([^\s:]+)\s*:\s*(.*)$/);
+    if (!m) return false;
+    const at = `${fileName}:${lineNum}`, [, key, value] = m;
+    if (!/^[a-z][a-z0-9-]*$/.test(key)) throw new Error(`${at}: invalid photo key "${key}" (expected lowercase letters, digits and hyphens)`);
+    if (target.placedPhotos?.[key]) throw new Error(`${at}: duplicate "photo ${key}"`);
+    const v = value.match(/^([^\s,]+)(?:\s+focus\s+(\d+(?:\.\d+)?)%\s+(\d+(?:\.\d+)?)%(?:\s+zoom\s+(\d+(?:\.\d+)?)%)?)?$/);
+    if (!v) throw new Error(`${at}: invalid photo ${key} "${value}" (expected "ID" or "ID focus X% Y% [zoom Z%]")`);
+    const focus = v[2] === void 0 ? void 0 : [Number(v[2]), Number(v[3])], zoom = v[4] === void 0 ? void 0 : Number(v[4]);
+    if (focus?.some((n) => n > 100)) throw new Error(`${at}: photo ${key}: focus is a point of the photo, 0% to 100%`);
+    if (zoom !== void 0 && zoom < 100) throw new Error(`${at}: photo ${key}: zoom is at least 100%, the photo always fills its cells`);
+    (target.placedPhotos ??= {})[key] = { photo: v[1], ...focus ? { focus } : {}, ...zoom !== void 0 ? { zoom } : {} };
+    return true;
+  }
   function checkVariables(text, lineNum, allowed) {
     for (const v of storyTextVariables(text)) {
       if (!allowed) throw new Error(`${fileName}:${lineNum}: variable "{${v}}" in an example \u2014 examples are sample texts, variables belong in page texts`);
@@ -5742,6 +5863,7 @@ function parseStoryFile(content, fileName) {
     }
     if (currentPage) {
       if (indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent in page (page keys use 2 spaces)`);
+      if (readPlacedPhoto(line, lineNum, currentPage)) continue;
       if (/^when\s*:/.test(line)) throw new Error(`${fileName}:${lineNum}: when: is not a page key: a page about an occasion names its work with "work:" (an event is a work since v0.44); a window or season goes on the story`);
       const read = readKey(line, lineNum, currentPage, ["purpose", "composition", "illustration", "photo", "video", "placeholder", "theme", "background", "person", "group", "work", "repeat", "continues", "spread"], true);
       if (read && "multi" in read) {
@@ -5832,6 +5954,7 @@ function parseStoryFile(content, fileName) {
       }
       if (indent === 4 && currentExamplePage) {
         currentItem = null;
+        if (readPlacedPhoto(line, lineNum, currentExamplePage)) continue;
         const read = readKey(line, lineNum, currentExamplePage, ["photo"], false);
         if (read && "multi" in read) {
           multiKey = read.multi;
@@ -5899,7 +6022,7 @@ function parseStoryFile(content, fileName) {
       const at = `${fileName}:${examplePageLines.get(ep)}`;
       const page = pages[ep.page - 1];
       if (!page) throw new Error(`${at}: example fills page ${ep.page}, the story has ${pages.length}`);
-      if (Object.keys(ep.texts).length === 0 && !ep.items?.length && !ep.topic && !ep.photo) throw new Error(`${at}: example page ${ep.page} is empty`);
+      if (Object.keys(ep.texts).length === 0 && !ep.items?.length && !ep.topic && !ep.photo && !ep.placedPhotos) throw new Error(`${at}: example page ${ep.page} is empty`);
       if (page.continues && ep.items?.length) throw new Error(`${at}: page ${ep.page} continues the page before, its items are those that didn't fit there`);
       for (const slot of Object.keys(ep.texts)) {
         if (page.texts[slot] !== void 0) throw new Error(`${at}: slot "${slot}" is fixed on page ${ep.page} and takes no example text`);
@@ -6184,6 +6307,7 @@ function checkStory(story, brand, fileName) {
     for (const id of page.photos ?? []) {
       if (brand.photos && !brand.photos.includes(id)) say(`${where}: photo "${id}" does not exist`);
     }
+    for (const [key, p] of Object.entries(page.placedPhotos ?? {})) if (brand.photos && !brand.photos.includes(p.photo)) say(`${where}: photo ${key} "${p.photo}" does not exist`);
     if (brand.videos) {
       for (const id of page.videos ?? []) if (!brand.videos.includes(id)) say(`${where}: video "${id}" does not exist`);
     }
@@ -6229,6 +6353,7 @@ function checkStory(story, brand, fileName) {
         else checkTexts(`${where}, ${entry.item} ${n + 1}`, purpose, entry.texts, ...pageFacts[ep.page - 1]);
       }
       if (ep.photo && brand.photos && !brand.photos.includes(ep.photo)) say(`example ${i + 1}, page ${ep.page}: photo "${ep.photo}" does not exist`);
+      for (const [key, p] of Object.entries(ep.placedPhotos ?? {})) if (brand.photos && !brand.photos.includes(p.photo)) say(`example ${i + 1}, page ${ep.page}: photo ${key} "${p.photo}" does not exist`);
       for (const [n, entry] of (ep.items ?? []).entries()) if (entry.photo && brand.photos && !brand.photos.includes(entry.photo)) say(`example ${i + 1}, page ${ep.page}, ${entry.item} ${n + 1}: photo "${entry.photo}" does not exist`);
     }
   });
@@ -6377,6 +6502,11 @@ function checkFiles(files) {
         for (const cid of candidates) {
           const composition = compositions.find((c) => c.id === cid);
           const as = page.spread ? `${cid}|spread` : cid;
+          for (const e of composition?.elements ?? []) {
+            if (e.kind !== "photo" && e.kind !== "cutout") continue;
+            const n = story.pages.indexOf(page) + 1;
+            if (!page.placedPhotos?.[e.photo] && !story.examples.some((ex) => ex.pages.some((ep) => ep.page === n && ep.placedPhotos?.[e.photo]))) error(file, `composition "${cid}": element "${e.name}": page ${n} names no "photo ${e.photo}:"`);
+          }
           if (!composition || composition.mode !== "regions" || !composition.regions || seen.has(as)) continue;
           seen.add(as);
           const told = /* @__PURE__ */ new Set();
@@ -6440,6 +6570,18 @@ function checkFiles(files) {
               say(`${where}: stack distance ${r.stack.gapX}x is not one of the brand's print spacers`);
             }
             for (const id of [...r.group ?? [], ...r.baseline ?? [], ...r.fit ?? [], ...Object.keys(r.sizes ?? {}), ...Object.entries(r.sizesLike ?? {}).flat()]) own(id);
+          }
+          for (const e of composition.elements ?? []) {
+            const where = `element "${e.name}"`;
+            if (cols !== void 0 && e.cols[1] > cols) say(`${where}: columns ${e.cols.join("-")} are outside the format's ${cols} columns`);
+            if (rows !== void 0 && e.fields[1] > rows) say(`${where}: fields ${e.fields.join("-")} are outside the format's ${rows} fields`);
+            if (e.kind === "color" && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
+            if (e.kind === "text") {
+              for (const id of e.slots) slot(id, where);
+              const counted = [e.inset, ...e.gaps.map((g) => g ?? void 0)].filter((n) => !!n);
+              if (counted.length && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
+              for (const g of e.gaps) if (g && format.baseline && !print?.lines?.includes(g)) say(`${where}: distance ${g}l is not one of the brand's print lines`);
+            }
           }
         }
       }
