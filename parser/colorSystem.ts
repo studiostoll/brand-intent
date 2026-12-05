@@ -115,6 +115,16 @@ export function derivePairSlots(ground: string, figure: string, text: string): R
 }
 
 /**
+ * Two themes of a `combine:` line put together: the ground of `ground`, every other slot of `text`. A slot of
+ * `text` that has its own background's value (the ground showing through, as `label-fg`) takes the new ground.
+ */
+export function combinedThemeSlots(ground: Record<string, string>, text: Record<string, string>): Record<string, string> {
+  const own = text['background']?.toUpperCase();
+  return Object.fromEntries(Object.entries(text).map(([slot, value]) =>
+    [slot, slot === 'background' || value.toUpperCase() === own ? ground['background'] : value]));
+}
+
+/**
  * Resolve the text color for a ground.
  * `preferred` candidates are tried in order; the first reaching `rules.text` wins.
  * When none passes, the highest-contrast preferred candidate is used (`passes: false`).
