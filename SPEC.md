@@ -2259,7 +2259,7 @@ A story of several pages is a document, and a page's text may say what only the 
 
 | Variable | Resolves to |
 |----------|-------------|
-| `{folio}` | The number of the page, counted in pages of the format from 1: a [spread](#spreads) takes two. On a spread it is the number of the half the text stands on |
+| `{folio}` | The number of the page, counted in pages of the format from 1: a [spread](#spreads) takes two. On a spread it is the number of the half the text stands on. A composition places a slot once, so a spread with a folio on both pages takes two such slots |
 | `{story NAME}` | The story's `story NAME:` line |
 | `{contents SLOT}` | A contents list: a line for every other page of the story that writes the slot `SLOT` (its own text, else the example's), in order: the page's number in strong, an en space, the text. The slot is the one that holds a page's title; a title on several lines is one line, a mark's signs go. A page without it isn't listed |
 
