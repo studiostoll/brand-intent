@@ -8,6 +8,7 @@
 
 import { isInDateWindow } from '../parser/dateWindows';
 import { parseBrandFile, photoLibrary, videoLibrary, checkBrand } from '../parser/brandParser';
+import { combinedThemeSlots } from '../parser/colorSystem';
 import { parseTimeFile } from '../parser/timeParser';
 import { parsePersonFile } from '../parser/personParser';
 import { parseGroupFile } from '../parser/groupParser';
@@ -864,6 +865,28 @@ test('a page has one finish: two finishes may not cover one theme', () => {
   assertThrows(p(G('a', 'Day, Dusk') + G('b', 'Dusk')), /both lie on theme "Dusk"/, 'shared theme');
   assertThrows(p(G('a') + G('a', 'Day')), /duplicate finish "a"/, 'duplicate');
   assertEq(p(G('a', 'Day') + G('b', 'Dusk'))().finishes?.map(f => f.id), ['a', 'b'], 'one per theme');
+});
+
+const PAIRS = `${HEADER}brand-colors\n  plum: #4A2A5C\n  sand: #E8D9B0\n  moss: #2F5D3A\n  cream: #FFF8EC\ntheme Dusk\n  ground: $plum\n  figure: $sand\ntheme Dawn\n  ground: $moss\n  figure: $cream\ntheme Plain\n  background: $cream\n  text-primary: $plum\n`;
+
+test('combine: reads its lines, absent without one', () => {
+  assertEq(parseBrandFile(`${PAIRS}combine: Dusk, Dawn\n`, 'test.brand').combine, [['Dusk', 'Dawn']], 'combine');
+  assertEq(parseBrandFile(PAIRS, 'test.brand').combine, undefined, 'absent');
+});
+
+test('combine: one theme\'s ground under another\'s text colors', () => {
+  const themes = parseBrandFile(`${PAIRS}combine: Dusk, Dawn\n`, 'test.brand').themes!;
+  const slots = combinedThemeSlots(themes['Dusk'], themes['Dawn']);
+  assertEq([slots['background'], slots['text-primary'], slots['logo'], slots['label-bg'], slots['label-fg']], ['#4A2A5C', themes['Dawn']['text-primary'], '#FFF8EC', '#FFF8EC', '#4A2A5C'], 'slots');
+  assertEq(combinedThemeSlots(themes['Dusk'], themes['Dusk']), themes['Dusk'], 'with itself');
+});
+
+test('combine: needs two declared themes with a background, each in one line', () => {
+  const bad = (line: string, re: RegExp) => assertThrows(() => parseBrandFile(`${PAIRS}${line}\n`, 'test.brand'), re, line);
+  bad('combine: Dusk', /two or more/);
+  bad('combine: Dusk, Noon', /unknown theme "Noon"/);
+  bad('combine: Dusk, Dusk', /twice/);
+  bad('combine: Dusk, Dawn\ncombine: Dawn, Plain', /twice/);
 });
 
 // ── Summary ──────────────────────────────────────────────────────────────────

@@ -13,6 +13,7 @@ export {
   isHex6,
   pairRuleViolations,
   derivePairSlots,
+  combinedThemeSlots,
   resolveTextColor,
   reachableFamilies,
   cycleMembers,

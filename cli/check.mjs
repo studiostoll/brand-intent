@@ -1309,6 +1309,7 @@ function parseBrandFile(content, fileName) {
   let currentFamily = null;
   let inPairs = false;
   const themes = {};
+  const combineRaw = [];
   const themeDescriptions = {};
   const spacingRaw = {};
   const dividersRaw = {};
@@ -1989,6 +1990,9 @@ function parseBrandFile(content, fileName) {
       case "cta":
         activeBlock = "cta";
         break;
+      case "combine":
+        combineRaw.push({ value, line: lineNum });
+        break;
       case "color-mode":
         if (!VALID_COLOR_MODES.has(value)) {
           throw new Error(`${fileName}:${lineNum}: color-mode must be "static", "dynamic", "guided", or "brand", got "${value}"`);
@@ -2593,6 +2597,19 @@ background ${id}
       }
     }
   }
+  const combined = /* @__PURE__ */ new Set();
+  const combine = combineRaw.map(({ value, line }) => {
+    const names = value.split(",").map((t) => t.trim()).filter(Boolean);
+    if (names.length < 2) throw new Error(`${fileName}:${line}: combine: needs two or more themes, got "${value}"`);
+    for (const t of names) {
+      if (!themes[t]) throw new Error(`${fileName}:${line}: combine: names unknown theme "${t}"`);
+      if (!themes[t]["background"]) throw new Error(`${fileName}:${line}: combine: theme "${t}" has no background`);
+      if (combined.has(t)) throw new Error(`${fileName}:${line}: combine: names theme "${t}" twice; a theme stands in one line`);
+      combined.add(t);
+    }
+    return names;
+  });
+  if (combine.length > 0) result.combine = combine;
   if (result.colorMode === "brand" && Object.keys(themes).length === 0 && !result.levels) {
     throw new Error(`${fileName}: color-mode: brand requires at least one theme (a theme block or a valid color-families pair)`);
   }

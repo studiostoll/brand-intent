@@ -89,6 +89,8 @@ export interface ParsedBrand {
   colorFamilies?: ColorFamilies;
   /** Ground / figure / text for every pair theme (authored `ground:`/`figure:` themes and emitted family pairs). */
   themePairs?: Record<string, ThemePair>;
+  /** The `combine:` lines: in each, any theme's ground may take any theme's text colors (`combinedThemeSlots`). */
+  combine?: string[][];
   /** The backgrounds under the page (`background NAME` blocks), in declared order. */
   backgrounds?: ParsedBackgroundDef[];
   /** The finishes over the page (`finish NAME` blocks), in declared order. */
@@ -617,6 +619,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   let currentFamily: RawFamily | null = null;
   let inPairs = false;
   const themes: Record<string, Record<string, string>> = {};
+  const combineRaw: Array<{ value: string; line: number }> = [];
   const themeDescriptions: Record<string, string> = {};
   const spacingRaw: Record<string, string> = {};
   const dividersRaw: Record<string, Record<string, string>> = {};
@@ -1380,6 +1383,9 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       case 'cta':
         activeBlock = 'cta';
         break;
+      case 'combine':
+        combineRaw.push({ value, line: lineNum });
+        break;
       case 'color-mode':
         if (!VALID_COLOR_MODES.has(value as ColorMode)) {
           throw new Error(`${fileName}:${lineNum}: color-mode must be "static", "dynamic", "guided", or "brand", got "${value}"`);
@@ -2054,6 +2060,21 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       }
     }
   }
+
+  // combine: themes whose grounds and text colors may be put together
+  const combined = new Set<string>();
+  const combine = combineRaw.map(({ value, line }) => {
+    const names = value.split(',').map(t => t.trim()).filter(Boolean);
+    if (names.length < 2) throw new Error(`${fileName}:${line}: combine: needs two or more themes, got "${value}"`);
+    for (const t of names) {
+      if (!themes[t]) throw new Error(`${fileName}:${line}: combine: names unknown theme "${t}"`);
+      if (!themes[t]['background']) throw new Error(`${fileName}:${line}: combine: theme "${t}" has no background`);
+      if (combined.has(t)) throw new Error(`${fileName}:${line}: combine: names theme "${t}" twice; a theme stands in one line`);
+      combined.add(t);
+    }
+    return names;
+  });
+  if (combine.length > 0) result.combine = combine;
 
   // color-mode: brand starts pages from a declared theme, so it needs at least one.
   if (result.colorMode === 'brand' && Object.keys(themes).length === 0 && !result.levels) {

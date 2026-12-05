@@ -341,6 +341,7 @@ The brand file encodes derived expression intent: visual language and operationa
 | `color-rules` | block | No | Contrast minimums and tone combinations to avoid |
 | `color-families` | block | No | Ordered color sets with roles, borrowing rules and curated pairs |
 | `theme NAME` | block | Yes (1+) | Semantic theme (repeatable) |
+| `combine:` | theme names, comma list | No | Themes whose grounds and text colors may be put together (repeatable, see [Combining themes](#combining-themes)) |
 | `background NAME` | block | No | The layer under the page: a gradient or a pattern, and the themes it lies under (repeatable) |
 | `finish NAME` | block | No | The surface over the whole page: grain or a texture image, and the themes it lies on (repeatable, one per page) |
 | `font NAME` | block | Yes (1+) | Font definition (repeatable) |
@@ -715,6 +716,30 @@ theme Shop
 ```
 
 A theme's `background` slot (in a pair theme, `ground:`) is the plain colour of the page. What lies on it, a gradient or a pattern, is a [`background NAME` block](#background-name-block), which names the themes it belongs to. Before v0.61 a theme named its gradient with `gradient:`; the parser rejects the key and writes out the block that replaces it.
+
+### Combining Themes
+
+`combine:` names themes whose parts may be put together: the ground of any of them with the text colors of any of them.
+
+```yaml
+combine: Dusk, Dawn, Noon
+```
+
+Three themes give nine combinations: the three themes themselves and six more. Nothing outside the list takes part, and a combination mixes whole sets, never single slots.
+
+A combination of the ground theme A with the text colors of theme B takes:
+
+| From | What |
+|------|------|
+| A (ground) | the `background` slot, and with it everything that names A: its [background blocks](#background-name-block) and its [finish](#finish-name-block) |
+| B (text colors) | every other slot: the text slots and `headline`, and the colors that travel with the type (`logo`, `cta`, `divider`, `icon`, `illustration`, the `label-*`, `sticker-*` and `counter-*` slots) |
+
+Where one of B's slots has the value of B's own `background` (the ground showing through, as `label-fg` in a pair theme), it takes A's `background` instead.
+
+- A combination is not a theme. It has no name in the language, so `palette:`, a story page's `theme:` and a background's or finish's `themes:` can't name it.
+- A combination is a person's choice: an implementation never takes one by itself (shuffle, `palette: rotate`, a story's turns stay with the themes). Who is offered the choice is the implementation's.
+- A combination adds no rule: a page in it is checked as any page, its text against its ground.
+- The line lists two or more declared themes, each with a `background`. The key may repeat; a theme stands in at most one line. A name the brand doesn't declare is an error.
 
 ### `background NAME` Block
 
