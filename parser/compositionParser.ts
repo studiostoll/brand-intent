@@ -116,6 +116,12 @@ function readFlowDistance(raw: string, edge: 'top' | 'center' | 'bottom', where:
   return fail(`invalid flow distance "${raw}" (expected a spacing token: ${SPACING_TOKENS.join(', ')}, or a number in cqmin)`);
 }
 
+/** A flow's width: the share of the full width, and the side the column stands on (default: the first slot's text alignment). */
+export interface FlowWidth {
+  width: number;
+  side?: 'left' | 'center' | 'right';
+}
+
 /** A flow region — where content flows. */
 export interface ParsedFlowRegion {
   /**
@@ -124,6 +130,8 @@ export interface ParsedFlowRegion {
    * format id (`on FORMAT: VALUE`); a format without one takes `distance`. As tall as its content.
    */
   anchor?: { edge: 'top' | 'center' | 'bottom'; distance?: FlowDistance; formats?: Record<string, FlowDistance> };
+  /** Anchored flow: the width of the block per format id (`on FORMAT: width FRACTION [SIDE]`); a format without one takes `width` and `widthSide`. */
+  formatWidths?: Record<string, FlowWidth>;
   /** Panel positioning (null = fill remaining space). */
   panel?: {
     position: string;  // e.g. 'bottom-left', 'top-right'
@@ -137,8 +145,10 @@ export interface ParsedFlowRegion {
     edge: 'top' | 'bottom' | 'left' | 'right';
     fraction: number;  // e.g. 0.5 = half, 0.333 = one third
   };
-  /** Width: the flow's content takes this share of the flow's width (e.g. 0.75), on the side its first slot's text is aligned to. No surface behind it. */
+  /** Width: the flow's content takes this share of the flow's width (e.g. 0.75), on `widthSide`. No surface behind it. */
   width?: number;
+  /** Where a narrower flow's column stands; without it, on the side the first slot's text is aligned to. */
+  widthSide?: 'left' | 'center' | 'right';
   /** Flow direction (default: vertical). */
   direction: 'vertical' | 'horizontal';
   /** Number of text columns (default: 1). */
@@ -261,6 +271,15 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
     const den = parseInt(parts[1], 10);
     if (isNaN(num) || isNaN(den) || den === 0) throw new Error(`${ctx}: invalid fraction "${s}"`);
     return num / den;
+  }
+  /** Parse "FRACTION [left|center|right]", the value of a flow's width. */
+  function parseFlowWidth(parts: string[], ctx: string): FlowWidth {
+    const [fraction, side, ...rest] = parts;
+    if (!fraction || rest.length) throw new Error(`${ctx}: invalid flow width (expected: width N/M [left|center|right])`);
+    const width = parseFraction(fraction, ctx);
+    if (width <= 0 || width > 1) throw new Error(`${ctx}: flow width "${fraction}" must be above 0 and at most 1/1`);
+    if (side !== undefined && side !== 'left' && side !== 'center' && side !== 'right') throw new Error(`${ctx}: invalid flow width side "${side}" (expected left, center, right)`);
+    return { width, ...(side ? { side } : {}) };
   }
   // For backward compat: track first # line text for fallback id
   let firstHashText = '';
@@ -476,7 +495,8 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
       let columnGap: string | undefined;
 
       let split: ParsedFlowRegion['split'] = undefined;
-      let width: number | undefined;
+      let flowWidth: FlowWidth | undefined;
+      let formatWidths: Record<string, FlowWidth> | undefined;
       let anchor: ParsedFlowRegion['anchor'] = undefined;
       const firstWord = value.split(/\s+/)[0];
 
@@ -508,11 +528,8 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
         const fraction = parts[2] ? parseFraction(parts[2], `${fileName}:${lineNum}`) : 0.5;
         split = { edge, fraction };
       } else if (value.startsWith('width')) {
-        // Parse: "width <fraction>"  — e.g. "width 3/4"
-        const parts = value.split(/\s+/);
-        if (parts.length !== 2) throw new Error(`${fileName}:${lineNum}: invalid flow width "${value}" (expected: width N/M)`);
-        width = parseFraction(parts[1], `${fileName}:${lineNum}`);
-        if (width <= 0 || width > 1) throw new Error(`${fileName}:${lineNum}: flow width "${parts[1]}" must be above 0 and at most 1/1`);
+        // Parse: "width <fraction> [side]"  — e.g. "width 3/4", "width 7/8 center"
+        flowWidth = parseFlowWidth(value.split(/\s+/).slice(1), `${fileName}:${lineNum}`);
       } else if (value) {
         throw new Error(`${fileName}:${lineNum}: unknown flow type "${value}" (expected top, center, bottom, panel, split or width)`);
       }
@@ -522,6 +539,17 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
       while (i + 1 < lines.length) {
         const nextLine = lines[i + 1].trim();
         if (nextLine === '') { i++; continue; }
+        const onWidth = nextLine.match(/^on\s+(\S+?):\s+width(?:\s+(.*))?$/);
+        if (onWidth) {
+          i++;
+          const ctx = `${fileName}:${i + 1}`;
+          if (!anchor) throw new Error(`${ctx}: "on FORMAT:" is only allowed in an anchored flow (flow: top|center|bottom)`);
+          const [, formatId, raw] = onWidth;
+          formatWidths ??= {};
+          if (formatId in formatWidths) throw new Error(`${ctx}: format "${formatId}" has a width twice in this flow`);
+          formatWidths[formatId] = parseFlowWidth((raw ?? '').split(/\s+/).filter(Boolean), ctx);
+          continue;
+        }
         const onFormat = nextLine.match(/^on\s+(\S+?):\s+(\S+)$/);
         if (onFormat || nextLine.startsWith('on ')) {
           i++;
@@ -532,6 +560,14 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
           anchor.formats ??= {};
           if (formatId in anchor.formats) throw new Error(`${fileName}:${i + 1}: format "${formatId}" has a distance twice in this flow`);
           anchor.formats[formatId] = d;
+          continue;
+        }
+        if (nextLine.startsWith('width:')) {
+          i++;
+          const ctx = `${fileName}:${i + 1}`;
+          if (!anchor) throw new Error(`${ctx}: "width:" is only allowed in an anchored flow (a plain flow is written "flow: width N/M [left|center|right]")`);
+          if (flowWidth) throw new Error(`${ctx}: the flow has a width twice`);
+          flowWidth = parseFlowWidth(nextLine.slice(6).trim().split(/\s+/).filter(Boolean), ctx);
           continue;
         }
         if (nextLine.startsWith('direction:')) {
@@ -602,13 +638,14 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
         }
       }
 
+      const widthFields = flowWidth ? { width: flowWidth.width, ...(flowWidth.side ? { widthSide: flowWidth.side } : {}) } : {};
       if (anchor) {
         if (flowItems.some(it => it.type === 'spacer' && it.size === 'auto')) throw new Error(`${fileName}:${lineNum}: "spacer-auto" in an anchored flow (the block is as tall as its content, so there is no room to fill)`);
         if (flowItems.some(it => it.type === 'photo')) throw new Error(`${fileName}:${lineNum}: "| photo" is only allowed in a plain "flow:"`);
-        anchoredFlows.push({ anchor, direction, columns, columnGap, items: flowItems });
+        anchoredFlows.push({ anchor, ...widthFields, ...(formatWidths ? { formatWidths } : {}), direction, columns, columnGap, items: flowItems });
       } else {
         if (flow) throw new Error(`${fileName}:${lineNum}: a second plain "flow:" (a composition has one plain flow, or several anchored ones: flow: top|center|bottom)`);
-        flow = { panel, split, ...(width !== undefined ? { width } : {}), direction, columns, columnGap, items: flowItems };
+        flow = { panel, split, ...widthFields, direction, columns, columnGap, items: flowItems };
       }
       continue;
     }

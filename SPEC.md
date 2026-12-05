@@ -1579,11 +1579,11 @@ A `.purpose` file must NOT contain: color values (only named theme slots), absol
 
 ## Layer 5: Composition (`.composition`)
 
-**Cardinality:** Multiple. The most reusable layer, with no brand-specific information beyond format ids in `on FORMAT:` lines (see [Distances per format](#distances-per-format)).
+**Cardinality:** Multiple. The most reusable layer, with no brand-specific information beyond format ids in `on FORMAT:` lines (see [Distances per format](#distances-per-format) and [Width of an anchored flow](#width-of-an-anchored-flow)).
 **File extension:** `.composition`
 **Filename convention:** descriptive kebab-case (e.g., `editorial.composition`, `panel.composition`)
 
-The composition file describes how slots are arranged on the canvas. It knows slot names and their spatial relationships. Nothing else, with one exception: an anchored flow may name format ids in `on FORMAT:` lines, for its distance on that format only.
+The composition file describes how slots are arranged on the canvas. It knows slot names and their spatial relationships. Nothing else, with one exception: an anchored flow may name format ids in `on FORMAT:` lines, for its distance or width on that format only.
 
 ### Top-Level Keys
 
@@ -1651,13 +1651,14 @@ sticky: bottom s
 - `flow:` default fill
 - `flow: panel POSITION WIDTH HEIGHT [inset]` floating panel (e.g., `panel bottom-left 2/3 1/1`). Without `inset` the panel sits on the canvas edges. With `inset` the box keeps its size, its outer edges sit on the safe-area lines (aligned with a logo in the same corner), and the padding inside is equal on all sides.
 - `flow: split EDGE FRACTION` split layout (e.g., `split bottom 1/2`)
-- `flow: width FRACTION` narrower text (e.g., `width 3/4`). The flow's content takes this share of the flow's width, on the side its first slot's text is aligned to. No surface is drawn behind it.
+- `flow: width FRACTION [SIDE]` narrower text (e.g., `width 3/4`, `width 7/8 center`). The flow's content takes this share of the flow's width. `SIDE` (`left` \| `center` \| `right`, since v0.73) says where that column stands; without it, on the side its first slot's text is aligned to. It moves the column only: each item keeps its own alignment inside it. No surface is drawn behind it. An anchored flow takes a width too, see [Width of an anchored flow](#width-of-an-anchored-flow).
 - `flow: top [DISTANCE]`, `flow: bottom [DISTANCE]`, `flow: center [OFFSET]` anchored flow, see below.
 
 **Properties** (indented, no pipe):
 - `direction: vertical | horizontal`
 - `columns: N` (1-6)
 - `column-gap: TOKEN`
+- `width: FRACTION [SIDE]` (anchored flows only, since v0.73)
 
 **Items** (2-space indent + `|` prefix):
 - `| spacer-TOKEN` spacing (TOKEN: `auto`, `xs`, `s`, `m`, `l`, `xl`, `2xl`, `3xl`)
@@ -1693,7 +1694,7 @@ A plain `flow:` is one stack: its items follow each other from the top, and `spa
 - `flow: bottom [DISTANCE]` the block's bottom edge sits on the bottom line of the safe area, or `DISTANCE` above it.
 - `flow: center [OFFSET]` the block's centre sits on the centre of the safe area, or `OFFSET` from it: `+` down, `-` up.
 
-`DISTANCE` is a spacing token of the `.brand` (`xs` to `xl`, `2xl`, `3xl`) or a number in cqmin (see [Distances per format](#distances-per-format)). `OFFSET` is the same with a sign, `+m`, `-m`, `+4.44`, `-4.44`; without a sign it is an error. A token is the brand's distance and the same share of the page on every format. An anchored block is as tall as its items and as wide as the safe area; it grows away from its anchor (a bottom block upwards, a centre block both ways). The items are the plain flow's, with `direction:`, `columns:` and `column-gap:`, without `spacer-auto` (there is no room to fill) and without `| photo`.
+`DISTANCE` is a spacing token of the `.brand` (`xs` to `xl`, `2xl`, `3xl`) or a number in cqmin (see [Distances per format](#distances-per-format)). `OFFSET` is the same with a sign, `+m`, `-m`, `+4.44`, `-4.44`; without a sign it is an error. A token is the brand's distance and the same share of the page on every format. An anchored block is as tall as its items and as wide as the safe area (or a [share of it](#width-of-an-anchored-flow)); it grows away from its anchor (a bottom block upwards, a centre block both ways). The items are the plain flow's, with `direction:`, `columns:` and `column-gap:`, without `spacer-auto` (there is no room to fill) and without `| photo`.
 
 Anchored flows don't push each other, and sticky bars don't push them: each block is placed from its anchor. Two blocks on one anchor, or an anchored block on the edge of a sticky bar, lie on top of each other; `brand-intent check` warns about both. If text makes blocks meet, top and bottom blocks keep their place and a centre block moves away from the one it would touch, keeping at least `m` between them; with an offset, it moves from its offset place. If top and bottom blocks would meet, the page overflows, as a plain flow does when its text is too long.
 
@@ -1735,7 +1736,19 @@ flow: bottom 10.19
   | primary left
 ```
 
-Here the credit sits 6.85 below the safe area's top line on every format, 12.04 on the feed post; the centre block sits on the centre, 4.44 below it on the feed post. An `on` line takes what the `flow:` line takes: a token or a number for `top` and `bottom`, a signed offset for `center`. It may name a format the `flow:` line gives no value; then the others sit on the anchor. A format has one `on` line per flow; `on` lines belong to anchored flows only.
+Here the credit sits 6.85 below the safe area's top line on every format, 12.04 on the feed post; the centre block sits on the centre, 4.44 below it on the feed post. An `on` line takes what the `flow:` line takes: a token or a number for `top` and `bottom`, a signed offset for `center`. It may name a format the `flow:` line gives no value; then the others sit on the anchor. A format has one distance and one [width](#width-of-an-anchored-flow) per flow; `on` lines belong to anchored flows only.
+
+#### Width of an anchored flow
+
+Since v0.73 an anchored block can be narrower than the safe area. `width: FRACTION [SIDE]`, a property of the flow, sets it on every format; `on FORMAT: width FRACTION [SIDE]` sets it on one, and replaces both the share and the side there. `FRACTION` is `N/M`, above 0 and at most `1/1`, of the safe area's width. `SIDE` (`left` \| `center` \| `right`) says where the column stands; without it, on the side the first slot's text is aligned to. The side moves the column, not the text in it. The block's anchor and distance are unchanged.
+
+```yaml
+flow: center
+  on 4:5: width 7/8 center
+  | primary left
+```
+
+On the feed post the sentence runs in a column of seven eighths with the same room left and right, its lines flush left; every other format uses the full width. A format can have a distance and a width, each on its own `on` line.
 
 **A number is cqmin**, % of the canvas's shorter side, like every number in the language (type sizes, spacing, padding, grain). It is the same share of the page on every format, screen or print. To translate a design tool's px, divide by a hundredth of the frame's shorter side: on a 1080 px frame, 130 px is 130 / 10.8 = `12.04`, 74 px is `6.85`. Two decimals are enough: a hundredth of a cqmin is a tenth of a px on a 1080 px frame.
 
@@ -1784,7 +1797,7 @@ SVG illustrations are colorized at runtime using the `illustration` theme color 
 
 ### Exclusion Rule
 
-A `.composition` file must NOT contain: color values, typography values, slot content definitions, brand/voice/identity information, or platform constraints. Format ids appear only in `on FORMAT:` lines, for distances; nothing else is written per format.
+A `.composition` file must NOT contain: color values, typography values, slot content definitions, brand/voice/identity information, or platform constraints. Format ids appear only in `on FORMAT:` lines, for an anchored flow's distance and width; nothing else is written per format.
 
 ---
 

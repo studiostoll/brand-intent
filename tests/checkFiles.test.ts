@@ -106,9 +106,9 @@ test('a distance for a format the brand doesn\'t declare is a warning', () => {
   const declared = base().formats[0].id;
   const issues = added(f => {
     f.compositions[0].mode = 'flow';
-    f.compositions[0].anchoredFlows = [{ anchor: { edge: 'top', distance: 6.85, formats: { [declared]: 12.04, 'no-such-format': 'xl' } } }] as never;
+    f.compositions[0].anchoredFlows = [{ anchor: { edge: 'top', distance: 6.85, formats: { [declared]: 12.04, 'no-such-format': 'xl' } }, formatWidths: { [declared]: { width: 0.5 }, 'other-format': { width: 0.5 } } }] as never;
   });
-  assertEq(issues, [`warning ${file}: flow: top has a distance for format "no-such-format", which the brand doesn't declare`]);
+  assertEq(issues, [`warning ${file}: flow: top has a distance for format "no-such-format", which the brand doesn't declare`, `warning ${file}: flow: top has a width for format "other-format", which the brand doesn't declare`]);
 });
 
 test('scope names an audience the identity does not have', () => {

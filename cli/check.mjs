@@ -4100,6 +4100,14 @@ function parseCompositionFile(content, fileName) {
     if (isNaN(num) || isNaN(den) || den === 0) throw new Error(`${ctx}: invalid fraction "${s}"`);
     return num / den;
   }
+  function parseFlowWidth(parts, ctx) {
+    const [fraction, side, ...rest] = parts;
+    if (!fraction || rest.length) throw new Error(`${ctx}: invalid flow width (expected: width N/M [left|center|right])`);
+    const width = parseFraction(fraction, ctx);
+    if (width <= 0 || width > 1) throw new Error(`${ctx}: flow width "${fraction}" must be above 0 and at most 1/1`);
+    if (side !== void 0 && side !== "left" && side !== "center" && side !== "right") throw new Error(`${ctx}: invalid flow width side "${side}" (expected left, center, right)`);
+    return { width, ...side ? { side } : {} };
+  }
   let firstHashText = "";
   for (let i = 0; i < lines.length; i++) {
     const lineNum = i + 1;
@@ -4276,7 +4284,8 @@ function parseCompositionFile(content, fileName) {
       let columns;
       let columnGap;
       let split = void 0;
-      let width;
+      let flowWidth;
+      let formatWidths;
       let anchor = void 0;
       const firstWord = value.split(/\s+/)[0];
       if (firstWord === "top" || firstWord === "center" || firstWord === "bottom") {
@@ -4304,10 +4313,7 @@ function parseCompositionFile(content, fileName) {
         const fraction = parts[2] ? parseFraction(parts[2], `${fileName}:${lineNum}`) : 0.5;
         split = { edge, fraction };
       } else if (value.startsWith("width")) {
-        const parts = value.split(/\s+/);
-        if (parts.length !== 2) throw new Error(`${fileName}:${lineNum}: invalid flow width "${value}" (expected: width N/M)`);
-        width = parseFraction(parts[1], `${fileName}:${lineNum}`);
-        if (width <= 0 || width > 1) throw new Error(`${fileName}:${lineNum}: flow width "${parts[1]}" must be above 0 and at most 1/1`);
+        flowWidth = parseFlowWidth(value.split(/\s+/).slice(1), `${fileName}:${lineNum}`);
       } else if (value) {
         throw new Error(`${fileName}:${lineNum}: unknown flow type "${value}" (expected top, center, bottom, panel, split or width)`);
       }
@@ -4316,6 +4322,17 @@ function parseCompositionFile(content, fileName) {
         const nextLine = lines[i + 1].trim();
         if (nextLine === "") {
           i++;
+          continue;
+        }
+        const onWidth = nextLine.match(/^on\s+(\S+?):\s+width(?:\s+(.*))?$/);
+        if (onWidth) {
+          i++;
+          const ctx = `${fileName}:${i + 1}`;
+          if (!anchor) throw new Error(`${ctx}: "on FORMAT:" is only allowed in an anchored flow (flow: top|center|bottom)`);
+          const [, formatId, raw2] = onWidth;
+          formatWidths ??= {};
+          if (formatId in formatWidths) throw new Error(`${ctx}: format "${formatId}" has a width twice in this flow`);
+          formatWidths[formatId] = parseFlowWidth((raw2 ?? "").split(/\s+/).filter(Boolean), ctx);
           continue;
         }
         const onFormat = nextLine.match(/^on\s+(\S+?):\s+(\S+)$/);
@@ -4328,6 +4345,14 @@ function parseCompositionFile(content, fileName) {
           anchor.formats ??= {};
           if (formatId in anchor.formats) throw new Error(`${fileName}:${i + 1}: format "${formatId}" has a distance twice in this flow`);
           anchor.formats[formatId] = d;
+          continue;
+        }
+        if (nextLine.startsWith("width:")) {
+          i++;
+          const ctx = `${fileName}:${i + 1}`;
+          if (!anchor) throw new Error(`${ctx}: "width:" is only allowed in an anchored flow (a plain flow is written "flow: width N/M [left|center|right]")`);
+          if (flowWidth) throw new Error(`${ctx}: the flow has a width twice`);
+          flowWidth = parseFlowWidth(nextLine.slice(6).trim().split(/\s+/).filter(Boolean), ctx);
           continue;
         }
         if (nextLine.startsWith("direction:")) {
@@ -4395,13 +4420,14 @@ function parseCompositionFile(content, fileName) {
           flowItems.push({ type: "slot", id: slotId, textAlign: align, verticalAlign: vAlign, columns: slotCols, columnGap: slotGap });
         }
       }
+      const widthFields = flowWidth ? { width: flowWidth.width, ...flowWidth.side ? { widthSide: flowWidth.side } : {} } : {};
       if (anchor) {
         if (flowItems.some((it) => it.type === "spacer" && it.size === "auto")) throw new Error(`${fileName}:${lineNum}: "spacer-auto" in an anchored flow (the block is as tall as its content, so there is no room to fill)`);
         if (flowItems.some((it) => it.type === "photo")) throw new Error(`${fileName}:${lineNum}: "| photo" is only allowed in a plain "flow:"`);
-        anchoredFlows.push({ anchor, direction, columns, columnGap, items: flowItems });
+        anchoredFlows.push({ anchor, ...widthFields, ...formatWidths ? { formatWidths } : {}, direction, columns, columnGap, items: flowItems });
       } else {
         if (flow) throw new Error(`${fileName}:${lineNum}: a second plain "flow:" (a composition has one plain flow, or several anchored ones: flow: top|center|bottom)`);
-        flow = { panel, split, ...width !== void 0 ? { width } : {}, direction, columns, columnGap, items: flowItems };
+        flow = { panel, split, ...widthFields, direction, columns, columnGap, items: flowItems };
       }
       continue;
     }
@@ -5560,11 +5586,14 @@ function checkFiles(files) {
       if (anchored.filter((f) => f.anchor?.edge === edge).length > 1) warning(file, `two flows are anchored to the ${edge}, so they overlap; make them one flow`);
       if (edge !== "center" && anchored.some((f) => f.anchor?.edge === edge) && composition.sticky.some((st) => st.position === edge)) warning(file, `flow: ${edge} and sticky: ${edge} overlap; a sticky bar doesn't push an anchored flow`);
     }
-    for (const { anchor } of anchored) {
+    for (const { anchor, formatWidths } of anchored) {
       if (!anchor) continue;
       if (formats.length) {
         for (const id of Object.keys(anchor.formats ?? {})) {
           if (!formats.some((f) => f.id === id)) warning(file, `flow: ${anchor.edge} has a distance for format "${id}", which the brand doesn't declare`);
+        }
+        for (const id of Object.keys(formatWidths ?? {})) {
+          if (!formats.some((f) => f.id === id)) warning(file, `flow: ${anchor.edge} has a width for format "${id}", which the brand doesn't declare`);
         }
       }
     }

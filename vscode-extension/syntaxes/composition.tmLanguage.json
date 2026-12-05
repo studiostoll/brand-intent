@@ -147,6 +147,8 @@
           },
           "end": "^(?=\\S)",
           "patterns": [
+            { "include": "#flow-on-format-width" },
+            { "include": "#flow-anchor-width" },
             { "include": "#flow-on-format-distance" },
             { "include": "$self" }
           ]
@@ -160,6 +162,8 @@
           },
           "end": "^(?=\\S)",
           "patterns": [
+            { "include": "#flow-on-format-width" },
+            { "include": "#flow-anchor-width" },
             { "include": "#flow-on-format-offset" },
             { "include": "$self" }
           ]
@@ -186,6 +190,28 @@
         "5": { "name": "constant.numeric.brand-intent-composition" }
       }
     },
+    "flow-on-format-width": {
+      "comment": "A width on one format under an anchored flow, e.g. on 4:5: width 7/8 center",
+      "match": "^(\\s+)(on)\\s+(\\S+?)(:)\\s+(width)\\s+(\\d+/\\d+)(?:\\s+(left|center|right))?\\s*$",
+      "captures": {
+        "2": { "name": "keyword.control.brand-intent-composition" },
+        "3": { "name": "entity.name.tag.brand-intent-composition" },
+        "4": { "name": "punctuation.separator.key-value.brand-intent-composition" },
+        "5": { "name": "support.type.property-name.brand-intent-composition" },
+        "6": { "name": "constant.numeric.brand-intent-composition" },
+        "7": { "name": "variable.parameter.brand-intent-composition" }
+      }
+    },
+    "flow-anchor-width": {
+      "comment": "An anchored flow's width on every format, e.g. width: 7/8 center",
+      "match": "^\\s+(width)(:)\\s+(\\d+/\\d+)(?:\\s+(left|center|right))?\\s*$",
+      "captures": {
+        "1": { "name": "support.type.property-name.brand-intent-composition" },
+        "2": { "name": "punctuation.separator.brand-intent-composition" },
+        "3": { "name": "constant.numeric.brand-intent-composition" },
+        "4": { "name": "variable.parameter.brand-intent-composition" }
+      }
+    },
     "flow-panel": {
       "match": "^(flow:)\\s+(panel)\\s+(\\S+)(?:\\s+(\\d+/\\d+))?(?:\\s+(\\d+/\\d+))?(?:\\s+(inset))?",
       "captures": {
@@ -207,11 +233,12 @@
       }
     },
     "flow-width": {
-      "match": "^(flow:)\\s+(width)\\s+(\\d+/\\d+)",
+      "match": "^(flow:)\\s+(width)\\s+(\\d+/\\d+)(?:\\s+(left|center|right))?",
       "captures": {
         "1": { "name": "keyword.control.brand-intent-composition" },
         "2": { "name": "entity.name.tag.brand-intent-composition" },
-        "3": { "name": "constant.numeric.brand-intent-composition" }
+        "3": { "name": "constant.numeric.brand-intent-composition" },
+        "4": { "name": "variable.parameter.brand-intent-composition" }
       }
     },
     "sticky": {

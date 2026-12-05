@@ -102,12 +102,15 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
       if (anchored.filter(f => f.anchor?.edge === edge).length > 1) warning(file, `two flows are anchored to the ${edge}, so they overlap; make them one flow`);
       if (edge !== 'center' && anchored.some(f => f.anchor?.edge === edge) && composition.sticky.some(st => st.position === edge)) warning(file, `flow: ${edge} and sticky: ${edge} overlap; a sticky bar doesn't push an anchored flow`);
     }
-    // A distance per format names a format of the brand
-    for (const { anchor } of anchored) {
+    // A distance or width per format names a format of the brand
+    for (const { anchor, formatWidths } of anchored) {
       if (!anchor) continue;
       if (formats.length) {
         for (const id of Object.keys(anchor.formats ?? {})) {
           if (!formats.some(f => f.id === id)) warning(file, `flow: ${anchor.edge} has a distance for format "${id}", which the brand doesn't declare`);
+        }
+        for (const id of Object.keys(formatWidths ?? {})) {
+          if (!formats.some(f => f.id === id)) warning(file, `flow: ${anchor.edge} has a width for format "${id}", which the brand doesn't declare`);
         }
       }
     }

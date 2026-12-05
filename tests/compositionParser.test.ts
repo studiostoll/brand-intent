@@ -174,6 +174,34 @@ test('on FORMAT: errors', () => {
   assertThrows(() => comp(`flow: top\n  on 4:5 12\n  | primary left\n`), /expected: on FORMAT: DISTANCE/, 'no colon');
 });
 
+test('a flow width takes the side of its column', () => {
+  const c = comp(`flow: width 7/8 center\n  | primary left\n`);
+  assertEq([c.flow?.width, c.flow?.widthSide], [7 / 8, 'center']);
+  assertEq(comp(`flow: width 3/4\n  | primary left\n`).flow?.widthSide, undefined, 'no side');
+  assertThrows(() => comp(`flow: width 3/4 middle\n  | primary left\n`), /invalid flow width side "middle"/, 'unknown side');
+  assertThrows(() => comp(`flow: width 3/4 center top\n  | primary left\n`), /invalid flow width/, 'extra word');
+});
+
+test('an anchored flow takes a width for all formats and per format', () => {
+  const c = comp(`flow: center\n  width: 3/4 right\n  on 4:5: width 7/8 center\n  on 4:5: +4.44\n  on 1:1: width 1/1\n  | primary left\n`);
+  const f = c.anchoredFlows[0];
+  assertEq([f.width, f.widthSide], [3 / 4, 'right'], 'default');
+  assertEq(f.formatWidths, { '4:5': { width: 7 / 8, side: 'center' }, '1:1': { width: 1 } }, 'per format');
+  assertEq(f.anchor, { edge: 'center', formats: { '4:5': 4.44 } }, 'distance beside the width');
+  const only = comp(`flow: bottom\n  on 4:5: width 7/8\n  | primary left\n`).anchoredFlows[0];
+  assertEq([only.width, only.formatWidths], [undefined, { '4:5': { width: 7 / 8 } }], 'one format only');
+  assertEq(comp(`flow: top\n  | primary left\n`).anchoredFlows[0].formatWidths, undefined, 'none');
+});
+
+test('flow width errors in an anchored flow', () => {
+  assertThrows(() => comp(`flow: top\n  on 4:5: width\n  | primary left\n`), /invalid flow width/, 'no fraction');
+  assertThrows(() => comp(`flow: top\n  on 4:5: width 5/4\n  | primary left\n`), /at most 1\/1/, 'too wide');
+  assertThrows(() => comp(`flow: top\n  on 4:5: width 3/4\n  on 4:5: width 7/8\n  | primary left\n`), /width twice/, 'twice per format');
+  assertThrows(() => comp(`flow: top\n  width: 3/4\n  width: 7/8\n  | primary left\n`), /width twice/, 'twice');
+  assertThrows(() => comp(`flow:\n  on 4:5: width 3/4\n  | primary left\n`), /only allowed in an anchored flow/, 'plain flow, per format');
+  assertThrows(() => comp(`flow:\n  width: 3/4\n  | primary left\n`), /only allowed in an anchored flow/, 'plain flow, property');
+});
+
 test('a plain flow and an anchored flow can\'t be combined', () => {
   assertThrows(() => comp(`flow:\n  | primary left\nflow: top\n  | label left\n`), /can't be combined/, 'mixed');
 });
