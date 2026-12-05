@@ -4393,6 +4393,7 @@ var ILLUSTRATION_ANCHORS = /* @__PURE__ */ new Set([
   "bottom-center",
   "bottom-right"
 ]);
+var GRID_RULES = ["columns", "lines", "cells", "overlap", "fold"];
 function readGridSize(words, at) {
   const bad = () => {
     throw new Error(`${at}: invalid size "${words.join(" ")}" (expected "fit", "fit fold gap", "caps N field(s)" or "caps Nl")`);
@@ -4424,17 +4425,25 @@ function readGridSize(words, at) {
   words.unshift("caps");
   return bad();
 }
-function readElement(rest, at) {
-  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | logo"';
-  const m = rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
-  if (!m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
+function readElement(rest, at, before) {
+  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | logo" or "on mirror NAME: ..."';
+  const mirrored = rest.match(/^mirror\s+(\S+)\s*:\s*(.+)$/);
+  const m = mirrored ? void 0 : rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
+  if (!mirrored && !m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
+  const earlier = (name, what) => {
+    const found = before.find((e) => e.name === name);
+    if (!found) throw new Error(`${at}: ${what} names an element written before it, got "${name ?? ""}"`);
+    return found;
+  };
   const range = (v, what) => {
     const [a, b = a] = v.split("-").map(Number);
     if (a < 1 || b < a) throw new Error(`${at}: invalid ${what} "${v}" (counted from 1, ascending)`);
     return [a, b];
   };
-  const cells = { cols: range(m[1], "columns"), fields: range(m[2], "fields") };
-  const words = m[3].trim().split(/\s+/);
+  const of = mirrored ? earlier(mirrored[1], '"on mirror"') : void 0;
+  if (of?.center?.x) throw new Error(`${at}: "on mirror ${of.name}": it is centred on a line across, it has no cells to mirror`);
+  const cells = of ? { cols: [0, 0], fields: [0, 0], mirror: of.name } : { cols: range(m[1], "columns"), fields: range(m[2], "fields") };
+  const words = (mirrored ? mirrored[2] : m[3]).trim().split(/\s+/);
   const kind = words.shift();
   let as;
   const asAt = words.indexOf("as");
@@ -4443,11 +4452,50 @@ function readElement(rest, at) {
     as = words[asAt + 1];
     words.splice(asAt);
   }
+  let breaks;
+  const breaksAt = words.indexOf("breaks");
+  if (breaksAt !== -1) {
+    const named2 = words.splice(breaksAt).slice(1);
+    const unknown = named2.find((w) => !GRID_RULES.includes(w));
+    if (!named2.length || unknown !== void 0) throw new Error(`${at}: "breaks" names the rules an element breaks on purpose (${GRID_RULES.join(", ")}), got "${unknown ?? ""}"${unknown === "print-area" ? ": what the printer takes no ink on can't be declared away" : ""}`);
+    if (new Set(named2).size !== named2.length) throw new Error(`${at}: "breaks" names a rule twice`);
+    breaks = named2;
+  }
+  const center = {};
+  for (const axis of ["x", "y"]) {
+    const key = `center-${axis}`, i = words.indexOf(key);
+    if (i === -1) continue;
+    const first = words[i + 1];
+    if (first === "page" || first === "fold" && axis === "x") {
+      center[axis] = first;
+      words.splice(i, 2);
+      continue;
+    }
+    const sides = axis === "x" ? ["left", "right", "center"] : ["top", "foot", "center"], side = words[i + 2];
+    const target = earlier(first, `"${key}"`);
+    if (!sides.includes(side)) throw new Error(`${at}: "${key} ${first}" needs the line of it (${sides.join(", ")}), got "${side ?? ""}"`);
+    center[axis] = { element: target.name, at: side };
+    words.splice(i, 3);
+  }
+  let baseline;
+  const baselineAt = words.indexOf("baseline");
+  if (baselineAt !== -1) {
+    const target = earlier(words[baselineAt + 1], '"baseline"');
+    if (kind !== "text" || target.kind !== "text") throw new Error(`${at}: "baseline" sets a text on a text's first baseline`);
+    baseline = target.name;
+    words.splice(baselineAt, 2);
+  }
+  if ((center.x || center.y) && kind !== "photo" && kind !== "cutout" && kind !== "color") throw new Error(`${at}: "center-x" and "center-y" move a photo, a cutout or a color; a ${kind} stands on its cells`);
+  const relations = { ...center.x || center.y ? { center } : {}, ...baseline ? { baseline } : {}, ...breaks ? { breaks } : {} };
+  const mirroredSide = () => {
+    const h = of && "h" in of ? of.h : void 0;
+    return h === void 0 ? void 0 : h === "left" ? "right" : h === "right" ? "left" : h;
+  };
   const id = (w, what) => {
     if (!w || !/^[a-z][a-z0-9-]*$/.test(w)) throw new Error(`${at}: ${kind} needs ${what} (lowercase letters, digits and hyphens), got "${w ?? ""}"`);
     return w;
   };
-  const named = (name) => ({ name: as === void 0 ? name : id(as, 'a name after "as"'), ...cells });
+  const named = (name) => ({ name: as === void 0 ? name : id(as, 'a name after "as"'), ...cells, ...relations });
   const done = () => {
     if (words.length) throw new Error(`${at}: ${kind}: unexpected "${words.join(" ")}"`);
   };
@@ -4463,7 +4511,7 @@ function readElement(rest, at) {
     }
     case "cutout": {
       const photo = id(words.shift(), "a photo key");
-      const h = take("left", "center", "right") ?? "left";
+      const h = take("left", "center", "right") ?? mirroredSide() ?? "left";
       done();
       return { ...named(photo), kind, photo, h };
     }
@@ -4473,7 +4521,7 @@ function readElement(rest, at) {
       return { ...named(color), kind, color };
     }
     case "logo": {
-      const v = take("top", "bottom") ?? "top", h = take("left", "right") ?? "left";
+      const v = take("top", "bottom") ?? "top", h = take("left", "right") ?? mirroredSide() ?? "left";
       done();
       return { ...named("logo"), kind, v, h };
     }
@@ -4486,17 +4534,19 @@ function readElement(rest, at) {
         inset = Number(n[1]);
         words.splice(i, 2);
       }
-      const v = take("top", "bottom") ?? "top", h = take("left", "right") ?? "left";
+      const written = take("top", "bottom"), v = written ?? "top";
+      if (baseline && written) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${written}"`);
+      const h = take("left", "right") ?? (words.includes("fit") ? void 0 : mirroredSide()) ?? "left";
       const slots = [], gaps = [], set = [];
       let gap = null;
       while (words.length) {
         const w = words.shift();
         if (w === "role" || w === "size") {
           if (!slots.length || gap !== null) throw new Error(`${at}: "${w}" follows the slot it speaks of`);
-          const of = set[slots.length - 1] ??= {};
-          if (of[w] !== void 0) throw new Error(`${at}: "${w}" twice for "${slots[slots.length - 1]}"`);
-          if (w === "role") of.role = id(words.shift(), 'a role after "role"');
-          else of.size = readGridSize(words, at);
+          const of2 = set[slots.length - 1] ??= {};
+          if (of2[w] !== void 0) throw new Error(`${at}: "${w}" twice for "${slots[slots.length - 1]}"`);
+          if (w === "role") of2.role = id(words.shift(), 'a role after "role"');
+          else of2.size = readGridSize(words, at);
           continue;
         }
         const n = w.match(/^(\d+)l$/);
@@ -4515,8 +4565,8 @@ function readElement(rest, at) {
         gap = null;
       }
       if (!slots.length || gap !== null) throw new Error(`${at}: text needs its slots, a distance only between two ("text title 2l lead")`);
-      set.forEach((of, i2) => {
-        if (of?.size?.kind !== "fit") return;
+      set.forEach((of2, i2) => {
+        if (of2?.size?.kind !== "fit") return;
         if (slots.length > 1) throw new Error(`${at}: "size fit" fills the element's columns, "${slots[i2]}" stands alone in it`);
         if (h !== "left") throw new Error(`${at}: "size fit" spans the columns, it takes no side`);
       });
@@ -4644,7 +4694,7 @@ function parseCompositionFile(content, fileName) {
     if (elementHead) {
       const at = `${fileName}:${lineNum}`;
       if (mode !== null && mode !== "regions") throw new Error(`${at}: "on" places an element on cells, it needs "mode: regions" (this composition is in ${mode} mode)`);
-      const element = readElement(elementHead[1].trim(), at);
+      const element = readElement(elementHead[1].trim(), at, elements);
       if (elements.some((e) => e.name === element.name)) throw new Error(`${at}: more than one element "${element.name}" (name one of them: "as NAME")`);
       if (element.kind === "logo") {
         if (logoRegionLine) throw new Error(`${at}: the logo stands once (line ${logoRegionLine})`);
@@ -6565,6 +6615,21 @@ function checkFiles(files) {
       }, file));
     }
   }
+  if (brand?.print?.unit !== void 0) {
+    const told = /* @__PURE__ */ new Set();
+    for (const story of stories) {
+      const format = formats.find((f) => f.id === story.format), typed = format?.baseline?.capMm;
+      if (!format || typed === void 0 || format.widthMm === void 0 || format.heightMm === void 0) continue;
+      for (const page of story.pages) {
+        const use = purposes.find((p) => p.id === page.purpose)?.use;
+        const style = use ? brand.roles?.[use]?.text?.style : void 0, cap = style ? brand.typographies?.[style]?.cap : void 0;
+        if (!use || cap === void 0 || told.has(`${format.id} ${use}`)) continue;
+        told.add(`${format.id} ${use}`);
+        const mm = cap * Math.min(format.widthMm, format.heightMm) / (brand.rolesX?.[use] ?? brand.print.unit);
+        if (Math.abs(mm - typed) > 0.02) warning(`${format.id}.format`, `edges: cap ${typed} mm, but the capitals of "${use}" text (role "text", style "${style}") are ${mm.toFixed(3)} mm high on this format: text no longer starts on a field's top edge`);
+      }
+    }
+  }
   if (brand) {
     for (const story of stories) {
       const file = `${story.id}.story`;
@@ -6671,13 +6736,16 @@ function checkFiles(files) {
             if (cols !== void 0 && e.cols[1] > cols) say(`${where}: columns ${e.cols.join("-")} are outside the format's ${cols} columns`);
             if (rows !== void 0 && e.fields[1] > rows) say(`${where}: fields ${e.fields.join("-")} are outside the format's ${rows} fields`);
             if (e.kind === "color" && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
+            if (e.center?.x === "fold" && !page.spread) say(`${where}: "center-x fold" needs a spread`);
             if (e.kind === "text") {
               for (const id of e.slots) slot(id, where);
               for (const [i, of] of (e.set ?? []).entries()) {
                 if (of?.role && !(purpose.use && brand.roles?.[purpose.use]?.[of.role])) say(`${where}: "${of.role}" is no role of purpose "${purpose.id}"'s kind of use (${purpose.use ?? "it names none"})`);
                 if (of?.size?.kind === "caps" && of.size.unit === "lines" && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
                 if (of?.size?.kind === "caps" && of.size.unit === "fields" && rows !== void 0 && of.size.n > rows) say(`${where}: capitals ${of.size.n} fields high, format "${format.id}" has ${rows} fields`);
-                if (of?.size?.kind === "fit" && of.size.foldGap && !(page.spread && half !== void 0 && e.cols[0] <= half && e.cols[1] > half)) say(`${where}: "fold gap" needs a spread and an element across its fold, "${e.slots[i]}" is not`);
+                let on = e;
+                while (on.mirror) on = composition.elements.find((o) => o.name === on.mirror);
+                if (of?.size?.kind === "fit" && of.size.foldGap && !(page.spread && half !== void 0 && on.cols[0] <= half && on.cols[1] > half)) say(`${where}: "fold gap" needs a spread and an element across its fold, "${e.slots[i]}" is not`);
               }
               const counted = [e.inset, ...e.gaps.map((g) => g ?? void 0)].filter((n) => !!n);
               if (counted.length && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);

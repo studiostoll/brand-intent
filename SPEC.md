@@ -1830,7 +1830,7 @@ on 7-11 / 7-11: cutout jar center
 on 1-4 / 12: logo bottom left
 ```
 
-`on A-B / C-D: ELEMENT [as NAME]` puts one element on columns A to B and fields C to D (or one of either, `A`), 1-based; on a [spread](#spreads) the columns count across both pages, and an element may lie across the fold. Its edges are the cells': left and right on the columns', top and foot on the fields' (with [type edges](#line-grid) a capital line and a baseline).
+`on A-B / C-D: ELEMENT [RELATION ...] [breaks RULE ...] [as NAME]` puts one element on columns A to B and fields C to D (or one of either, `A`), 1-based; on a [spread](#spreads) the columns count across both pages, and an element may lie across the fold. Its edges are the cells': left and right on the columns', top and foot on the fields' (with [type edges](#line-grid) a capital line and a baseline).
 
 | Element | Description |
 |---------|-------------|
@@ -1840,7 +1840,39 @@ on 1-4 / 12: logo bottom left
 | `text SLOT [Nl] SLOT ... [top\|bottom] [left\|right] [inset Nl]` | The slots one below the other, the first one's capitals on the cells' top (default) or the last one's baseline on their foot; between two slots the distance named in lines, else the brand's spacers. `inset Nl`: N lines in from the cells' top and foot; in from a side is a column. After a slot's name: a [part](#a-marked-part-of-a-text) of its text (`SLOT.mark`), `role NAME`, a [`size`](#size-from-the-grid) |
 | `logo [top\|bottom] [left\|right]` | The brand's print logo as large as fits the cells, in that corner of them. The logo stands once in a composition, in an element or a region |
 
-Elements lie over the regions, in the order written: a later one covers an earlier one. They avoid nothing, neither each other nor a region's content, and cells nobody takes stay empty. A slot is placed once, by an element or by a region, whole or each part of it once. An element is known by its name, which is unique in the composition: its photo key, its colour, its first slot, or `logo`; `as NAME` names it otherwise. Implementations expose where each element stands by that name.
+Elements lie over the regions, in the order written: a later one covers an earlier one. They avoid nothing, neither each other nor a region's content, and cells nobody takes stay empty. A slot is placed once, by an element or by a region, whole or each part of it once. An element is known by its name, which is unique in the composition: its photo key, its colour, its first slot, or `logo`; `as NAME` names it otherwise. Implementations expose where each element stands by that name. [Relations](#relations-between-elements) and [declared breaks](#rules-and-declared-breaks) are below.
+
+##### Relations between elements
+
+Cells say most of it: what starts with another element takes its first field, what ends on its foot its last, a text split around a picture is its [parts](#a-marked-part-of-a-text) on the cells above and below it. For what cells can't say, an element names a line or an element written before it:
+
+```
+on 3-6 / 3-8: cutout jar left
+on mirror jar: cutout cup
+on 9-12 / 3-6: cutout lid center center-x sand right breaks overlap
+on 1-4 / 9: text title
+on 5-8 / 9: text lead baseline title
+```
+
+| Relation | Description |
+|----------|-------------|
+| `on mirror NAME: ELEMENT` | In place of the cells: those of `NAME`, reflected at the sheet's middle (on a spread the fold): its fields, its columns counted from the other side. A cutout, text or logo without a side of its own takes the other side of `NAME`'s, so a cutout hangs from its other edge and a text is set from the other side. A picture is never flipped. `NAME` is not centred across |
+| `center-x LINE`, `center-y LINE` | A photo, cutout or color is moved off its cells, keeping their size, until the middle of what it shows (a cutout: of what is drawn) lies on the line: `page` (the sheet's middle), `fold` (`center-x` only, on a spread), or `NAME left\|right\|center` across, `NAME top\|foot\|center` down |
+| `baseline NAME` | A text's first baseline stands on the first baseline of the text element `NAME`; its cells give its columns. It takes no `top` or `bottom` |
+
+##### Rules and declared breaks
+
+On a format with a line grid every piece keeps these rules; an implementation reports what breaks them:
+
+| Rule | What it asks |
+|------|--------------|
+| `columns` | An edge that is set (a photo's or block's sides, the side a text is set on, the side a cutout or logo hangs from) lies on a column edge, the fold or the sheet's edge |
+| `lines` | A top lies on a capital line or a field's top, a foot or a baseline on a line (a cutout: its lowest ink). A text whose leading is a number of lines and a half meets the grid with every second baseline |
+| `cells` | What an element shows stays inside its cells |
+| `overlap` | No element crosses another's bounds. Lying wholly on a photo or block below it is no crossing |
+| `fold` | Nothing lies across a spread's fold |
+
+An element that breaks a rule on purpose says so: `breaks RULE ...`, after its relations (`on 1-24 / 2-5: photo wide breaks fold`). What it says is reported as a break, what breaks a rule undeclared as an error, and so is a declared break that doesn't happen. For `overlap` either of the two elements may declare it. The one rule outside this list can't be declared away: nothing prints outside the format's [print area](#line-grid). A relation moves an element, it declares nothing: an edge on the axis it moves is its relation's to place, whatever else it crosses is a break of its own.
 
 #### Size from the grid
 

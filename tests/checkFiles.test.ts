@@ -277,6 +277,19 @@ test('variables in a purpose example fill from the place, the .time and the exam
   assertEq(withText('{nothing}'), [`${at}unknown variable "{nothing}"`]);
 });
 
+test('type edges: a format\'s typed capital height that is not the running text\'s is a warning', () => {
+  const drift = (cap: number) => added(f => {
+    const story = f.stories[0], format = f.formats.find(x => x.id === story.format)!, p = f.purposes.find(x => x.id === story.pages[0].purpose)!;
+    p.use = 'paper';
+    f.brand!.print = { ...f.brand!.print, unit: 30 };
+    f.brand!.typographies = { ...f.brand!.typographies, running: { weight: 400, size: 3, lineHeight: 1.2, cap: 0.3 } };
+    f.brand!.roles = { ...f.brand!.roles, paper: { text: { style: 'running' } } };
+    Object.assign(format, { widthMm: 300, heightMm: 400, baseline: { lineMm: 5, field: 6, gap: 1, marginMm: 20, capMm: cap, gutterMm: 7 } });
+  }).filter(m => m.includes('edges: cap'));
+  assertEq(drift(3), [], '0.3x of 10 mm');
+  assertEq(drift(2.6).length, 1);
+});
+
 test('two files of one id', () => {
   assertEq(added(f => { f.formats.push(f.formats[0]); }), [`error ${base().formats[0].id}.format: more than one .format has the id "${base().formats[0].id}"`]);
 });

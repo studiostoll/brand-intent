@@ -55,6 +55,15 @@ export type ParsedElement = {
   name: string;
   cols: [number, number];
   fields: [number, number];
+  /** `on mirror NAME:`: the cells of the element `NAME`, reflected at the sheet's middle. `cols` and `fields` are 0
+   *  until the sheet's columns are known (`placedElements`). */
+  mirror?: string;
+  /** `center-x LINE`, `center-y LINE`: the element is moved off its cells until its middle lies on the line. */
+  center?: { x?: ElementLine; y?: ElementLine };
+  /** `baseline NAME` (a text): its first baseline on the first baseline of the text element `NAME`. */
+  baseline?: string;
+  /** `breaks RULE ...`: the grid rules this element breaks on purpose. */
+  breaks?: GridRule[];
 } & (
   /** A photo of the story (`photo KEY:` there), cropped to fill the cells. */
   | { kind: 'photo'; photo: string }
@@ -72,6 +81,15 @@ export type ParsedElement = {
   /** The brand's print logo, as large as fits the cells, in their corner `v h`. */
   | { kind: 'logo'; v: 'top' | 'bottom'; h: 'left' | 'right' }
 );
+
+/** A line an element's middle can lie on: the fold, the sheet's middle (`page`), or an edge or the middle of an element
+ *  written before it (`left`, `right` across; `top`, `foot` down). */
+export type ElementLine = 'fold' | 'page' | { element: string; at: 'left' | 'right' | 'top' | 'foot' | 'center' };
+
+/** The rules of a grid a composition can declare broken. Ink outside the print area is none of them: the printer's
+ *  limit can't be declared away. */
+export const GRID_RULES = ['columns', 'lines', 'cells', 'overlap', 'fold'] as const;
+export type GridRule = typeof GRID_RULES[number];
 
 /** A size taken from the grid (`size fit`, `size caps 1 field`, `size caps 6l`). `fit`: as large as the text's ink spans
  *  its columns exactly; `foldGap` (`size fit fold gap`): on a spread the fold falls between two letters. `caps`: the
@@ -105,31 +123,79 @@ function readGridSize(words: string[], at: string): GridSize {
   return bad();
 }
 
+/** A composition's elements on a sheet of `columns` columns (both pages' on a spread): a mirrored element
+ *  (`on mirror NAME:`) with the cells it takes, the named element's fields and its columns counted from the other side. */
+export function placedElements(composition: Pick<ParsedComposition, 'id' | 'elements'>, columns: number): ParsedElement[] {
+  const out: ParsedElement[] = [];
+  for (const e of composition.elements ?? []) {
+    if (!e.mirror) { out.push(e); continue; }
+    const of = out.find(o => o.name === e.mirror)!;
+    if (of.cols[1] > columns) throw new Error(`${composition.id}.composition: element "${of.name}" on columns ${of.cols.join('-')} lies outside the ${columns} columns`);
+    out.push({ ...e, cols: [columns + 1 - of.cols[1], columns + 1 - of.cols[0]], fields: [...of.fields] as [number, number] });
+  }
+  return out;
+}
+
+/** A rectangle by its edges, in mm. */
+export interface ElementBox { left: number; right: number; top: number; foot: number }
+
+/** Where a line of `center-x` (`axis` x) or `center-y` lies on a sheet, `boxes` the elements placed before. */
+export function elementLine(line: ElementLine, axis: 'x' | 'y', sheet: { widthMm: number; heightMm: number; fold?: number }, boxes: Record<string, ElementBox>): number {
+  if (line === 'page') return (axis === 'x' ? sheet.widthMm : sheet.heightMm) / 2;
+  if (line === 'fold') {
+    if (sheet.fold === undefined) throw new Error('"center-x fold": the sheet has no fold (a spread, or a page of a format with "fold: inside" and its place in the document)');
+    return sheet.fold;
+  }
+  const b = boxes[line.element];
+  if (line.at === 'center') return axis === 'x' ? (b.left + b.right) / 2 : (b.top + b.foot) / 2;
+  return b[line.at];
+}
+
 /** Where each element of a composition stands on a sheet, by name, in mm: `left` and `right` on column edges, `top` and
- *  `foot` on field edges (a text's `inset:` lines in from them). `edges`: the sheet's (`formatEdges`). A cut-out or a
- *  logo is drawn inside this rectangle. */
-export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elements'>, edges: { columns: { left: number; right: number }[]; fields: { top: number; foot: number }[]; lines: number[] }): Record<string, { left: number; right: number; top: number; foot: number }> {
+ *  `foot` on field edges (a text's `inset:` lines in from them), a mirrored element on the cells it takes, a centred one
+ *  moved onto its line. `edges`: the sheet's (`formatEdges`). A cut-out or a logo is drawn inside this rectangle; where
+ *  an implementation knows what a cut-out draws, `drawn` gives it, and the lines of the cut-out are those of its ink.
+ *  A text's `baseline` moves it by its font, which only a layout knows: its rectangle here is its cells'. */
+export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elements'>, edges: { widthMm: number; heightMm: number; fold?: number; columns: { left: number; right: number }[]; fields: { top: number; foot: number }[]; lines: number[] }, drawn: Record<string, ElementBox> = {}): Record<string, ElementBox> {
   const lineMm = edges.lines.length > 1 ? edges.lines[1] - edges.lines[0] : 0;
-  return Object.fromEntries((composition.elements ?? []).map(e => {
+  const out: Record<string, ElementBox> = {}, seen: Record<string, ElementBox> = {};
+  for (const e of placedElements(composition, edges.columns.length)) {
     const l = edges.columns[e.cols[0] - 1], r = edges.columns[e.cols[1] - 1], t = edges.fields[e.fields[0] - 1], f = edges.fields[e.fields[1] - 1];
     if (!l || !r || !t || !f) throw new Error(`${composition.id}.composition: element "${e.name}" on ${e.cols.join('-')} / ${e.fields.join('-')} lies outside the sheet`);
     const inset = e.kind === 'text' ? (e.inset ?? 0) * lineMm : 0;
-    return [e.name, { left: l.left, right: r.right, top: t.top + inset, foot: f.foot - inset }];
-  }));
+    let box = { left: l.left, right: r.right, top: t.top + inset, foot: f.foot - inset };
+    const ink = drawn[e.name];
+    // What is centred is what the element shows: a cut-out's ink where it is known, else its cells
+    const shows = ink ?? box;
+    const dx = e.center?.x ? elementLine(e.center.x, 'x', edges, seen) - (shows.left + shows.right) / 2 : 0;
+    const dy = e.center?.y ? elementLine(e.center.y, 'y', edges, seen) - (shows.top + shows.foot) / 2 : 0;
+    const move = (b: ElementBox) => ({ left: b.left + dx, right: b.right + dx, top: b.top + dy, foot: b.foot + dy });
+    out[e.name] = move(box);
+    seen[e.name] = move(shows);
+  }
+  return out;
 }
 
 /** `on COLS / FIELDS: KIND ...`, the line's part after `on`. */
-function readElement(rest: string, at: string): ParsedElement {
-  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | logo"';
-  const m = rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
-  if (!m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
+function readElement(rest: string, at: string, before: ParsedElement[]): ParsedElement {
+  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | logo" or "on mirror NAME: ..."';
+  const mirrored = rest.match(/^mirror\s+(\S+)\s*:\s*(.+)$/);
+  const m = mirrored ? undefined : rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
+  if (!mirrored && !m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
+  const earlier = (name: string | undefined, what: string): ParsedElement => {
+    const found = before.find(e => e.name === name);
+    if (!found) throw new Error(`${at}: ${what} names an element written before it, got "${name ?? ''}"`);
+    return found;
+  };
   const range = (v: string, what: string): [number, number] => {
     const [a, b = a] = v.split('-').map(Number);
     if (a < 1 || b < a) throw new Error(`${at}: invalid ${what} "${v}" (counted from 1, ascending)`);
     return [a, b];
   };
-  const cells = { cols: range(m[1], 'columns'), fields: range(m[2], 'fields') };
-  const words = m[3].trim().split(/\s+/);
+  const of = mirrored ? earlier(mirrored[1], '"on mirror"') : undefined;
+  if (of?.center?.x) throw new Error(`${at}: "on mirror ${of.name}": it is centred on a line across, it has no cells to mirror`);
+  const cells: { cols: [number, number]; fields: [number, number]; mirror?: string } = of ? { cols: [0, 0], fields: [0, 0], mirror: of.name } : { cols: range(m![1], 'columns'), fields: range(m![2], 'fields') };
+  const words = (mirrored ? mirrored[2] : m![3]).trim().split(/\s+/);
   const kind = words.shift()!;
   let as: string | undefined;
   const asAt = words.indexOf('as');
@@ -138,11 +204,47 @@ function readElement(rest: string, at: string): ParsedElement {
     as = words[asAt + 1];
     words.splice(asAt);
   }
+  let breaks: GridRule[] | undefined;
+  const breaksAt = words.indexOf('breaks');
+  if (breaksAt !== -1) {
+    const named = words.splice(breaksAt).slice(1);
+    const unknown = named.find(w => !(GRID_RULES as readonly string[]).includes(w));
+    if (!named.length || unknown !== undefined) throw new Error(`${at}: "breaks" names the rules an element breaks on purpose (${GRID_RULES.join(', ')}), got "${unknown ?? ''}"${unknown === 'print-area' ? ': what the printer takes no ink on can\'t be declared away' : ''}`);
+    if (new Set(named).size !== named.length) throw new Error(`${at}: "breaks" names a rule twice`);
+    breaks = named as GridRule[];
+  }
+  const center: { x?: ElementLine; y?: ElementLine } = {};
+  for (const axis of ['x', 'y'] as const) {
+    const key = `center-${axis}`, i = words.indexOf(key);
+    if (i === -1) continue;
+    const first = words[i + 1];
+    if (first === 'page' || (first === 'fold' && axis === 'x')) { center[axis] = first; words.splice(i, 2); continue; }
+    const sides = axis === 'x' ? ['left', 'right', 'center'] : ['top', 'foot', 'center'], side = words[i + 2];
+    const target = earlier(first, `"${key}"`);
+    if (!sides.includes(side)) throw new Error(`${at}: "${key} ${first}" needs the line of it (${sides.join(', ')}), got "${side ?? ''}"`);
+    center[axis] = { element: target.name, at: side as 'left' };
+    words.splice(i, 3);
+  }
+  let baseline: string | undefined;
+  const baselineAt = words.indexOf('baseline');
+  if (baselineAt !== -1) {
+    const target = earlier(words[baselineAt + 1], '"baseline"');
+    if (kind !== 'text' || target.kind !== 'text') throw new Error(`${at}: "baseline" sets a text on a text's first baseline`);
+    baseline = target.name;
+    words.splice(baselineAt, 2);
+  }
+  if ((center.x || center.y) && kind !== 'photo' && kind !== 'cutout' && kind !== 'color') throw new Error(`${at}: "center-x" and "center-y" move a photo, a cutout or a color; a ${kind} stands on its cells`);
+  const relations = { ...(center.x || center.y ? { center } : {}), ...(baseline ? { baseline } : {}), ...(breaks ? { breaks } : {}) };
+  // A mirrored element hangs from the other side where its line names none
+  const mirroredSide = <T extends string>(): T | undefined => {
+    const h = of && 'h' in of ? of.h : undefined;
+    return h === undefined ? undefined : (h === 'left' ? 'right' : h === 'right' ? 'left' : h) as T;
+  };
   const id = (w: string | undefined, what: string): string => {
     if (!w || !/^[a-z][a-z0-9-]*$/.test(w)) throw new Error(`${at}: ${kind} needs ${what} (lowercase letters, digits and hyphens), got "${w ?? ''}"`);
     return w;
   };
-  const named = (name: string) => ({ name: as === undefined ? name : id(as, 'a name after "as"'), ...cells });
+  const named = (name: string) => ({ name: as === undefined ? name : id(as, 'a name after "as"'), ...cells, ...relations });
   const done = () => { if (words.length) throw new Error(`${at}: ${kind}: unexpected "${words.join(' ')}"`); };
   const take = <T extends string>(...allowed: T[]): T | undefined => {
     const i = words.findIndex(w => (allowed as string[]).includes(w));
@@ -150,9 +252,9 @@ function readElement(rest: string, at: string): ParsedElement {
   };
   switch (kind) {
     case 'photo': { const photo = id(words.shift(), 'a photo key'); done(); return { ...named(photo), kind, photo }; }
-    case 'cutout': { const photo = id(words.shift(), 'a photo key'); const h = take('left', 'center', 'right') ?? 'left'; done(); return { ...named(photo), kind, photo, h }; }
+    case 'cutout': { const photo = id(words.shift(), 'a photo key'); const h = take('left', 'center', 'right') ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'left'; done(); return { ...named(photo), kind, photo, h }; }
     case 'color': { const color = id(words.shift(), 'a brand colour'); done(); return { ...named(color), kind, color }; }
-    case 'logo': { const v = take('top', 'bottom') ?? 'top', h = take('left', 'right') ?? 'left'; done(); return { ...named('logo'), kind, v, h }; }
+    case 'logo': { const v = take('top', 'bottom') ?? 'top', h = take('left', 'right') ?? mirroredSide<'left' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h }; }
     case 'text': {
       let inset: number | undefined;
       const i = words.indexOf('inset');
@@ -162,7 +264,10 @@ function readElement(rest: string, at: string): ParsedElement {
         inset = Number(n[1]);
         words.splice(i, 2);
       }
-      const v = take('top', 'bottom') ?? 'top', h = take('left', 'right') ?? 'left';
+      const written = take('top', 'bottom'), v = written ?? 'top';
+      if (baseline && written) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${written}"`);
+      // A size that fits the columns has no side to mirror
+      const h = take('left', 'right') ?? (words.includes('fit') ? undefined : mirroredSide<'left' | 'right'>()) ?? 'left';
       const slots: SlotId[] = [], gaps: (number | null)[] = [], set: (ElementSlot | null)[] = [];
       let gap: number | null = null;
       while (words.length) {
@@ -561,7 +666,7 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
     if (elementHead) {
       const at = `${fileName}:${lineNum}`;
       if (mode !== null && mode !== 'regions') throw new Error(`${at}: "on" places an element on cells, it needs "mode: regions" (this composition is in ${mode} mode)`);
-      const element = readElement(elementHead[1].trim(), at);
+      const element = readElement(elementHead[1].trim(), at, elements);
       if (elements.some(e => e.name === element.name)) throw new Error(`${at}: more than one element "${element.name}" (name one of them: "as NAME")`);
       if (element.kind === 'logo') {
         if (logoRegionLine) throw new Error(`${at}: the logo stands once (line ${logoRegionLine})`);

@@ -9,7 +9,7 @@ import type { ParsedBrand } from './brandParser';
 import { checkBrand } from './brandParser';
 import type { ParsedIdentity } from './identityParser';
 import type { ParsedFormat } from './formatParser';
-import type { ParsedComposition } from './compositionParser';
+import type { ParsedComposition, ParsedElement } from './compositionParser';
 import type { ParsedPurpose } from './purposeParser';
 import { checkPurpose } from './purposeParser';
 import type { ParsedStory } from './storyParser';
@@ -194,6 +194,23 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
     }
   }
 
+  // ── Type edges: the format types the capital height its fields start on; the brand's running text has its own ──
+  if (brand?.print?.unit !== undefined) {
+    const told = new Set<string>();
+    for (const story of stories) {
+      const format = formats.find(f => f.id === story.format), typed = format?.baseline?.capMm;
+      if (!format || typed === undefined || format.widthMm === undefined || format.heightMm === undefined) continue;
+      for (const page of story.pages) {
+        const use = purposes.find(p => p.id === page.purpose)?.use;
+        const style = use ? brand.roles?.[use]?.text?.style : undefined, cap = style ? brand.typographies?.[style]?.cap : undefined;
+        if (!use || cap === undefined || told.has(`${format.id} ${use}`)) continue;
+        told.add(`${format.id} ${use}`);
+        const mm = cap * Math.min(format.widthMm, format.heightMm) / (brand.rolesX?.[use] ?? brand.print.unit);
+        if (Math.abs(mm - typed) > 0.02) warning(`${format.id}.format`, `edges: cap ${typed} mm, but the capitals of "${use}" text (role "text", style "${style}") are ${mm.toFixed(3)} mm high on this format: text no longer starts on a field's top edge`);
+      }
+    }
+  }
+
   // ── Printed pieces: regions against the format, the brand and the purpose ──
   if (brand) {
     for (const story of stories) {
@@ -288,13 +305,17 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
             if (cols !== undefined && e.cols[1] > cols) say(`${where}: columns ${e.cols.join('-')} are outside the format's ${cols} columns`);
             if (rows !== undefined && e.fields[1] > rows) say(`${where}: fields ${e.fields.join('-')} are outside the format's ${rows} fields`);
             if (e.kind === 'color' && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
+            if (e.center?.x === 'fold' && !page.spread) say(`${where}: "center-x fold" needs a spread`);
             if (e.kind === 'text') {
               for (const id of e.slots) slot(id, where);
               for (const [i, of] of (e.set ?? []).entries()) {
                 if (of?.role && !(purpose.use && brand.roles?.[purpose.use]?.[of.role])) say(`${where}: "${of.role}" is no role of purpose "${purpose.id}"'s kind of use (${purpose.use ?? 'it names none'})`);
                 if (of?.size?.kind === 'caps' && of.size.unit === 'lines' && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
                 if (of?.size?.kind === 'caps' && of.size.unit === 'fields' && rows !== undefined && of.size.n > rows) say(`${where}: capitals ${of.size.n} fields high, format "${format.id}" has ${rows} fields`);
-                if (of?.size?.kind === 'fit' && of.size.foldGap && !(page.spread && half !== undefined && e.cols[0] <= half && e.cols[1] > half)) say(`${where}: "fold gap" needs a spread and an element across its fold, "${e.slots[i]}" is not`);
+                // A mirrored element lies across the fold where the one it mirrors does
+                let on: ParsedElement = e;
+                while (on.mirror) on = composition.elements!.find(o => o.name === on.mirror)!;
+                if (of?.size?.kind === 'fit' && of.size.foldGap && !(page.spread && half !== undefined && on.cols[0] <= half && on.cols[1] > half)) say(`${where}: "fold gap" needs a spread and an element across its fold, "${e.slots[i]}" is not`);
               }
               const counted = [e.inset, ...e.gaps.map(g => g ?? undefined)].filter((n): n is number => !!n);
               if (counted.length && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);

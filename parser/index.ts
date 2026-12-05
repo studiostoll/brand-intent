@@ -3,7 +3,7 @@
 // they take a string (file content) and filename, return a parsed object.
 
 export { parseIdentityFile } from './identityParser';
-export type { GridSize, ElementSlot } from './compositionParser';
+export type { GridSize, ElementSlot, ElementLine, ElementBox, GridRule } from './compositionParser';
 export type { ParsedIdentity, ParsedVoice, ParsedReplacement, ParsedPillars, ParsedAudience, ParsedAntiAudience, ParsedValue, ParsedImagery, ParsedImageTheme, ParsedGoal, ParsedReview } from './identityParser';
 
 export { parseBrandFile, checkBrand, photoLibrary, videoLibrary, PHOTO_EXTENSIONS, VIDEO_EXTENSIONS, FINISH_BLENDS, TEXT_TRIMS } from './brandParser';
@@ -72,7 +72,7 @@ export type { ParsedFormat, FormatPages, FormatBaseline, FormatEdges } from './f
 export { parsePurposeFile, checkPurpose } from './purposeParser';
 export type { ParsedPurpose, ParsedPurposeSlot, ParsedPurposeItem, ParsedItemTexts, ParsedExample, CountRange, Density, ListMarker } from './purposeParser';
 
-export { parseCompositionFile, elementEdges } from './compositionParser';
+export { parseCompositionFile, elementEdges, elementLine, placedElements, GRID_RULES } from './compositionParser';
 export { markedText, unmarkedText, markCount, TEXT_PARTS } from './textMark';
 export type { TextPart } from './textMark';
 export type {

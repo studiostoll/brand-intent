@@ -4,7 +4,7 @@
  * Run: npm test
  */
 
-import { elementEdges, parseCompositionFile } from '../parser/compositionParser';
+import { elementEdges, parseCompositionFile, placedElements } from '../parser/compositionParser';
 import { formatEdges, parseFormatFile } from '../parser/formatParser';
 
 let pass = 0;
@@ -423,6 +423,45 @@ test('on: each element\'s edges in mm, a text\'s inset lines in from its cells',
   assertEq(at.sand, { left: edges.columns[1].left, right: edges.columns[2].right, top: edges.fields[0].top, foot: edges.fields[1].foot });
   assertEq([at.title.top, at.title.foot], [edges.fields[1].top + line, edges.fields[1].foot - line]);
   assertThrows(() => elementEdges(ruled('on 13 / 1: color sand\n'), edges), /outside the sheet/, 'past the columns');
+});
+
+test('on: mirror takes the other cells and hangs from the other side', () => {
+  const c = ruled('on 2-4 / 3-6: cutout jar left\non 2-4 / 7: text title\non mirror jar: cutout cup\non mirror title: text lead\n');
+  assertEq(c.elements![2], { name: 'cup', cols: [0, 0], fields: [0, 0], mirror: 'jar', kind: 'cutout', photo: 'cup', h: 'right' });
+  assertEq(placedElements(c, 24).map(e => [e.name, e.cols, e.fields]), [['jar', [2, 4], [3, 6]], ['title', [2, 4], [7, 7]], ['cup', [21, 23], [3, 6]], ['lead', [21, 23], [7, 7]]]);
+  assertEq((c.elements![3] as { h: string }).h, 'right');
+});
+
+test('on: relations and declared breaks', () => {
+  const c = ruled('on 1-8 / 1-2: color sand\non 6-9 / 1-2: cutout jar center-x sand right center-y page breaks overlap\non 1 / 3: text title\non 2 / 3: text lead baseline title\non 11-14 / 4: photo wide center-x fold breaks fold overlap as seam\n');
+  assertEq(c.elements![1].center, { x: { element: 'sand', at: 'right' }, y: 'page' });
+  assertEq(c.elements![1].breaks, ['overlap']);
+  assertEq(c.elements![3].baseline, 'title');
+  assertEq([c.elements![4].name, c.elements![4].center, c.elements![4].breaks], ['seam', { x: 'fold' }, ['fold', 'overlap']]);
+});
+
+test('on: errors of relations and breaks', () => {
+  assertThrows(() => ruled('on mirror jar: cutout cup\n'), /written before/, 'mirror of nothing');
+  assertThrows(() => ruled('on 1 / 1: color sand center-x jar left\n'), /written before/, 'center on nothing');
+  assertThrows(() => ruled('on 1 / 1: color sand\non 2 / 1: color clay center-x sand top\n'), /needs the line/, 'a line down for across');
+  assertThrows(() => ruled('on 1 / 1: text title center-x page\n'), /stands on its cells/, 'text centred');
+  assertThrows(() => ruled('on 1 / 1: color sand\non 2 / 1: text title baseline sand\n'), /text's first baseline/, 'baseline of a block');
+  assertThrows(() => ruled('on 1 / 1: text title\non 2 / 1: text lead baseline title bottom\n'), /takes no "bottom"/, 'baseline and bottom');
+  assertThrows(() => ruled('on 1 / 1: color sand breaks print-area\n'), /declared away/, 'print area');
+  assertThrows(() => ruled('on 1 / 1: color sand breaks\n'), /names the rules/, 'no rule');
+  assertThrows(() => ruled('on 1 / 1: color sand center-x page\non mirror sand: color clay\n'), /no cells to mirror/, 'mirror of a centred one');
+});
+
+test('on: relations in elementEdges', () => {
+  const edges = formatEdges(parseFormatFile('id: s\nlabel: S\nsublabel: S\ncategory: print\nsize: 289mm 380mm\ngrid: 12 12\nbaseline: 12pt\nfields: 6l 1l\nedges: cap 2.346mm\nfold: inside\n', 's.format'), { spread: true });
+  const c = ruled('on 1-8 / 1-2: color sand\non 9-12 / 3: color clay center-x sand right\non 1-4 / 4: cutout jar center-x fold\non mirror sand: color slate\n');
+  const mid = (b: { left: number; right: number }) => Math.round((b.left + b.right) / 2 * 1000);
+  const at = elementEdges(c, edges);
+  assertEq([mid(at.clay), mid(at.jar)], [Math.round(at.sand.right * 1000), 289000]);
+  assertEq(Math.round((at.slate.left + at.sand.right) * 1000), 578000);
+  // A drawn cut-out is centred by its ink
+  const ink = elementEdges(c, edges, { jar: { left: edges.columns[0].left, right: edges.columns[0].left + 20, top: 0, foot: 1 } });
+  assertEq(Math.round((ink.jar.left - at.jar.left) * 1000) !== 0, true);
 });
 
 test('on: a slot\'s part, role and size from the grid', () => {
