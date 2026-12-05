@@ -73,6 +73,9 @@ export type ParsedElement = {
   baselineFacing?: true;
   /** `center-x LINE`, `center-y LINE`: the element is moved off its cells until its middle lies on the line. */
   center?: { x?: ElementLine; y?: ElementLine };
+  /** `focus-x LINE`, `focus-y LINE` (a photo): its picture is placed in its cells so that its focus lies on the line,
+   *  drawn larger than filling and the story's `zoom` need where it must be; the cells stay. */
+  focusOn?: { x?: ElementLine; y?: ElementLine };
   /** `baseline NAME` (a text): its first baseline on the first baseline of the text element `NAME`. */
   baseline?: string;
   /** `breaks RULE ...`: the grid rules this element breaks on purpose. */
@@ -204,9 +207,10 @@ function itemsWithin(e: ParsedElement, at: string): void {
   if (e.picture?.kind === 'cutout' && e.picture.fields >= e.fields[1] - e.fields[0] + 1) throw new Error(`${at}: items "${e.name}": a cut-out of ${e.picture.fields} fields leaves its text none of the ${e.fields[1] - e.fields[0] + 1}`);
 }
 
-/** A line an element's middle can lie on: the fold, the sheet's middle (`page`), or an edge or the middle of an element
- *  written before it (`left`, `right` across; `top`, `foot` down). */
-export type ElementLine = 'fold' | 'page' | { element: string; at: 'left' | 'right' | 'top' | 'foot' | 'center' };
+/** A line an element's middle, or a photo's focus, can lie on: the fold, the sheet's middle (`page`), or an edge, the
+ *  middle or the focus of an element written before it (`left`, `right` across; `top`, `foot` down; `focus` of a photo
+ *  or a cut-out: the point of its picture the story names). */
+export type ElementLine = 'fold' | 'page' | { element: string; at: 'left' | 'right' | 'top' | 'foot' | 'center' | 'focus' };
 
 /** The rules of a grid a composition can declare broken. Ink outside the print area is none of them: the printer's
  *  limit can't be declared away. */
@@ -284,8 +288,8 @@ export function placedElements(composition: Pick<ParsedComposition, 'id' | 'elem
   return out;
 }
 
-/** A rectangle by its edges, in mm. */
-export interface ElementBox { left: number; right: number; top: number; foot: number }
+/** A rectangle by its edges, in mm. `focus`: of a photo or cut-out as laid out, where its focus lies. */
+export interface ElementBox { left: number; right: number; top: number; foot: number; focus?: { x: number; y: number } }
 
 /** Where a line of `center-x` (`axis` x) or `center-y` lies on a sheet, `boxes` the elements placed before. */
 export function elementLine(line: ElementLine, axis: 'x' | 'y', sheet: { widthMm: number; heightMm: number; fold?: number }, boxes: Record<string, ElementBox>): number {
@@ -295,6 +299,10 @@ export function elementLine(line: ElementLine, axis: 'x' | 'y', sheet: { widthMm
     return sheet.fold;
   }
   const b = boxes[line.element];
+  if (line.at === 'focus') {
+    if (!b.focus) throw new Error(`"${line.element} focus": where a picture's focus lies only a layout with the photo knows`);
+    return b.focus[axis];
+  }
   if (line.at === 'center') return axis === 'x' ? (b.left + b.right) / 2 : (b.top + b.foot) / 2;
   return b[line.at];
 }
@@ -317,7 +325,7 @@ export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elemen
     const shows = ink ?? box;
     const dx = e.center?.x ? elementLine(e.center.x, 'x', edges, seen) - (shows.left + shows.right) / 2 : 0;
     const dy = e.center?.y ? elementLine(e.center.y, 'y', edges, seen) - (shows.top + shows.foot) / 2 : 0;
-    const move = (b: ElementBox) => ({ left: b.left + dx, right: b.right + dx, top: b.top + dy, foot: b.foot + dy });
+    const move = (b: ElementBox): ElementBox => ({ left: b.left + dx, right: b.right + dx, top: b.top + dy, foot: b.foot + dy, ...(b.focus ? { focus: { x: b.focus.x + dx, y: b.focus.y + dy } } : {}) });
     out[e.name] = move(box);
     seen[e.name] = move(shows);
   }
@@ -363,18 +371,21 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     if (new Set(named).size !== named.length) throw new Error(`${at}: "breaks" names a rule twice`);
     breaks = named as GridRule[];
   }
-  const center: { x?: ElementLine; y?: ElementLine } = {};
-  for (const axis of ['x', 'y'] as const) {
-    const key = `center-${axis}`, i = words.indexOf(key);
+  const center: { x?: ElementLine; y?: ElementLine } = {}, focusOn: { x?: ElementLine; y?: ElementLine } = {};
+  for (const [word, into] of [['center', center], ['focus', focusOn]] as const) for (const axis of ['x', 'y'] as const) {
+    const key = `${word}-${axis}`, i = words.indexOf(key);
     if (i === -1) continue;
     const first = words[i + 1];
-    if (first === 'page' || (first === 'fold' && axis === 'x')) { center[axis] = first; words.splice(i, 2); continue; }
-    const sides = axis === 'x' ? ['left', 'right', 'center'] : ['top', 'foot', 'center'], side = words[i + 2];
+    if (first === 'page' || (first === 'fold' && axis === 'x')) { into[axis] = first; words.splice(i, 2); continue; }
+    const sides = axis === 'x' ? ['left', 'right', 'center', 'focus'] : ['top', 'foot', 'center', 'focus'], side = words[i + 2];
     const target = earlier(first, `"${key}"`);
     if (!sides.includes(side)) throw new Error(`${at}: "${key} ${first}" needs the line of it (${sides.join(', ')}), got "${side ?? ''}"`);
-    center[axis] = { element: target.name, at: side as 'left' };
+    if (side === 'focus' && target.kind !== 'photo' && target.kind !== 'cutout') throw new Error(`${at}: "${key} ${first} focus": a ${target.kind} has no focus, a photo or a cutout has`);
+    into[axis] = { element: target.name, at: side as 'left' };
     words.splice(i, 3);
   }
+  if ((focusOn.x || focusOn.y) && kind !== 'photo') throw new Error(`${at}: "focus-x" and "focus-y" place a photo's picture in its cells, a ${kind} has none to place${kind === 'cutout' ? ' ("center-x", "center-y" move it)' : ''}`);
+  for (const axis of ['x', 'y'] as const) if (center[axis] && focusOn[axis]) throw new Error(`${at}: "center-${axis}" moves the element, "focus-${axis}" its picture: say one of them`);
   const written = (k: string) => k === 'text' || k === 'items';
   let baseline: string | undefined, baselineFacing = false;
   const baselineAt = words.indexOf('baseline');
@@ -396,7 +407,7 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     words.splice(rowsAt, 3);
   }
   if ((center.x || center.y) && kind !== 'photo' && kind !== 'cutout' && kind !== 'color') throw new Error(`${at}: "center-x" and "center-y" move a photo, a cutout or a color; a ${kind} stands on its cells`);
-  const relations = { ...(center.x || center.y ? { center } : {}), ...(baseline ? { baseline } : {}), ...(baselineFacing ? { baselineFacing: true as const } : {}), ...(rows ? { rows } : {}), ...(breaks ? { breaks } : {}) };
+  const relations = { ...(center.x || center.y ? { center } : {}), ...(focusOn.x || focusOn.y ? { focusOn } : {}), ...(baseline ? { baseline } : {}), ...(baselineFacing ? { baselineFacing: true as const } : {}), ...(rows ? { rows } : {}), ...(breaks ? { breaks } : {}) };
   // A reflected element hangs from the other side where its line names none, a turned one from the other end too
   const mirroredSide = <T extends string>(): T | undefined => {
     const h = of && 'h' in of ? of.h : undefined;

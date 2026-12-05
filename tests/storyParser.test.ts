@@ -778,5 +778,13 @@ test('document: what a story cannot answer', () => {
   assertThrows(() => parseStoryFile(`${HEAD}story issue: {date}\npage\n  purpose: notice\n`, 's.story'), 'takes no variables');
 });
 
+test('page place: a page speaks for its own place', () => {
+  const story = parseStoryFile(`${HEAD}place: harbour\npage\n  purpose: notice\n  primary: {address}\npage\n  purpose: notice\n  place: mill\n  primary: {street}\n`, 's.story');
+  assertEq(story.pages.map(p => p.place), [undefined, 'mill']);
+  const places: ParsedPlace[] = [{ id: 'harbour', name: 'Harbour', context: '', address: '1 Quay, Port' }, { id: 'mill', name: 'Mill', context: '' }] as ParsedPlace[];
+  assertEq(checkStory(story, { ...BRAND, places }, 's.story'), ['s.story: page 2: variable "{street}" needs an address: in place "mill"']);
+  assertEq(checkStory(story, { ...BRAND, places: [places[0]] }, 's.story'), ['s.story: page 2: place "mill" does not exist']);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

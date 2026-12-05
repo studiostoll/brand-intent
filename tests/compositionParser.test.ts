@@ -4,7 +4,7 @@
  * Run: npm test
  */
 
-import { elementEdges, parseCompositionFile, placedElements } from '../parser/compositionParser';
+import { elementEdges, elementLine, parseCompositionFile, placedElements } from '../parser/compositionParser';
 import { formatEdges, parseFormatFile } from '../parser/formatParser';
 
 let pass = 0;
@@ -476,6 +476,24 @@ test('on: errors of relations and breaks', () => {
   assertThrows(() => ruled('on 1 / 1: color sand breaks print-area\n'), /declared away/, 'print area');
   assertThrows(() => ruled('on 1 / 1: color sand breaks\n'), /names the rules/, 'no rule');
   assertThrows(() => ruled('on 1 / 1: color sand center-x page\non mirror sand: color clay\n'), /no cells to mirror/, 'mirror of a centred one');
+});
+
+test('on: a photo placed by its focus, and a focus as a line', () => {
+  const c = ruled('on 1-12 / 5-9: photo cover focus-x page\non 9-12 / 1-4: cutout jar\non 1-4 / 6: color sand center-y cover focus center-x jar focus\non 1-6 / 10-12: photo detail focus-x sand center focus-y cover focus breaks overlap\n');
+  assertEq(c.elements![0].focusOn, { x: 'page' });
+  assertEq(c.elements![2].center, { x: { element: 'jar', at: 'focus' }, y: { element: 'cover', at: 'focus' } });
+  assertEq(c.elements![3].focusOn, { x: { element: 'sand', at: 'center' }, y: { element: 'cover', at: 'focus' } });
+  const box = { left: 0, right: 10, top: 0, foot: 10 };
+  assertEq(elementLine({ element: 'a', at: 'focus' }, 'y', { widthMm: 100, heightMm: 100 }, { a: { ...box, focus: { x: 3, y: 7 } } }), 7);
+  assertThrows(() => elementLine({ element: 'a', at: 'focus' }, 'y', { widthMm: 100, heightMm: 100 }, { a: box }), /only a layout/, 'no focus known');
+});
+
+test('on: errors of focus relations', () => {
+  assertThrows(() => ruled('on 1 / 1: color sand focus-x page\n'), /has none to place/, 'a block has no picture');
+  assertThrows(() => ruled('on 1 / 1: cutout jar focus-y page\n'), /center-x/, 'a cutout is moved, not placed');
+  assertThrows(() => ruled('on 1 / 1: color sand\non 2 / 1: color clay center-x sand focus\n'), /has no focus/, 'the focus of a block');
+  assertThrows(() => ruled('on 1 / 1: photo a center-x page focus-x page\n'), /say one of them/, 'both on one axis');
+  assertThrows(() => ruled('on 1 / 1: photo a focus-x jar focus\n'), /written before/, 'a later element');
 });
 
 test('on: relations in elementEdges', () => {

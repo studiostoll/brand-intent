@@ -174,6 +174,9 @@ export interface ParsedStoryPage {
   backgroundName?: string;
   /** Page topic: what this page adds to the story. */
   topic?: string;
+  /** Place id this page speaks for, instead of the story's: its place variables, and the sky and weather where the
+   *  place has coordinates. */
+  place?: string;
   /** Person id this page speaks about, instead of the story's. */
   person?: string;
   /** Group id this page speaks about, instead of the story's. */
@@ -462,10 +465,10 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
       if (indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent in page (page keys use 2 spaces)`);
       if (readPlacedPhoto(line, lineNum, currentPage)) continue;
       if (/^when\s*:/.test(line)) throw new Error(`${fileName}:${lineNum}: when: is not a page key: a page about an occasion names its work with "work:" (an event is a work since v0.44); a window or season goes on the story`);
-      const read = readKey(line, lineNum, currentPage, ['purpose', 'composition', 'illustration', 'photo', 'video', 'placeholder', 'theme', 'background', 'person', 'group', 'work', 'repeat', 'continues', 'spread'], true);
+      const read = readKey(line, lineNum, currentPage, ['purpose', 'composition', 'illustration', 'photo', 'video', 'placeholder', 'theme', 'background', 'place', 'person', 'group', 'work', 'repeat', 'continues', 'spread'], true);
       if (read && 'multi' in read) { multiKey = read.multi; multiIndent = 4; }
       else if (read?.key === 'purpose') currentPage.purpose = read.value;
-      else if (read?.key === 'person' || read?.key === 'group' || read?.key === 'work') {
+      else if (read?.key === 'place' || read?.key === 'person' || read?.key === 'group' || read?.key === 'work') {
         if (!ID.test(read.value)) throw new Error(`${fileName}:${lineNum}: invalid ${read.key} "${read.value}" (expected the id of one .${read.key})`);
         currentPage[read.key] = read.value;
       }
@@ -744,6 +747,8 @@ export function variableProblem(v: string, src: VariableSources): string | undef
 /** What a page's variables resolve from, as far as the brand's files are known. */
 interface PageFacts {
   place?: ParsedPlace;
+  /** A `place:` names a place that is not there: reported once, its variables aren't. */
+  placeUnknown?: boolean;
   time?: ParsedTime | null;
   person?: ParsedPerson;
   group?: ParsedGroup;
@@ -1000,7 +1005,7 @@ export function checkStory(
           continue;
         }
         const problem = variableProblem(v, {
-          location: brand.location, places: brand.places, place, placeUnknown: !!story.place && !place, time,
+          location: brand.location, places: brand.places, place: facts.place, placeUnknown: facts.placeUnknown, time,
           person: facts.person, group: facts.group, work: facts.work, named,
           checked: { person: !!persons, group: !!groupMap, work: !!workMap },
           nameIt: { person: 'a person: on the page or the story', group: 'a group: on the page or the story, or a person with a group', work: 'a work: on the page or the story' },
@@ -1028,7 +1033,10 @@ export function checkStory(
     const groupId = page.group ?? story.group ?? personGroupId;
     const group = page.group ? groupOf(page.group, where) : story.group ? storyGroup : personGroupId ? groupOf(personGroupId, `${where}person "${person!.id}": `) : undefined;
     const work = page.work ? workOf(page.work, where) : storyWork;
-    return [{ place, time, person, group, work, byNames: byNamesOf(work) }, { person: !!(page.person ?? story.person), group: !!groupId, work: !!(page.work ?? story.work) }];
+    // A page's own `place:`, else the story's
+    const own = page.place && brand.places ? storyPlace(page, brand.places) : undefined;
+    if (page.place && brand.places && !own) say(`${where}place "${page.place}" does not exist`);
+    return [{ place: page.place ? own : place, placeUnknown: !!(page.place ?? story.place) && !(page.place ? own : place), time, person, group, work, byNames: byNamesOf(work) }, { person: !!(page.person ?? story.person), group: !!groupId, work: !!(page.work ?? story.work) }];
   });
 
   story.pages.forEach((page, i) => {

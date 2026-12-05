@@ -4549,22 +4549,25 @@ function readElement(rest, at, before) {
     if (new Set(named2).size !== named2.length) throw new Error(`${at}: "breaks" names a rule twice`);
     breaks = named2;
   }
-  const center = {};
-  for (const axis of ["x", "y"]) {
-    const key = `center-${axis}`, i = words.indexOf(key);
+  const center = {}, focusOn = {};
+  for (const [word, into] of [["center", center], ["focus", focusOn]]) for (const axis of ["x", "y"]) {
+    const key = `${word}-${axis}`, i = words.indexOf(key);
     if (i === -1) continue;
     const first = words[i + 1];
     if (first === "page" || first === "fold" && axis === "x") {
-      center[axis] = first;
+      into[axis] = first;
       words.splice(i, 2);
       continue;
     }
-    const sides = axis === "x" ? ["left", "right", "center"] : ["top", "foot", "center"], side = words[i + 2];
+    const sides = axis === "x" ? ["left", "right", "center", "focus"] : ["top", "foot", "center", "focus"], side = words[i + 2];
     const target = earlier(first, `"${key}"`);
     if (!sides.includes(side)) throw new Error(`${at}: "${key} ${first}" needs the line of it (${sides.join(", ")}), got "${side ?? ""}"`);
-    center[axis] = { element: target.name, at: side };
+    if (side === "focus" && target.kind !== "photo" && target.kind !== "cutout") throw new Error(`${at}: "${key} ${first} focus": a ${target.kind} has no focus, a photo or a cutout has`);
+    into[axis] = { element: target.name, at: side };
     words.splice(i, 3);
   }
+  if ((focusOn.x || focusOn.y) && kind !== "photo") throw new Error(`${at}: "focus-x" and "focus-y" place a photo's picture in its cells, a ${kind} has none to place${kind === "cutout" ? ' ("center-x", "center-y" move it)' : ""}`);
+  for (const axis of ["x", "y"]) if (center[axis] && focusOn[axis]) throw new Error(`${at}: "center-${axis}" moves the element, "focus-${axis}" its picture: say one of them`);
   const written = (k) => k === "text" || k === "items";
   let baseline, baselineFacing = false;
   const baselineAt = words.indexOf("baseline");
@@ -4586,7 +4589,7 @@ function readElement(rest, at, before) {
     words.splice(rowsAt, 3);
   }
   if ((center.x || center.y) && kind !== "photo" && kind !== "cutout" && kind !== "color") throw new Error(`${at}: "center-x" and "center-y" move a photo, a cutout or a color; a ${kind} stands on its cells`);
-  const relations = { ...center.x || center.y ? { center } : {}, ...baseline ? { baseline } : {}, ...baselineFacing ? { baselineFacing: true } : {}, ...rows ? { rows } : {}, ...breaks ? { breaks } : {} };
+  const relations = { ...center.x || center.y ? { center } : {}, ...focusOn.x || focusOn.y ? { focusOn } : {}, ...baseline ? { baseline } : {}, ...baselineFacing ? { baselineFacing: true } : {}, ...rows ? { rows } : {}, ...breaks ? { breaks } : {} };
   const mirroredSide = () => {
     const h = of && "h" in of ? of.h : void 0;
     return h === void 0 ? void 0 : flipped(h);
@@ -6134,12 +6137,12 @@ function parseStoryFile(content, fileName) {
       if (indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent in page (page keys use 2 spaces)`);
       if (readPlacedPhoto(line, lineNum, currentPage)) continue;
       if (/^when\s*:/.test(line)) throw new Error(`${fileName}:${lineNum}: when: is not a page key: a page about an occasion names its work with "work:" (an event is a work since v0.44); a window or season goes on the story`);
-      const read = readKey(line, lineNum, currentPage, ["purpose", "composition", "illustration", "photo", "video", "placeholder", "theme", "background", "person", "group", "work", "repeat", "continues", "spread"], true);
+      const read = readKey(line, lineNum, currentPage, ["purpose", "composition", "illustration", "photo", "video", "placeholder", "theme", "background", "place", "person", "group", "work", "repeat", "continues", "spread"], true);
       if (read && "multi" in read) {
         multiKey = read.multi;
         multiIndent = 4;
       } else if (read?.key === "purpose") currentPage.purpose = read.value;
-      else if (read?.key === "person" || read?.key === "group" || read?.key === "work") {
+      else if (read?.key === "place" || read?.key === "person" || read?.key === "group" || read?.key === "work") {
         if (!ID.test(read.value)) throw new Error(`${fileName}:${lineNum}: invalid ${read.key} "${read.value}" (expected the id of one .${read.key})`);
         currentPage[read.key] = read.value;
       } else if (read?.key === "illustration") currentPage.illustrations = read.value.split(",").map((id2) => id2.trim()).filter(Boolean);
@@ -6567,8 +6570,8 @@ function checkStory(story, brand, fileName) {
         const problem = variableProblem(v, {
           location: brand.location,
           places: brand.places,
-          place,
-          placeUnknown: !!story.place && !place,
+          place: facts.place,
+          placeUnknown: facts.placeUnknown,
           time,
           person: facts.person,
           group: facts.group,
@@ -6595,7 +6598,9 @@ function checkStory(story, brand, fileName) {
     const groupId = page.group ?? story.group ?? personGroupId;
     const group = page.group ? groupOf(page.group, where) : story.group ? storyGroup : personGroupId ? groupOf(personGroupId, `${where}person "${person.id}": `) : void 0;
     const work = page.work ? workOf(page.work, where) : storyWork;
-    return [{ place, time, person, group, work, byNames: byNamesOf(work) }, { person: !!(page.person ?? story.person), group: !!groupId, work: !!(page.work ?? story.work) }];
+    const own = page.place && brand.places ? storyPlace(page, brand.places) : void 0;
+    if (page.place && brand.places && !own) say(`${where}place "${page.place}" does not exist`);
+    return [{ place: page.place ? own : place, placeUnknown: !!(page.place ?? story.place) && !(page.place ? own : place), time, person, group, work, byNames: byNamesOf(work) }, { person: !!(page.person ?? story.person), group: !!groupId, work: !!(page.work ?? story.work) }];
   });
   story.pages.forEach((page, i) => {
     const where = `page ${i + 1}`;
