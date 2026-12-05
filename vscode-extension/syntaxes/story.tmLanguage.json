@@ -6,12 +6,78 @@
     { "include": "#top-field" },
     { "include": "#block-header" },
     { "include": "#example-page" },
+    { "include": "#story-value" },
+    { "include": "#placed-photo" },
     { "include": "#reference" },
     { "include": "#property" },
+    { "include": "#mark" },
     { "include": "#variable" },
     { "include": "#keyword-partial" }
   ],
   "repository": {
+    "mark": {
+      "comment": "==the marked part== of a text",
+      "match": "(==)(?=\\S)(.+?)(?<=\\S)(==)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.brand-intent-story"
+        },
+        "2": {
+          "name": "markup.bold.brand-intent-story"
+        },
+        "3": {
+          "name": "punctuation.definition.brand-intent-story"
+        }
+      }
+    },
+    "placed-photo": {
+      "comment": "photo KEY: ID [focus X% Y% [zoom Z%]]",
+      "match": "^\\s+(photo)\\s+([a-z0-9-]+)(:)\\s+([a-z0-9-]+)(?:\\s+(focus)\\s+(\\d+(?:\\.\\d+)?%)\\s+(\\d+(?:\\.\\d+)?%)(?:\\s+(zoom)\\s+(\\d+(?:\\.\\d+)?%))?)?",
+      "captures": {
+        "1": {
+          "name": "support.type.property-name.brand-intent-story"
+        },
+        "2": {
+          "name": "entity.name.tag.brand-intent-story"
+        },
+        "3": {
+          "name": "punctuation.separator.brand-intent-story"
+        },
+        "4": {
+          "name": "entity.name.type.brand-intent-story"
+        },
+        "5": {
+          "name": "keyword.other.brand-intent-story"
+        },
+        "6": {
+          "name": "constant.numeric.brand-intent-story"
+        },
+        "7": {
+          "name": "constant.numeric.brand-intent-story"
+        },
+        "8": {
+          "name": "keyword.other.brand-intent-story"
+        },
+        "9": {
+          "name": "constant.numeric.brand-intent-story"
+        }
+      }
+    },
+    "story-value": {
+      "comment": "story NAME: TEXT, what the document says of itself; read as {story NAME}",
+      "match": "^(story)\\s+([a-z][a-z0-9-]*)(:)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.brand-intent-story"
+        },
+        "2": {
+          "name": "entity.name.tag.brand-intent-story"
+        },
+        "3": {
+          "name": "punctuation.separator.brand-intent-story"
+        }
+      }
+    },
     "comment": {
       "match": "^\\s*#.*$",
       "name": "comment.line.number-sign.brand-intent-story"
@@ -37,7 +103,7 @@
       }
     },
     "reference": {
-      "match": "^\\s+(purpose|composition|illustration|photo|video|placeholder|theme|background|person|group|work|repeat|continues|spread|when)(:)\\s+([\\w:,# {}-]+)",
+      "match": "^\\s+(purpose|composition|illustration|photo|video|placeholder|theme|background|place|person|group|work|repeat|continues|spread|when)(:)\\s+([\\w:,# {}-]+)",
       "captures": {
         "1": { "name": "support.type.property-name.brand-intent-story" },
         "2": { "name": "punctuation.separator.brand-intent-story" },
@@ -60,13 +126,13 @@
       "comment": "Fallback: color the keyword token on incomplete lines (while typing)",
       "patterns": [
         {
-          "match": "^(id:|name:|format:|topic:|scrim:|place:|when:|person:|group:|work:|page|example|prompt)(?=\\s|$)",
+          "match": "^(id:|name:|format:|topic:|scrim:|place:|when:|person:|group:|work:|story(?=\\s)|page|example|prompt)(?=\\s|$)",
           "captures": {
             "1": { "name": "keyword.control.brand-intent-story" }
           }
         },
         {
-          "match": "^\\s+(purpose|composition|illustration|photo|video|placeholder|theme|background|person|group|work|repeat|continues|model|topic|primary|secondary|detail|meta|cta|label|credit)(?=:|\\s|$)",
+          "match": "^\\s+(purpose|composition|illustration|photo|video|placeholder|theme|background|place|person|group|work|repeat|continues|model|topic|primary|secondary|detail|meta|cta|label|credit)(?=:|\\s|$)",
           "captures": {
             "1": { "name": "support.type.property-name.brand-intent-story" }
           }

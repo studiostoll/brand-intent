@@ -3,6 +3,7 @@
   "name": "Brand Intent Composition",
   "patterns": [
     { "include": "#comment" },
+    { "include": "#element" },
     { "include": "#id-field" },
     { "include": "#name-field" },
     { "include": "#image" },
@@ -31,6 +32,128 @@
     { "include": "#keyword-partial" }
   ],
   "repository": {
+    "element-words": {
+      "patterns": [
+        {
+          "match": "(?<=\\s)(as)\\s+([a-z0-9-]+)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.brand-intent-composition"
+            },
+            "2": {
+              "name": "entity.name.tag.brand-intent-composition"
+            }
+          }
+        },
+        {
+          "match": "(?<=\\s)(role)\\s+([a-z0-9-]+)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.brand-intent-composition"
+            },
+            "2": {
+              "name": "variable.parameter.brand-intent-composition"
+            }
+          }
+        },
+        {
+          "match": "(?<=\\s)breaks(?=\\s|$)",
+          "name": "keyword.control.brand-intent-composition"
+        },
+        {
+          "match": "(?<=\\s)(?:center-x|center-y|focus-x|focus-y|baseline|facing|rows(?=\\s+facing)|size|fit|fold(?=\\s+gap)|caps|inset|across|down|columns|gap|balance|rule|break|cutout(?=\\s+item)|photo(?=\\s+item))(?=\\s|$)",
+          "name": "keyword.other.brand-intent-composition"
+        },
+        {
+          "match": "(?<=\\s)(?:top|bottom|left|right|center|foot|page|fold|focus|fields?|lines|entries|rows|columns|cells|overlap|item)(?=\\s|$)",
+          "name": "support.constant.brand-intent-composition"
+        },
+        {
+          "match": "(?<=\\s)([a-z][a-z0-9-]*)(\\.)(before|mark|after)(?=\\s|$)",
+          "captures": {
+            "1": {
+              "name": "entity.name.tag.brand-intent-composition"
+            },
+            "2": {
+              "name": "punctuation.separator.brand-intent-composition"
+            },
+            "3": {
+              "name": "variable.parameter.brand-intent-composition"
+            }
+          }
+        },
+        {
+          "match": "(?<=\\s)\\d+(?:\\.\\d+)?(?:-\\d+)?(?:l|mm|x)?(?=\\s|$)",
+          "name": "constant.numeric.brand-intent-composition"
+        },
+        {
+          "match": "(?<=\\s)[a-z][a-z0-9-]*(?=\\s|$)",
+          "name": "entity.name.tag.brand-intent-composition"
+        }
+      ]
+    },
+    "element-kind": {
+      "patterns": [
+        {
+          "match": "\\G\\s*(photo|cutout|color)\\s+([a-z0-9-]+)",
+          "captures": {
+            "1": {
+              "name": "support.type.brand-intent-composition"
+            },
+            "2": {
+              "name": "entity.name.tag.brand-intent-composition"
+            }
+          }
+        },
+        {
+          "match": "\\G\\s*(text|items|logo)(?=\\s|$)",
+          "captures": {
+            "1": {
+              "name": "support.type.brand-intent-composition"
+            }
+          }
+        }
+      ]
+    },
+    "element": {
+      "comment": "An element on cells in regions mode, one line: on COLS / FIELDS: KIND ..., on mirror|turn [facing] NAME: KIND ...",
+      "begin": "^(on)\\s+(?:(\\d+(?:-\\d+)?)\\s*(/)\\s*(\\d+(?:-\\d+)?)|(mirror|turn)(?:\\s+(facing))?\\s+([a-z0-9-]+))\\s*(:)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.brand-intent-composition"
+        },
+        "2": {
+          "name": "constant.numeric.brand-intent-composition"
+        },
+        "3": {
+          "name": "punctuation.separator.brand-intent-composition"
+        },
+        "4": {
+          "name": "constant.numeric.brand-intent-composition"
+        },
+        "5": {
+          "name": "keyword.other.brand-intent-composition"
+        },
+        "6": {
+          "name": "keyword.other.brand-intent-composition"
+        },
+        "7": {
+          "name": "entity.name.tag.brand-intent-composition"
+        },
+        "8": {
+          "name": "punctuation.separator.key-value.brand-intent-composition"
+        }
+      },
+      "end": "$",
+      "patterns": [
+        {
+          "include": "#element-kind"
+        },
+        {
+          "include": "#element-words"
+        }
+      ]
+    },
     "comment": {
       "match": "^\\s*#.*$",
       "name": "comment.line.number-sign.brand-intent-composition"
@@ -123,7 +246,7 @@
       }
     },
     "mode": {
-      "match": "^(mode:)\\s+(grid|flow)",
+      "match": "^(mode:)\\s+(grid|flow|regions)",
       "captures": {
         "1": { "name": "keyword.control.brand-intent-composition" },
         "2": { "name": "constant.language.brand-intent-composition" }
@@ -296,7 +419,7 @@
       "comment": "Fallback: color the keyword token on incomplete lines (while typing)",
       "patterns": [
         {
-          "match": "^(id:|name:|image:|grid:|logo:|icon:|illustration:|mode:|flow:|sticky:|primary|secondary|detail|meta|cta|label|credit)(?=\\s|$)",
+          "match": "^(id:|name:|image:|grid:|logo:|icon:|illustration:|mode:|flow:|sticky:|on(?=\\s)|primary|secondary|detail|meta|cta|label|credit)(?=\\s|$)",
           "captures": {
             "1": { "name": "keyword.control.brand-intent-composition" }
           }
