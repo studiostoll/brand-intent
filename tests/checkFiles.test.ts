@@ -229,6 +229,13 @@ test('use: the slots name roles of that kind, not styles', () => {
     assertEq(own(added(with_(`on 1-4 / 1: text ${a} size fit fold gap\n`, 'x'))).some(m => m.includes('needs a spread')), true, 'fold');
   });
 
+  test('regions: items on cells name items of the purpose, columns of the format and lines of a line grid', () => {
+    const own = (m: string[]) => m.filter(x => x.includes('composition "printed"'));
+    const with_ = (line: string) => (f: BrandFiles) => regionsBase(f, `id: printed\nimage: none\n\n${line}`);
+    assertEq(own(added(with_('on 1-4 / 1-4: items nope\n'))).some(m => m.includes('"nope" is no item')), true, 'item');
+    assertEq(own(added(with_('on 1-4 / 1-4: items nope columns 1-2 3-4 gap 0l 1l\n'))).some(m => m.includes('no line grid')), true, 'lines');
+  });
+
   test('regions: a repeated region holds its item\'s slots, the others the rest', () => {
     const [a, b] = purpose(base()).slots.map(sl => sl.id);
     // The item's slot moves into item blocks in every example that writes it

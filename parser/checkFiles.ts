@@ -306,6 +306,14 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
             if (rows !== undefined && e.fields[1] > rows) say(`${where}: fields ${e.fields.join('-')} are outside the format's ${rows} fields`);
             if (e.kind === 'color' && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
             if (e.center?.x === 'fold' && !page.spread) say(`${where}: "center-x fold" needs a spread`);
+            if (e.kind === 'items') {
+              // Its slots are its items' own; what it counts in lines as a region does
+              for (const id of e.items) if (!purpose.items?.some(it => it.id === id)) say(`${where}: items "${id}" is no item of purpose "${purpose.id}"`);
+              const counted: [string, number | undefined][] = [['rule space', e.rule?.spaceL], ['gap', e.gap?.within], ['gap', e.gap?.between]];
+              if (counted.some(([, n]) => n !== undefined) && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
+              for (const [what, n] of counted) if (n && format.baseline && !print?.lines?.includes(n)) say(`${where}: ${what} ${n}l is not one of the brand's print lines`);
+              for (const [a, b] of e.columns ?? []) if (cols !== undefined && b > cols) say(`${where}: column ${a}-${b} is outside the format's ${cols} columns`);
+            }
             if (e.kind === 'text') {
               for (const id of e.slots) slot(id, where);
               for (const [i, of] of (e.set ?? []).entries()) {

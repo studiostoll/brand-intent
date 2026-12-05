@@ -80,7 +80,116 @@ export type ParsedElement = {
       set?: (ElementSlot | null)[] }
   /** The brand's print logo, as large as fits the cells, in their corner `v h`. */
   | { kind: 'logo'; v: 'top' | 'bottom'; h: 'left' | 'right' }
+  /** The page's items of these kinds, flowing in the cells (`items NAME ...`). */
+  | ({ kind: 'items' } & ElementItems)
 );
+
+/** What an element of items says of its flow, as a region that repeats with columns does. */
+export interface ElementItems {
+  /** The kinds of item, one or several: the page's items of these kinds, in the order it writes them. */
+  items: string[];
+  /** `down` (default): a column is filled before the next. `across`: the items run along a row, then the next row;
+   *  the items of a row start on shared lines. */
+  order: 'down' | 'across';
+  /** The columns the items stand in, side by side, in the sheet's columns, within the cells. Without: one column, the
+   *  cells' width. */
+  columns?: [number, number][];
+  /** The distance in lines inside an item between its slots, and between two items. */
+  gap?: { within: number; between: number };
+  /** `balance rows` (items down the columns, on shared lines) or `balance columns` (columns about level). */
+  balance?: 'rows' | 'columns';
+  /** A line above each item: its thickness and the space below it, in x or in lines (`spaceL`). */
+  rule?: { mm: number; spaceX: number; spaceL?: number };
+  break?: 'entries' | 'lines';
+  /** The item's own photo at its head: `photo item`, uncropped, as wide as its column; `cutout item N fields`, one
+   *  with a transparent ground, standing by its ink on N fields of its own, aligned `h`. */
+  picture?: { kind: 'photo' } | { kind: 'cutout'; fields: number; h: 'left' | 'center' | 'right' };
+}
+
+const ITEMS_WORDS = new Set(['across', 'down', 'columns', 'gap', 'balance', 'rule', 'break', 'photo', 'cutout']);
+
+/** The words of an `items` element after its kind (relations, `breaks` and `as` already taken). */
+function readItems(words: string[], at: string): ElementItems {
+  const items: string[] = [];
+  while (words.length && !ITEMS_WORDS.has(words[0])) {
+    const w = words.shift()!;
+    if (!/^[a-z][a-z0-9-]*$/.test(w)) throw new Error(`${at}: items needs the names of items of the purpose, got "${w}"`);
+    if (items.includes(w)) throw new Error(`${at}: items names "${w}" twice`);
+    items.push(w);
+  }
+  if (!items.length) throw new Error(`${at}: items needs the names of items of the purpose ("items step across columns 1-4 5-8")`);
+  const out: ElementItems = { items, order: 'down' };
+  const said = new Set<string>();
+  const lines = (w: string | undefined, what: string): number => {
+    const m = w?.match(/^(\d+)l$/);
+    if (!m) throw new Error(`${at}: invalid ${what} "${w ?? ''}" (expected a count of lines, e.g. "1l")`);
+    return Number(m[1]);
+  };
+  while (words.length) {
+    const w = words.shift()!;
+    const key = w === 'down' || w === 'across' ? 'order' : w === 'cutout' || w === 'photo' ? 'picture' : w;
+    if (said.has(key)) throw new Error(`${at}: items: "${w}" says the ${key} a second time`);
+    said.add(key);
+    switch (w) {
+      case 'down': case 'across': out.order = w; break;
+      case 'columns': {
+        const cols: [number, number][] = [];
+        while (/^\d+(-\d+)?$/.test(words[0] ?? '')) {
+          const [a, b = a] = words.shift()!.split('-').map(Number);
+          if (a < 1 || b < a || (cols.length && a <= cols[cols.length - 1][1])) throw new Error(`${at}: columns overlap or run backwards (counted from 1, each starts after the one before ends)`);
+          cols.push([a, b]);
+        }
+        if (cols.length < 2) throw new Error(`${at}: columns needs two or more, side by side, e.g. "columns 1-4 5-8" (one column is the cells)`);
+        out.columns = cols;
+        break;
+      }
+      case 'gap': out.gap = { within: lines(words.shift(), 'gap'), between: lines(words.shift(), 'gap') }; break;
+      case 'balance': {
+        const v = words.shift();
+        if (v !== 'rows' && v !== 'columns') throw new Error(`${at}: invalid balance "${v ?? ''}" (expected "rows" or "columns")`);
+        out.balance = v;
+        break;
+      }
+      case 'rule': {
+        const mm = words.shift()?.match(/^(\d+(?:\.\d+)?)mm$/), space = words.shift();
+        const l = space?.match(/^(\d+)l$/), x = space?.match(/^(\d+(?:\.\d+)?)x$/);
+        if (!mm || !(Number(mm[1]) > 0) || !(l || x && Number(x[1]) > 0)) throw new Error(`${at}: invalid rule (expected its thickness and the space below it, e.g. "rule 0.8mm 0.5x" or "rule 0.5mm 1l")`);
+        out.rule = l ? { mm: Number(mm[1]), spaceX: 0, spaceL: Number(l[1]) } : { mm: Number(mm[1]), spaceX: Number(x![1]) };
+        break;
+      }
+      case 'break': {
+        const v = words.shift();
+        if (v !== 'entries' && v !== 'lines') throw new Error(`${at}: invalid break "${v ?? ''}" (expected "entries" or "lines")`);
+        out.break = v;
+        break;
+      }
+      case 'photo': {
+        if (words.shift() !== 'item') throw new Error(`${at}: in an items element "photo item" shows each item's own photo`);
+        out.picture = { kind: 'photo' };
+        break;
+      }
+      case 'cutout': {
+        const item = words.shift(), n = words.shift(), unit = words.shift();
+        if (item !== 'item' || !/^\d+$/.test(n ?? '') || !(Number(n) >= 1) || !/^fields?$/.test(unit ?? '')) throw new Error(`${at}: invalid cut-out (expected "cutout item N fields [left|center|right]": each item's own photo, standing on N fields at its head)`);
+        const h = ['left', 'center', 'right'].includes(words[0]) ? words.shift() as 'left' : 'left';
+        out.picture = { kind: 'cutout', fields: Number(n), h };
+        break;
+      }
+      default: throw new Error(`${at}: items: unexpected "${w}"`);
+    }
+  }
+  if (out.order === 'across' && out.balance) throw new Error(`${at}: "across" sets the items in rows already, it takes no "balance"`);
+  if ((out.order === 'across' || out.balance === 'rows') && out.break) throw new Error(`${at}: no item breaks in rows, drop "break ${out.break}"`);
+  return out;
+}
+
+/** The columns of an items element lie within its cells (known for a mirrored one once the sheet's are). */
+function itemsWithin(e: ParsedElement, at: string): void {
+  if (e.kind !== 'items' || !e.cols[0]) return;
+  const out = e.columns?.find(([a, b]) => a < e.cols[0] || b > e.cols[1]);
+  if (out) throw new Error(`${at}: items "${e.name}": column ${out.join('-')} lies outside its cells (columns ${e.cols.join('-')})`);
+  if (e.picture?.kind === 'cutout' && e.picture.fields >= e.fields[1] - e.fields[0] + 1) throw new Error(`${at}: items "${e.name}": a cut-out of ${e.picture.fields} fields leaves its text none of the ${e.fields[1] - e.fields[0] + 1}`);
+}
 
 /** A line an element's middle can lie on: the fold, the sheet's middle (`page`), or an edge or the middle of an element
  *  written before it (`left`, `right` across; `top`, `foot` down). */
@@ -131,7 +240,9 @@ export function placedElements(composition: Pick<ParsedComposition, 'id' | 'elem
     if (!e.mirror) { out.push(e); continue; }
     const of = out.find(o => o.name === e.mirror)!;
     if (of.cols[1] > columns) throw new Error(`${composition.id}.composition: element "${of.name}" on columns ${of.cols.join('-')} lies outside the ${columns} columns`);
-    out.push({ ...e, cols: [columns + 1 - of.cols[1], columns + 1 - of.cols[0]], fields: [...of.fields] as [number, number] });
+    const placed: ParsedElement = { ...e, cols: [columns + 1 - of.cols[1], columns + 1 - of.cols[0]], fields: [...of.fields] as [number, number] };
+    itemsWithin(placed, `${composition.id}.composition`);
+    out.push(placed);
   }
   return out;
 }
@@ -178,7 +289,7 @@ export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elemen
 
 /** `on COLS / FIELDS: KIND ...`, the line's part after `on`. */
 function readElement(rest: string, at: string, before: ParsedElement[]): ParsedElement {
-  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | logo" or "on mirror NAME: ..."';
+  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | items NAME ... | logo" or "on mirror NAME: ..."';
   const mirrored = rest.match(/^mirror\s+(\S+)\s*:\s*(.+)$/);
   const m = mirrored ? undefined : rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
   if (!mirrored && !m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
@@ -229,7 +340,8 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
   const baselineAt = words.indexOf('baseline');
   if (baselineAt !== -1) {
     const target = earlier(words[baselineAt + 1], '"baseline"');
-    if (kind !== 'text' || target.kind !== 'text') throw new Error(`${at}: "baseline" sets a text on a text's first baseline`);
+    const written = (k: string) => k === 'text' || k === 'items';
+    if (!written(kind) || !written(target.kind)) throw new Error(`${at}: "baseline" sets a text's first baseline, or items', on that of a text or items`);
     baseline = target.name;
     words.splice(baselineAt, 2);
   }
@@ -304,6 +416,12 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
       });
       const first = set[0]?.part ? `${slots[0]}-${set[0].part}` : slots[0];
       return { ...named(first), kind, slots, gaps, v, h, ...(inset ? { inset } : {}), ...(set.some(x => x) ? { set } : {}) };
+    }
+    case 'items': {
+      const flow = readItems(words, at);
+      const element: ParsedElement = { ...named(flow.items[0]), kind, ...flow };
+      itemsWithin(element, at);
+      return element;
     }
     default: throw new Error(`${at}: unknown element "${kind}" (${form})`);
   }
@@ -1301,6 +1419,12 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
         if (r.sizesLike?.[other]) throw new Error(`${at}: region "${r.id}": "${slot}" takes the size of "${other}", which takes another's itself`);
       }
       if (r.stack && 'field' in r.stack && r.fields === 'content') throw new Error(`${fileName}:${stackLines.get(r)}: region "${r.id}": a "content" region is as tall as what it holds, its stack stands on its neighbour ("stack: neighbour")`);
+    }
+    // A kind of item flows in one place: an element or a region
+    const flowing = new Map<string, number>(regions.flatMap(r => (r.repeat ?? []).map(kind => [kind, regionLines.get(r)!] as const)));
+    for (const e of elements) for (const kind of e.kind === 'items' ? e.items : []) {
+      if (flowing.has(kind)) throw new Error(`${fileName}:${elementLines.get(e)}: item "${kind}" flows in one element or region (see line ${flowing.get(kind)})`);
+      flowing.set(kind, elementLines.get(e)!);
     }
   } else if (regions.length) {
     throw new Error(`${fileName}:${regionLines.get(regions[0])}: "region" needs "mode: regions"`);

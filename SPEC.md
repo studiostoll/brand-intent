@@ -1837,10 +1837,36 @@ on 1-4 / 12: logo bottom left
 | `photo KEY` | The story's photo `KEY` ([`photo KEY:`](#page-block-1)) cropped to fill the cells |
 | `cutout KEY [left\|center\|right]` | The story's photo `KEY`, one with a transparent ground, placed by what is drawn on it, not by the file's edges: as large as fits the cells, its lowest ink on their foot, its ink on the left column edge (default), centred, or on the right one |
 | `color NAME` | The brand colour `NAME` filling the cells. A text or logo element whose cells lie within a colour block written before it stands on that colour: the brand's contrast rule gives it its colours, as on a page's plain `background:` |
+| `items NAME ... [down\|across] [...]` | The page's items of these kinds, flowing in the cells: see [items on cells](#items-on-cells) |
 | `text SLOT [Nl] SLOT ... [top\|bottom] [left\|right] [inset Nl]` | The slots one below the other, the first one's capitals on the cells' top (default) or the last one's baseline on their foot; between two slots the distance named in lines, else the brand's spacers. `inset Nl`: N lines in from the cells' top and foot; in from a side is a column. After a slot's name: a [part](#a-marked-part-of-a-text) of its text (`SLOT.mark`), `role NAME`, a [`size`](#size-from-the-grid) |
 | `logo [top\|bottom] [left\|right]` | The brand's print logo as large as fits the cells, in that corner of them. The logo stands once in a composition, in an element or a region |
 
 Elements lie over the regions, in the order written: a later one covers an earlier one. They avoid nothing, neither each other nor a region's content, and cells nobody takes stay empty. A slot is placed once, by an element or by a region, whole or each part of it once. An element is known by its name, which is unique in the composition: its photo key, its colour, its first slot, or `logo`; `as NAME` names it otherwise. Implementations expose where each element stands by that name. [Relations](#relations-between-elements) and [declared breaks](#rules-and-declared-breaks) are below.
+
+##### Items on cells
+
+```
+on 1-12 / 7-12: items coffee across columns 1-4 5-8 9-12 gap 0l 4l cutout item 3 fields
+on 1-12 / 1-4: items step columns 1-4 5-8 9-12 balance rows rule 0.5mm 1l
+```
+
+`items NAME ...` sets the page's items of these kinds (an [`item`](#top-level-keys-2) of the purpose; several kinds in the order the page writes them) in the element's cells. It is an element like any other: it stands in the order written, takes [relations](#relations-between-elements) and [declared breaks](#rules-and-declared-breaks), is checked against the grid, and each item that stands within a colour block written before it takes that colour's contrast, item by item. The items flow as in a region with [`columns:`](#items-down-columns), with the same meaning of a column, a rule, a break, a balance and `continues: true`; the words stand on the element's line, after the names:
+
+| Word | Description |
+|------|-------------|
+| `down` | Default: the items stand one below the other, a column filled before the next |
+| `across` | The items run along a row, the first to the last column, then along the next row. The items of a row start on shared lines, slot by slot, and no item breaks |
+| `columns A-B C-D ...` | Two or more columns side by side, counted as the sheet's, within the cells. Without: one column, the cells' width |
+| `gap Nl Nl` | The distance inside an item between its slots, and between two items (or rows) |
+| `rule Nmm Nl\|Nx` | A line above each item across its column, and the space below it |
+| `balance rows\|columns` | As [`balance:`](#items-down-columns); not with `across`, which is rows |
+| `break entries\|lines` | As [`break:`](#items-down-columns); not in rows |
+| `photo item` | Each item's own photo (`photo:` in its block) above its slots, as wide as its column, uncropped |
+| `cutout item N fields [left\|center\|right]` | Each item's own photo, one with a transparent ground, on N fields at its head, placed by its ink: its lowest ink on their foot, on the column's left edge (default), centred, or on the right one. The slots start on the next field; every item and row starts on a field. An item without a photo leaves the fields empty |
+
+What doesn't fit goes on to a page that continues this one, else the composition doesn't hold. The element is named by its first item; a kind of item flows in one element or region. Nothing else is placed at the foot of its columns: a slot that stands there is a text element of its own.
+
+A [region](#regions-mode) that repeats with `columns:` flows items the same way. What sets the two apart is the rectangle: a region takes its fields from what it holds (`content`, `rest`) and so travels between formats, and it lies under the elements, without contrast or relations; an element stands on the cells written. A piece on fixed fields says `on ...`.
 
 ##### Relations between elements
 
@@ -1858,7 +1884,7 @@ on 5-8 / 9: text lead baseline title
 |----------|-------------|
 | `on mirror NAME: ELEMENT` | In place of the cells: those of `NAME`, reflected at the sheet's middle (on a spread the fold): its fields, its columns counted from the other side. A cutout, text or logo without a side of its own takes the other side of `NAME`'s, so a cutout hangs from its other edge and a text is set from the other side. A picture is never flipped. `NAME` is not centred across |
 | `center-x LINE`, `center-y LINE` | A photo, cutout or color is moved off its cells, keeping their size, until the middle of what it shows (a cutout: of what is drawn) lies on the line: `page` (the sheet's middle), `fold` (`center-x` only, on a spread), or `NAME left\|right\|center` across, `NAME top\|foot\|center` down |
-| `baseline NAME` | A text's first baseline stands on the first baseline of the text element `NAME`; its cells give its columns. It takes no `top` or `bottom` |
+| `baseline NAME` | The first baseline of a text or items element stands on the first baseline of the text or items element `NAME`; its cells give its columns. A text takes no `top` or `bottom` with it |
 
 ##### Rules and declared breaks
 

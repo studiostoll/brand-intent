@@ -492,5 +492,32 @@ test('region size: from the grid', () => {
   assertThrows(() => ruled('region a\n  fields: 1-5\n  size: title 2x\n  size: title fit\n'), /twice/, 'twice');
 });
 
+test('items: a flow on cells, in every word of it', () => {
+  const c = ruled('on 1-12 / 2-5: items way across columns 1-4 5-8 9-12 gap 0l 4l rule 0.5mm 1l cutout item 3 fields center\non 1-6 / 6-9: items step fact columns 1-3 4-6 balance columns break lines photo item as list\non 7-12 / 6-9: items offer breaks overlap\n');
+  assertEq(c.elements![0], { name: 'way', cols: [1, 12], fields: [2, 5], kind: 'items', items: ['way'], order: 'across', columns: [[1, 4], [5, 8], [9, 12]], gap: { within: 0, between: 4 }, rule: { mm: 0.5, spaceX: 0, spaceL: 1 }, picture: { kind: 'cutout', fields: 3, h: 'center' } });
+  assertEq(c.elements![1], { name: 'list', cols: [1, 6], fields: [6, 9], kind: 'items', items: ['step', 'fact'], order: 'down', columns: [[1, 3], [4, 6]], balance: 'columns', break: 'lines', picture: { kind: 'photo' } });
+  assertEq(c.elements![2], { name: 'offer', cols: [7, 12], fields: [6, 9], breaks: ['overlap'], kind: 'items', items: ['offer'], order: 'down' });
+});
+
+test('items: mirrored cells, and a baseline from and on them', () => {
+  const c = ruled('on 1-4 / 2-5: items way\non 5-6 / 2: text title baseline way\non mirror way: items step\non 7-8 / 6-8: items fact baseline title\n');
+  assertEq(c.elements![1].baseline, 'way');
+  assertEq(c.elements![3].baseline, 'title');
+  assertEq(placedElements(c, 12)[2].cols, [9, 12]);
+});
+
+test('items: errors', () => {
+  assertThrows(() => ruled('on 1 / 1: items\n'), /needs the names/, 'no item');
+  assertThrows(() => ruled('on 1-6 / 1-4: items way columns 1-6\n'), /two or more/, 'one column');
+  assertThrows(() => ruled('on 1-6 / 1-4: items way columns 1-3 4-8\n'), /outside its cells/, 'past the cells');
+  assertThrows(() => ruled('on 1-6 / 1-4: items way across balance rows\n'), /takes no "balance"/, 'across and balance');
+  assertThrows(() => ruled('on 1-6 / 1-4: items way across break entries\n'), /breaks in rows/, 'break in rows');
+  assertThrows(() => ruled('on 1-6 / 1-4: items way down across\n'), /a second time/, 'two orders');
+  assertThrows(() => ruled('on 1-6 / 1-3: items way cutout item 3 fields\n'), /leaves its text none/, 'all picture');
+  assertThrows(() => ruled('on 1-6 / 1-4: items way cutout jar 2 fields\n'), /invalid cut-out/, 'cut-out of no item');
+  assertThrows(() => ruled('on 1-3 / 1-4: items way\non 4-6 / 1-4: items way as again\n'), /flows in one/, 'twice');
+  assertThrows(() => ruled('on 1-6 / 1-4: items way center-x page\n'), /stands on its cells/, 'centred');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

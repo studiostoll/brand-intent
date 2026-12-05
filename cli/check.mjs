@@ -4393,6 +4393,92 @@ var ILLUSTRATION_ANCHORS = /* @__PURE__ */ new Set([
   "bottom-center",
   "bottom-right"
 ]);
+var ITEMS_WORDS = /* @__PURE__ */ new Set(["across", "down", "columns", "gap", "balance", "rule", "break", "photo", "cutout"]);
+function readItems(words, at) {
+  const items = [];
+  while (words.length && !ITEMS_WORDS.has(words[0])) {
+    const w = words.shift();
+    if (!/^[a-z][a-z0-9-]*$/.test(w)) throw new Error(`${at}: items needs the names of items of the purpose, got "${w}"`);
+    if (items.includes(w)) throw new Error(`${at}: items names "${w}" twice`);
+    items.push(w);
+  }
+  if (!items.length) throw new Error(`${at}: items needs the names of items of the purpose ("items step across columns 1-4 5-8")`);
+  const out = { items, order: "down" };
+  const said = /* @__PURE__ */ new Set();
+  const lines = (w, what) => {
+    const m = w?.match(/^(\d+)l$/);
+    if (!m) throw new Error(`${at}: invalid ${what} "${w ?? ""}" (expected a count of lines, e.g. "1l")`);
+    return Number(m[1]);
+  };
+  while (words.length) {
+    const w = words.shift();
+    const key = w === "down" || w === "across" ? "order" : w === "cutout" || w === "photo" ? "picture" : w;
+    if (said.has(key)) throw new Error(`${at}: items: "${w}" says the ${key} a second time`);
+    said.add(key);
+    switch (w) {
+      case "down":
+      case "across":
+        out.order = w;
+        break;
+      case "columns": {
+        const cols = [];
+        while (/^\d+(-\d+)?$/.test(words[0] ?? "")) {
+          const [a, b = a] = words.shift().split("-").map(Number);
+          if (a < 1 || b < a || cols.length && a <= cols[cols.length - 1][1]) throw new Error(`${at}: columns overlap or run backwards (counted from 1, each starts after the one before ends)`);
+          cols.push([a, b]);
+        }
+        if (cols.length < 2) throw new Error(`${at}: columns needs two or more, side by side, e.g. "columns 1-4 5-8" (one column is the cells)`);
+        out.columns = cols;
+        break;
+      }
+      case "gap":
+        out.gap = { within: lines(words.shift(), "gap"), between: lines(words.shift(), "gap") };
+        break;
+      case "balance": {
+        const v = words.shift();
+        if (v !== "rows" && v !== "columns") throw new Error(`${at}: invalid balance "${v ?? ""}" (expected "rows" or "columns")`);
+        out.balance = v;
+        break;
+      }
+      case "rule": {
+        const mm = words.shift()?.match(/^(\d+(?:\.\d+)?)mm$/), space = words.shift();
+        const l = space?.match(/^(\d+)l$/), x = space?.match(/^(\d+(?:\.\d+)?)x$/);
+        if (!mm || !(Number(mm[1]) > 0) || !(l || x && Number(x[1]) > 0)) throw new Error(`${at}: invalid rule (expected its thickness and the space below it, e.g. "rule 0.8mm 0.5x" or "rule 0.5mm 1l")`);
+        out.rule = l ? { mm: Number(mm[1]), spaceX: 0, spaceL: Number(l[1]) } : { mm: Number(mm[1]), spaceX: Number(x[1]) };
+        break;
+      }
+      case "break": {
+        const v = words.shift();
+        if (v !== "entries" && v !== "lines") throw new Error(`${at}: invalid break "${v ?? ""}" (expected "entries" or "lines")`);
+        out.break = v;
+        break;
+      }
+      case "photo": {
+        if (words.shift() !== "item") throw new Error(`${at}: in an items element "photo item" shows each item's own photo`);
+        out.picture = { kind: "photo" };
+        break;
+      }
+      case "cutout": {
+        const item = words.shift(), n = words.shift(), unit = words.shift();
+        if (item !== "item" || !/^\d+$/.test(n ?? "") || !(Number(n) >= 1) || !/^fields?$/.test(unit ?? "")) throw new Error(`${at}: invalid cut-out (expected "cutout item N fields [left|center|right]": each item's own photo, standing on N fields at its head)`);
+        const h = ["left", "center", "right"].includes(words[0]) ? words.shift() : "left";
+        out.picture = { kind: "cutout", fields: Number(n), h };
+        break;
+      }
+      default:
+        throw new Error(`${at}: items: unexpected "${w}"`);
+    }
+  }
+  if (out.order === "across" && out.balance) throw new Error(`${at}: "across" sets the items in rows already, it takes no "balance"`);
+  if ((out.order === "across" || out.balance === "rows") && out.break) throw new Error(`${at}: no item breaks in rows, drop "break ${out.break}"`);
+  return out;
+}
+function itemsWithin(e, at) {
+  if (e.kind !== "items" || !e.cols[0]) return;
+  const out = e.columns?.find(([a, b]) => a < e.cols[0] || b > e.cols[1]);
+  if (out) throw new Error(`${at}: items "${e.name}": column ${out.join("-")} lies outside its cells (columns ${e.cols.join("-")})`);
+  if (e.picture?.kind === "cutout" && e.picture.fields >= e.fields[1] - e.fields[0] + 1) throw new Error(`${at}: items "${e.name}": a cut-out of ${e.picture.fields} fields leaves its text none of the ${e.fields[1] - e.fields[0] + 1}`);
+}
 var GRID_RULES = ["columns", "lines", "cells", "overlap", "fold"];
 function readGridSize(words, at) {
   const bad = () => {
@@ -4426,7 +4512,7 @@ function readGridSize(words, at) {
   return bad();
 }
 function readElement(rest, at, before) {
-  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | logo" or "on mirror NAME: ..."';
+  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | items NAME ... | logo" or "on mirror NAME: ..."';
   const mirrored = rest.match(/^mirror\s+(\S+)\s*:\s*(.+)$/);
   const m = mirrored ? void 0 : rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
   if (!mirrored && !m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
@@ -4481,7 +4567,8 @@ function readElement(rest, at, before) {
   const baselineAt = words.indexOf("baseline");
   if (baselineAt !== -1) {
     const target = earlier(words[baselineAt + 1], '"baseline"');
-    if (kind !== "text" || target.kind !== "text") throw new Error(`${at}: "baseline" sets a text on a text's first baseline`);
+    const written = (k) => k === "text" || k === "items";
+    if (!written(kind) || !written(target.kind)) throw new Error(`${at}: "baseline" sets a text's first baseline, or items', on that of a text or items`);
     baseline = target.name;
     words.splice(baselineAt, 2);
   }
@@ -4572,6 +4659,12 @@ function readElement(rest, at, before) {
       });
       const first = set[0]?.part ? `${slots[0]}-${set[0].part}` : slots[0];
       return { ...named(first), kind, slots, gaps, v, h, ...inset ? { inset } : {}, ...set.some((x) => x) ? { set } : {} };
+    }
+    case "items": {
+      const flow = readItems(words, at);
+      const element = { ...named(flow.items[0]), kind, ...flow };
+      itemsWithin(element, at);
+      return element;
     }
     default:
       throw new Error(`${at}: unknown element "${kind}" (${form})`);
@@ -5291,6 +5384,11 @@ function parseCompositionFile(content, fileName) {
         if (r.sizesLike?.[other]) throw new Error(`${at}: region "${r.id}": "${slot}" takes the size of "${other}", which takes another's itself`);
       }
       if (r.stack && "field" in r.stack && r.fields === "content") throw new Error(`${fileName}:${stackLines.get(r)}: region "${r.id}": a "content" region is as tall as what it holds, its stack stands on its neighbour ("stack: neighbour")`);
+    }
+    const flowing = new Map(regions.flatMap((r) => (r.repeat ?? []).map((kind) => [kind, regionLines.get(r)])));
+    for (const e of elements) for (const kind of e.kind === "items" ? e.items : []) {
+      if (flowing.has(kind)) throw new Error(`${fileName}:${elementLines.get(e)}: item "${kind}" flows in one element or region (see line ${flowing.get(kind)})`);
+      flowing.set(kind, elementLines.get(e));
     }
   } else if (regions.length) {
     throw new Error(`${fileName}:${regionLines.get(regions[0])}: "region" needs "mode: regions"`);
@@ -6737,6 +6835,13 @@ function checkFiles(files) {
             if (rows !== void 0 && e.fields[1] > rows) say(`${where}: fields ${e.fields.join("-")} are outside the format's ${rows} fields`);
             if (e.kind === "color" && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
             if (e.center?.x === "fold" && !page.spread) say(`${where}: "center-x fold" needs a spread`);
+            if (e.kind === "items") {
+              for (const id of e.items) if (!purpose.items?.some((it) => it.id === id)) say(`${where}: items "${id}" is no item of purpose "${purpose.id}"`);
+              const counted = [["rule space", e.rule?.spaceL], ["gap", e.gap?.within], ["gap", e.gap?.between]];
+              if (counted.some(([, n]) => n !== void 0) && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
+              for (const [what, n] of counted) if (n && format.baseline && !print?.lines?.includes(n)) say(`${where}: ${what} ${n}l is not one of the brand's print lines`);
+              for (const [a, b] of e.columns ?? []) if (cols !== void 0 && b > cols) say(`${where}: column ${a}-${b} is outside the format's ${cols} columns`);
+            }
             if (e.kind === "text") {
               for (const id of e.slots) slot(id, where);
               for (const [i, of] of (e.set ?? []).entries()) {
