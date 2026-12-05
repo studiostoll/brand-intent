@@ -444,7 +444,7 @@ test('facing: cells, sides and ends from the page before; baseline and rows name
   const placed = placedElements(c, 12, { fields: 12, facing: before });
   assertEq([placed[0].cols, placed[0].fields], [[1, 12], [6, 12]]);
   assertEq([placed[1].cols, placed[1].fields, (placed[1] as { h: string }).h, (placed[1] as { v: string }).v], [[9, 12], [1, 1], 'right', 'top']);
-  assertEq([placed[2].fields, (placed[2] as { h: string }).h, (placed[2] as { v: string }).v], [[12, 12], 'right', 'top']);
+  assertEq([placed[2].fields, (placed[2] as { h: string }).h, (placed[2] as { v: string }).v], [[12, 12], 'right', 'bottom']);
   assertThrows(() => placedElements(c, 12, { fields: 12 }), /needs the page facing/, 'without the facing page');
   assertThrows(() => placedElements(ruled('on mirror facing none: photo view\n'), 12, { facing: before }), /no element "none"/, 'unknown facing name');
   assertThrows(() => ruled('on 1-12 / 8-12: items way rows facing list\n'), /have rows/, 'rows without rows');

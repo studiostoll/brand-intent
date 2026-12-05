@@ -4591,7 +4591,7 @@ function readElement(rest, at, before) {
     const h = of && "h" in of ? of.h : void 0;
     return h === void 0 ? void 0 : flipped(h);
   };
-  const turnedEnd = () => of && how === "turn" && "v" in of ? flipped(of.v) : void 0;
+  const reflectedEnd = () => of && "v" in of ? how === "turn" ? flipped(of.v) : of.v : void 0;
   const sided = [];
   const said = (side) => {
     sided.push(side);
@@ -4631,7 +4631,7 @@ function readElement(rest, at, before) {
       const ownV = take("top", "bottom"), ownH = take("left", "right");
       if (ownV) said("v");
       if (ownH) said("h");
-      const v = ownV ?? turnedEnd() ?? "top", h = ownH ?? mirroredSide() ?? "left";
+      const v = ownV ?? reflectedEnd() ?? "top", h = ownH ?? mirroredSide() ?? "left";
       done();
       return { ...named("logo"), kind, v, h };
     }
@@ -4647,7 +4647,7 @@ function readElement(rest, at, before) {
       const end = take("top", "bottom");
       if (end) said("v");
       if (baseline && end) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${end}"`);
-      const v = end ?? (baseline ? void 0 : turnedEnd()) ?? "top";
+      const v = end ?? (baseline ? void 0 : reflectedEnd()) ?? "top";
       const ownH = take("left", "right");
       if (ownH) said("h");
       const h = ownH ?? (words.includes("fit") ? void 0 : mirroredSide()) ?? "left";

@@ -272,10 +272,10 @@ export function placedElements(composition: Pick<ParsedComposition, 'id' | 'elem
     if (e.facing) {
       const sides = of as { h?: string; v?: string }, keep = placed as { h?: string; v?: string };
       for (const side of ['h', 'v'] as const) {
-        if (keep[side] === undefined || sides[side] === undefined || e.sided?.includes(side) || side === 'v' && !e.turn) continue;
+        if (keep[side] === undefined || sides[side] === undefined || e.sided?.includes(side)) continue;
         // A text on a baseline hangs where that says; a size that fits the columns has no side
         if (side === 'v' && placed.baseline || side === 'h' && placed.kind === 'text' && placed.set?.some(x => x?.size?.kind === 'fit')) continue;
-        placed = { ...placed, [side]: flipped(sides[side]!) } as ParsedElement;
+        placed = { ...placed, [side]: side === 'h' || e.turn ? flipped(sides[side]!) : sides[side] } as ParsedElement;
       }
     }
     itemsWithin(placed, file);
@@ -402,7 +402,8 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     const h = of && 'h' in of ? of.h : undefined;
     return h === undefined ? undefined : flipped(h) as T;
   };
-  const turnedEnd = (): 'top' | 'bottom' | undefined => of && how === 'turn' && 'v' in of ? flipped(of.v) : undefined;
+  // A mirrored one keeps the named element's end, a turned one takes the other
+  const reflectedEnd = (): 'top' | 'bottom' | undefined => of && 'v' in of ? (how === 'turn' ? flipped(of.v) : of.v) : undefined;
   const sided: ('h' | 'v')[] = [];
   const said = (side: 'h' | 'v') => { sided.push(side); };
   const id = (w: string | undefined, what: string): string => {
@@ -419,7 +420,7 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     case 'photo': { const photo = id(words.shift(), 'a photo key'); done(); return { ...named(photo), kind, photo }; }
     case 'cutout': { const photo = id(words.shift(), 'a photo key'); const own = take('left', 'center', 'right'); if (own) said('h'); const h = own ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'left'; done(); return { ...named(photo), kind, photo, h }; }
     case 'color': { const color = id(words.shift(), 'a brand colour'); done(); return { ...named(color), kind, color }; }
-    case 'logo': { const ownV = take('top', 'bottom'), ownH = take('left', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? turnedEnd() ?? 'top', h = ownH ?? mirroredSide<'left' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h }; }
+    case 'logo': { const ownV = take('top', 'bottom'), ownH = take('left', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? reflectedEnd() ?? 'top', h = ownH ?? mirroredSide<'left' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h }; }
     case 'text': {
       let inset: number | undefined;
       const i = words.indexOf('inset');
@@ -432,7 +433,7 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
       const end = take('top', 'bottom');
       if (end) said('v');
       if (baseline && end) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${end}"`);
-      const v = end ?? (baseline ? undefined : turnedEnd()) ?? 'top';
+      const v = end ?? (baseline ? undefined : reflectedEnd()) ?? 'top';
       // A size that fits the columns has no side to mirror
       const ownH = take('left', 'right');
       if (ownH) said('h');
