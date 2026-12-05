@@ -719,13 +719,13 @@ A theme's `background` slot (in a pair theme, `ground:`) is the plain colour of 
 
 ### Combining Themes
 
-`combine:` names themes whose parts may be put together: the ground of any of them with the text colors of any of them.
+`combine:` names themes whose parts may be put together: the ground of one of them with the text colors of another, where the two still read well enough.
 
 ```yaml
 combine: Dusk, Dawn, Noon
 ```
 
-Three themes give nine combinations: the three themes themselves and six more. Nothing outside the list takes part, and a combination mixes whole sets, never single slots.
+Three themes give up to nine combinations: the three themes themselves and up to six more. Nothing outside the list takes part, and a combination mixes whole sets, never single slots.
 
 A combination of the ground theme A with the text colors of theme B takes:
 
@@ -738,8 +738,16 @@ Where one of B's slots has the value of B's own `background` (the ground showing
 
 - A combination is not a theme. It has no name in the language, so `palette:`, a story page's `theme:` and a background's or finish's `themes:` can't name it.
 - A combination is a person's choice: an implementation never takes one by itself (shuffle, `palette: rotate`, a story's turns stay with the themes). Who is offered the choice is the implementation's.
-- A combination adds no rule: a page in it is checked as any page, its text against its ground.
+- A page in a combination is checked as any page, its text against its ground.
 - The line lists two or more declared themes, each with a `background`. The key may repeat; a theme stands in at most one line. A name the brand doesn't declare is an error.
+
+#### The contrast floor
+
+A combination below the floor does not exist: an implementation never offers it, and `brand-intent check` reports it as a warning, with both themes and the ratio.
+
+- **Measured:** the contrast of B's `text-primary` on A's `background` slot, the ground every theme check uses, also where a gradient lies over it. Where either is not a 6-digit hex, nothing is measured and the combination exists.
+- **Floor:** the weakest of the same measure over the declared themes of the line, so no combination reads worse than a theme the brand itself declared. Where the brand declares [color-rules](#color-rules-block), a combination must reach their `text:` minimum as well.
+- The declared themes are never left out. There is no list of exceptions.
 
 ### `background NAME` Block
 

@@ -932,6 +932,22 @@ function derivePairSlots(ground, figure, text) {
   slots["counter-fg"] = ground;
   return slots;
 }
+function textContrast(ground, text) {
+  const bg = ground["background"];
+  const fg = text["text-primary"];
+  return bg && fg && isHex6(bg) && isHex6(fg) ? contrastRatio(bg, fg) : void 0;
+}
+function combinations(brand) {
+  const themes = brand.themes ?? {};
+  return (brand.combine ?? []).flatMap((line) => {
+    const declared = line.map((t) => textContrast(themes[t], themes[t])).filter((r) => r !== void 0);
+    const floor = Math.max(declared.length ? Math.min(...declared) : 1, brand.colorRules?.text ?? 1);
+    return line.flatMap((ground) => line.filter((text) => text !== ground).map((text) => {
+      const ratio = textContrast(themes[ground], themes[text]);
+      return { ground, text, ratio, floor, exists: ratio === void 0 || ratio >= floor };
+    }));
+  });
+}
 function resolveTextColor(ground, preferred, rules) {
   const candidates = preferred.filter(isHex6);
   const pool = candidates.length > 0 ? candidates : ["#000000", "#FFFFFF"];
@@ -5663,6 +5679,9 @@ function checkFiles(files) {
       if (!families.some((f) => f.strong)) warning(file, "palette: strong, but no color family of the .brand names a strong: pair");
       else if (lacking.length) warning(file, `palette: strong, but ${lacking.length > 1 ? "families" : "family"} ${lacking.join(", ")} ${lacking.length > 1 ? "name" : "names"} no strong: pair`);
     }
+  }
+  for (const c of brand ? combinations(brand) : []) {
+    if (!c.exists) warning(`${brand.id}.brand`, `combine: ground of "${c.ground}" with the text colors of "${c.text}" is left out: ${c.ratio.toFixed(2)}:1, below ${c.floor.toFixed(2)}:1`);
   }
   if (brand) errorsOf(`${brand.id}.brand`, checkBrand(brand, { time, people, groups, works }, `${brand.id}.brand`));
   for (const p of people) errorsOf(`${p.id}.person`, checkPerson(p, { groups, places }, `${p.id}.person`));

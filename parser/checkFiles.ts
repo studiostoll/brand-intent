@@ -7,6 +7,7 @@
 
 import type { ParsedBrand } from './brandParser';
 import { checkBrand } from './brandParser';
+import { combinations } from './colorSystem';
 import type { ParsedIdentity } from './identityParser';
 import type { ParsedFormat } from './formatParser';
 import type { ParsedComposition } from './compositionParser';
@@ -164,6 +165,11 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
       if (!families.some(f => f.strong)) warning(file, 'palette: strong, but no color family of the .brand names a strong: pair');
       else if (lacking.length) warning(file, `palette: strong, but ${lacking.length > 1 ? 'families' : 'family'} ${lacking.join(', ')} ${lacking.length > 1 ? 'name' : 'names'} no strong: pair`);
     }
+  }
+
+  // ── Combinations a `combine:` line leaves out ──────────────────────────────
+  for (const c of brand ? combinations(brand) : []) {
+    if (!c.exists) warning(`${brand!.id}.brand`, `combine: ground of "${c.ground}" with the text colors of "${c.text}" is left out: ${c.ratio!.toFixed(2)}:1, below ${c.floor.toFixed(2)}:1`);
   }
 
   // ── The fact files, and what names them ────────────────────────────────────

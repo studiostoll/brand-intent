@@ -89,7 +89,7 @@ export interface ParsedBrand {
   colorFamilies?: ColorFamilies;
   /** Ground / figure / text for every pair theme (authored `ground:`/`figure:` themes and emitted family pairs). */
   themePairs?: Record<string, ThemePair>;
-  /** The `combine:` lines: in each, any theme's ground may take any theme's text colors (`combinedThemeSlots`). */
+  /** The `combine:` lines: in each, a theme's ground may take another's text colors where the pair reads well enough (`combinations`, `combinedThemeSlots`). */
   combine?: string[][];
   /** The backgrounds under the page (`background NAME` blocks), in declared order. */
   backgrounds?: ParsedBackgroundDef[];

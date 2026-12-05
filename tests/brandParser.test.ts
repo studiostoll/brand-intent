@@ -8,7 +8,8 @@
 
 import { isInDateWindow } from '../parser/dateWindows';
 import { parseBrandFile, photoLibrary, videoLibrary, checkBrand } from '../parser/brandParser';
-import { combinedThemeSlots } from '../parser/colorSystem';
+import { combinations, combinedThemeSlots } from '../parser/colorSystem';
+import { checkFiles } from '../parser/checkFiles';
 import { parseTimeFile } from '../parser/timeParser';
 import { parsePersonFile } from '../parser/personParser';
 import { parseGroupFile } from '../parser/groupParser';
@@ -875,10 +876,38 @@ test('combine: reads its lines, absent without one', () => {
 });
 
 test('combine: one theme\'s ground under another\'s text colors', () => {
-  const themes = parseBrandFile(`${PAIRS}combine: Dusk, Dawn\n`, 'test.brand').themes!;
-  const slots = combinedThemeSlots(themes['Dusk'], themes['Dawn']);
-  assertEq([slots['background'], slots['text-primary'], slots['logo'], slots['label-bg'], slots['label-fg']], ['#4A2A5C', themes['Dawn']['text-primary'], '#FFF8EC', '#FFF8EC', '#4A2A5C'], 'slots');
-  assertEq(combinedThemeSlots(themes['Dusk'], themes['Dusk']), themes['Dusk'], 'with itself');
+  const brand = parseBrandFile(`${PAIRS}combine: Dusk, Dawn\n`, 'test.brand');
+  const slots = combinedThemeSlots(brand, 'Dusk', 'Dawn')!;
+  assertEq([slots['background'], slots['text-primary'], slots['logo'], slots['label-bg'], slots['label-fg']], ['#4A2A5C', brand.themes!['Dawn']['text-primary'], '#FFF8EC', '#FFF8EC', '#4A2A5C'], 'slots');
+  assertEq(combinedThemeSlots(brand, 'Dusk', 'Dusk'), brand.themes!['Dusk'], 'with itself');
+  assertEq(combinedThemeSlots(brand, 'Dusk', 'Plain'), undefined, 'outside the line');
+});
+
+// Plain is dark text on cream: it reads on no dark ground, and their light text not on cream
+const dropped = (src: string) => combinations(parseBrandFile(src, 'test.brand')).filter(c => !c.exists).map(c => `${c.ground}+${c.text}`);
+
+test('combine: a pair reading worse than the line\'s weakest declared theme does not exist', () => {
+  const brand = parseBrandFile(`${PAIRS}combine: Dusk, Dawn, Plain\n`, 'test.brand');
+  assertEq(dropped(`${PAIRS}combine: Dusk, Dawn, Plain\n`), ['Dusk+Plain', 'Dawn+Plain', 'Plain+Dusk', 'Plain+Dawn'], 'left out');
+  assertEq(combinedThemeSlots(brand, 'Dusk', 'Plain'), undefined, 'no slots');
+  assertEq(combinedThemeSlots(brand, 'Plain', 'Plain'), brand.themes!['Plain'], 'a declared theme stays');
+  const all = combinations(brand);
+  assertEq(all.length, 6, 'cross pairs');
+  assertEq(all.every(c => c.exists === c.ratio! >= c.floor), true, 'rule');
+});
+
+test('combine: a color-rules text minimum applies on top, never to the declared themes', () => {
+  const src = `${PAIRS}color-rules\n  text: 21\ncombine: Dusk, Dawn\n`;
+  assertEq(dropped(src), ['Dusk+Dawn', 'Dawn+Dusk'], 'left out');
+  assertEq(combinedThemeSlots(parseBrandFile(src, 'test.brand'), 'Dawn', 'Dawn') !== undefined, true, 'declared');
+});
+
+test('combine: the check reports each combination left out', () => {
+  const brand = parseBrandFile(`${PAIRS}combine: Dusk, Plain\n`, 'test.brand');
+  const issues = checkFiles({ brand, formats: [], compositions: [], purposes: [], stories: [], places: [], time: null, people: [], groups: [], works: [] })
+    .filter(i => i.message.startsWith('combine:'));
+  assertEq(issues.map(i => i.severity), ['warning', 'warning'], 'both ways round');
+  assertEq(/ground of "Dusk" with the text colors of "Plain" is left out: [\d.]+:1, below [\d.]+:1/.test(issues[0].message), true, issues[0].message);
 });
 
 test('combine: needs two declared themes with a background, each in one line', () => {
