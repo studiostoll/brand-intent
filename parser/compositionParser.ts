@@ -86,6 +86,8 @@ export interface ParsedRegion {
   /** With `columns:`: an item breaks between the entries of its list where a column is full (`break: entries`), two
    *  at least on either side, instead of moving on whole. */
   breakEntries?: true;
+  /** `break: lines`: as `entries`, and an item's running text, its last slot, breaks between its lines. */
+  breakLines?: true;
   /** With `columns:`: the items are shared out so the columns end about level (`balance: columns`), instead of each
    *  column filled before the next starts. */
   balanceColumns?: true;
@@ -527,9 +529,9 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
             break;
           }
           case 'break': {
-            once(region.breakEntries);
-            if (value !== 'entries') throw new Error(`${at}: invalid break "${value}" (expected "entries": an item breaks between its list's entries)`);
-            region.breakEntries = true;
+            once(region.breakEntries ?? region.breakLines);
+            if (value !== 'entries' && value !== 'lines') throw new Error(`${at}: invalid break "${value}" (expected "entries": an item breaks between its list's entries, or "lines": its running text between its lines too)`);
+            if (value === 'entries') region.breakEntries = true; else region.breakLines = true;
             break;
           }
           case 'balance': {
@@ -935,7 +937,7 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
       // Its items flow down its columns and fill its fields; without columns each item takes the fields it needs
       if (r.columns && !r.repeat) throw new Error(`${at}: region "${r.id}" has columns, what flows down them are the items of a "repeat:"`);
       if (r.balanceColumns && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
-      if (r.breakEntries && !r.columns) throw new Error(`${at}: region "${r.id}": "break:" is how its items break between its columns, it has none`);
+      if ((r.breakEntries || r.breakLines) && !r.columns) throw new Error(`${at}: region "${r.id}": "break:" is how its items break between its columns, it has none`);
       if (r.columns && (r.fields === 'content' || r.fields === 'line')) throw new Error(`${at}: region "${r.id}": its items flow down its columns and fill its fields ("fields: rest" or "A-B")`);
       if (r.columns && (r.group || r.stack || r.baseline || r.fit || r.box || r.photo)) throw new Error(`${at}: region "${r.id}": its items flow down its columns, it groups nothing (no group, stack, baseline, fit, box or photo)`);
       // A slot it places stands at the foot of one of its columns, whose items end above it

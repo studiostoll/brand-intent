@@ -4565,9 +4565,10 @@ function parseCompositionFile(content, fileName) {
             break;
           }
           case "break": {
-            once(region.breakEntries);
-            if (value !== "entries") throw new Error(`${at}: invalid break "${value}" (expected "entries": an item breaks between its list's entries)`);
-            region.breakEntries = true;
+            once(region.breakEntries ?? region.breakLines);
+            if (value !== "entries" && value !== "lines") throw new Error(`${at}: invalid break "${value}" (expected "entries": an item breaks between its list's entries, or "lines": its running text between its lines too)`);
+            if (value === "entries") region.breakEntries = true;
+            else region.breakLines = true;
             break;
           }
           case "balance": {
@@ -4923,7 +4924,7 @@ function parseCompositionFile(content, fileName) {
       }
       if (r.columns && !r.repeat) throw new Error(`${at}: region "${r.id}" has columns, what flows down them are the items of a "repeat:"`);
       if (r.balanceColumns && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
-      if (r.breakEntries && !r.columns) throw new Error(`${at}: region "${r.id}": "break:" is how its items break between its columns, it has none`);
+      if ((r.breakEntries || r.breakLines) && !r.columns) throw new Error(`${at}: region "${r.id}": "break:" is how its items break between its columns, it has none`);
       if (r.columns && (r.fields === "content" || r.fields === "line")) throw new Error(`${at}: region "${r.id}": its items flow down its columns and fill its fields ("fields: rest" or "A-B")`);
       if (r.columns && (r.group || r.stack || r.baseline || r.fit || r.box || r.photo)) throw new Error(`${at}: region "${r.id}": its items flow down its columns, it groups nothing (no group, stack, baseline, fit, box or photo)`);
       for (const pl of r.columns ? r.places : []) {

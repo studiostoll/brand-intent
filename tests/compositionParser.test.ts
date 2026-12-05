@@ -286,7 +286,11 @@ test('regions mode: items flowing down a region\'s columns, a rule above each', 
   assertThrows(() => two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  group: qr\n  stack: neighbour\n'), /groups nothing/, 'no group');
   assertThrows(() => two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  rule: 0.8mm\n'), /invalid rule/, 'rule needs its space');
   assertEq(two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  break: entries\n').regions?.[1].breakEntries, true, 'break between entries');
-  assertThrows(() => two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  break: lines\n'), /invalid break/, 'break: entries only');
+  const lines = two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  break: lines\n').regions?.[1];
+  assertEq([lines?.breakLines, lines?.breakEntries], [true, undefined], 'break between lines');
+  assertThrows(() => two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  break: words\n'), /invalid break/, 'entries or lines');
+  assertThrows(() => two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  break: entries\n  break: lines\n'), /twice/, 'one break');
+  assertThrows(() => two('  fields: rest\n  break: lines\n'), /it has none/, 'lines need columns');
   assertThrows(() => two('  fields: rest\n  break: entries\n'), /it has none/, 'break needs columns');
   assertEq(two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  balance: columns\n').regions?.[1].balanceColumns, true, 'balanced columns');
   assertThrows(() => two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  balance: rows\n'), /invalid balance/, 'balance: columns only');
