@@ -177,6 +177,9 @@ export interface ParsedStoryPage {
   /** `continues: true`: the page takes the items that didn't fit on the page before it, in that page's purpose and
    *  composition. It lists no items of its own. */
   continues?: true;
+  /** `spread: true`: the page lies across two pages of the format, side by side. Its composition counts twice the
+   *  format's columns, each half between its own margins. Only on the two middle pages of the story. */
+  spread?: true;
   /** Fixed slot texts, may contain `{variable}`s. A slot the page doesn't name is open. */
   texts: Partial<Record<SlotId, string>>;
 }
@@ -413,7 +416,7 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
     if (currentPage) {
       if (indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent in page (page keys use 2 spaces)`);
       if (/^when\s*:/.test(line)) throw new Error(`${fileName}:${lineNum}: when: is not a page key: a page about an occasion names its work with "work:" (an event is a work since v0.44); a window or season goes on the story`);
-      const read = readKey(line, lineNum, currentPage, ['purpose', 'composition', 'illustration', 'photo', 'video', 'placeholder', 'theme', 'background', 'person', 'group', 'work', 'repeat', 'continues'], true);
+      const read = readKey(line, lineNum, currentPage, ['purpose', 'composition', 'illustration', 'photo', 'video', 'placeholder', 'theme', 'background', 'person', 'group', 'work', 'repeat', 'continues', 'spread'], true);
       if (read && 'multi' in read) { multiKey = read.multi; multiIndent = 4; }
       else if (read?.key === 'purpose') currentPage.purpose = read.value;
       else if (read?.key === 'person' || read?.key === 'group' || read?.key === 'work') {
@@ -447,6 +450,10 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
       else if (read?.key === 'continues') {
         if (read.value !== 'true' && read.value !== 'false') throw new Error(`${fileName}:${lineNum}: invalid continues "${read.value}" (expected true or false)`);
         if (read.value === 'true') currentPage.continues = true;
+      }
+      else if (read?.key === 'spread') {
+        if (read.value !== 'true' && read.value !== 'false') throw new Error(`${fileName}:${lineNum}: invalid spread "${read.value}" (expected true or false)`);
+        if (read.value === 'true') currentPage.spread = true;
       }
       else if (read?.key === 'repeat') {
         const m = /^(\d+)\s*-\s*(\d+)$/.exec(read.value);
@@ -538,6 +545,13 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
     if (p.composition && p.composition !== before.composition) throw new Error(`${fileName}:${p.line}: the page continues page ${i} in composition "${before.composition ?? '(the purpose\'s)'}", not "${p.composition}"`);
     p.purpose = before.purpose;
     if (before.composition) p.composition = before.composition;
+  }
+  // A spread's composition counts twice the columns of a page: no items flow between it and a page, and it is no
+  // copy of a page list (checkStory says where it may lie)
+  for (const [i, p] of pages.entries()) {
+    if (!p.spread) continue;
+    if (p.repeat) throw new Error(`${fileName}:${p.line}: a page list's page is no spread ("spread: true" lies once, in the middle of the story)`);
+    if (p.continues || pages[i + 1]?.continues) throw new Error(`${fileName}:${p.line}: a spread neither continues a page nor is continued (its composition counts the columns of two pages)`);
   }
   for (const p of pages) {
     if (!p.purpose) throw new Error(`${fileName}:${p.line}: page without "purpose:"`);
@@ -756,19 +770,39 @@ function longestText(text: string, { place, time, person, group, work, byNames }
 }
 
 /** How many format pages one page of a story is. */
-const formatPagesOf = (_page: ParsedStoryPage): number => 1;
+const formatPagesOf = (page: ParsedStoryPage): number => page.spread ? 2 : 1;
 
-/** The page counts a story starts with, each with where it comes from: as written; with a page list, as each example
- *  fills it, or with MIN copies where there is no example. */
-function startingPageCounts(story: ParsedStory): [string, number][] {
-  const total = (copies: number) => story.pages.reduce((n, page) => n + formatPagesOf(page) * (page.repeat ? copies : 1), 0);
+/** The pages a story starts with, each list with where it comes from: as written; with a page list, as each example
+ *  fills it, or with MIN copies where there is no example. A page is its 1-based number in the file. */
+function startingPages(story: ParsedStory): [string, [number, ParsedStoryPage][]][] {
+  const pages = (copies: number) => story.pages.flatMap((page, i) => Array.from({ length: page.repeat ? copies : 1 }, (): [number, ParsedStoryPage] => [i + 1, page]));
   const at = story.pages.findIndex(page => page.repeat);
-  if (at < 0) return [['', total(1)]];
+  if (at < 0) return [['', pages(1)]];
   const { min, max } = story.pages[at].repeat!;
-  if (!story.examples.length) return [['', total(min)]];
+  if (!story.examples.length) return [['', pages(min)]];
   return story.examples.map((ex, i) => {
     const filled = ex.pages.filter(p => p.page === at + 1).length;
-    return [`example ${i + 1}: `, total(Math.min(max, Math.max(min, filled || min)))];
+    return [`example ${i + 1}: `, pages(Math.min(max, Math.max(min, filled || min)))];
+  });
+}
+
+const formatPageCount = (pages: [number, ParsedStoryPage][]): number => pages.reduce((n, [, page]) => n + formatPagesOf(page), 0);
+
+/** A spread lies on the two middle pages of the story, counted in pages of the format: of N pages, N/2 and N/2 + 1,
+ *  which face each other only where N is a multiple of 4. */
+function spreadProblems(story: ParsedStory): string[] {
+  return startingPages(story).flatMap(([where, pages]) => {
+    const count = formatPageCount(pages);
+    let first = 1;
+    return pages.flatMap(([n, page]) => {
+      const at = first;
+      first += formatPagesOf(page);
+      if (!page.spread || (count % 4 === 0 && at === count / 2)) return [];
+      const here = `${where}page ${n}: spread: true lies on the two middle pages`;
+      return count % 4 !== 0
+        ? [`${here}, which face each other only where the story's page count is a multiple of 4; it has ${count}`]
+        : [`${here}: of ${count} pages, ${count / 2} and ${count / 2 + 1}; this one lies on ${at} and ${at + 1}`];
+    });
   });
 }
 
@@ -793,10 +827,12 @@ export function checkStory(
   const say = (msg: string) => problems.push(`${fileName}: ${msg}`);
   if (!brand.formats.includes(story.format)) say(`format "${story.format}" does not exist`);
   const allowed = brand.formatPages?.find(f => f.id === story.format)?.pages;
-  if (allowed) for (const [where, count] of startingPageCounts(story)) {
+  if (allowed) for (const [where, pages] of startingPages(story)) {
+    const count = formatPageCount(pages);
     const wrong = count < allowed.min || count > allowed.max || count % allowed.step !== 0;
     if (wrong) say(`${where}${count} page${count === 1 ? '' : 's'}, format "${story.format}" takes ${allowed.min} to ${allowed.max}${allowed.step > 1 ? `, in multiples of ${allowed.step}` : ''}`);
   }
+  for (const problem of spreadProblems(story)) say(problem);
   const place = brand.places ? storyPlace(story, brand.places) : undefined;
   if (brand.places && story.place && !place) say(`place "${story.place}" does not exist`);
 

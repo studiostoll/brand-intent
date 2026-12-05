@@ -667,5 +667,45 @@ test('a page list counts as each example fills it, MIN copies without one', () =
   assertEq(checkStory(filled, PAPER, 's.story'), ['s.story: example 1: 5 pages, format "paper" takes 4 to 12, in multiples of 4'], 'two copies');
 });
 
+console.log('\nspread: a page across two pages of the format');
+
+const PLAIN = 'page\n  purpose: notice\n  primary: Fixed\n\n';
+const SPREAD = 'page\n  purpose: notice\n  primary: Fixed\n  spread: true\n\n';
+const spreadStory = (before: number, after: number, rest = '') => parseStoryFile('id: s\nformat: paper\n' + PLAIN.repeat(before) + SPREAD + PLAIN.repeat(after) + rest, 's.story');
+
+test('spread: true is read; false and absent are none', () => {
+  assertEq(spreadStory(3, 3).pages[3].spread, true, 'parsed');
+  assertEq('spread' in spreadStory(3, 3).pages[0], false, 'absent');
+  assertEq('spread' in parse('page\n  purpose: notice\n  spread: false\n').pages[0], false, 'false');
+  assertThrows(() => parse('page\n  purpose: notice\n  spread: yes\n'), 'invalid spread "yes"');
+});
+
+test('a spread is no page list, and neither continues nor is continued', () => {
+  assertThrows(() => parse('page\n  purpose: notice\n  repeat: 1-3\n  spread: true\n'), 'is no spread');
+  assertThrows(() => parse('page\n  purpose: notice\n\npage\n  continues: true\n  spread: true\n'), 'neither continues');
+  assertThrows(() => parse('page\n  purpose: notice\n  spread: true\n\npage\n  continues: true\n'), 'neither continues');
+});
+
+test('a spread counts two pages', () => {
+  assertEq(checkStory(spreadStory(3, 3), PAPER, 's.story'), [], '7 story pages are 8');
+  assertEq(checkStory(spreadStory(2, 2), PAPER, 's.story'), [
+    's.story: 6 pages, format "paper" takes 4 to 12, in multiples of 4',
+    's.story: page 3: spread: true lies on the two middle pages, which face each other only where the story\'s page count is a multiple of 4; it has 6',
+  ], '6');
+});
+
+test('a spread anywhere but in the middle is reported', () => {
+  assertEq(checkStory(spreadStory(1, 5), PAPER, 's.story'), ['s.story: page 2: spread: true lies on the two middle pages: of 8 pages, 4 and 5; this one lies on 2 and 3'], 'early');
+  assertEq(checkStory(spreadStory(1, 1), PAPER, 's.story'), [], 'the middle of four pages');
+  const two = parseStoryFile('id: s\nformat: paper\n' + PLAIN.repeat(1) + SPREAD + SPREAD + PLAIN.repeat(1), 's.story');
+  assertEq(checkStory(two, { ...PAPER, formatPages: [{ id: 'paper' }] }, 's.story').length, 2, 'two spreads: neither is the middle');
+});
+
+test('with a page list the middle is checked for each count it starts with', () => {
+  const list = 'page\n  purpose: notice\n  repeat: 1-5\n\n';
+  const story = parseStoryFile('id: s\nformat: paper\n' + list + SPREAD + PLAIN + 'example\n  page 1\n    primary: One\n\nexample\n  page 1\n    primary: One\n  page 1\n    primary: Two\n  page 1\n    primary: Three\n', 's.story');
+  assertEq(checkStory(story, { ...PAPER, formatPages: [{ id: 'paper' }] }, 's.story'), ['s.story: example 2: page 2: spread: true lies on the two middle pages, which face each other only where the story\'s page count is a multiple of 4; it has 6'], 'only the longer one');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

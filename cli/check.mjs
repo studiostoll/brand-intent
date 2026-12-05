@@ -5638,7 +5638,7 @@ function parseStoryFile(content, fileName) {
     if (currentPage) {
       if (indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent in page (page keys use 2 spaces)`);
       if (/^when\s*:/.test(line)) throw new Error(`${fileName}:${lineNum}: when: is not a page key: a page about an occasion names its work with "work:" (an event is a work since v0.44); a window or season goes on the story`);
-      const read = readKey(line, lineNum, currentPage, ["purpose", "composition", "illustration", "photo", "video", "placeholder", "theme", "background", "person", "group", "work", "repeat", "continues"], true);
+      const read = readKey(line, lineNum, currentPage, ["purpose", "composition", "illustration", "photo", "video", "placeholder", "theme", "background", "person", "group", "work", "repeat", "continues", "spread"], true);
       if (read && "multi" in read) {
         multiKey = read.multi;
         multiIndent = 4;
@@ -5669,6 +5669,9 @@ function parseStoryFile(content, fileName) {
       } else if (read?.key === "continues") {
         if (read.value !== "true" && read.value !== "false") throw new Error(`${fileName}:${lineNum}: invalid continues "${read.value}" (expected true or false)`);
         if (read.value === "true") currentPage.continues = true;
+      } else if (read?.key === "spread") {
+        if (read.value !== "true" && read.value !== "false") throw new Error(`${fileName}:${lineNum}: invalid spread "${read.value}" (expected true or false)`);
+        if (read.value === "true") currentPage.spread = true;
       } else if (read?.key === "repeat") {
         const m = /^(\d+)\s*-\s*(\d+)$/.exec(read.value);
         const min = m ? parseInt(m[1], 10) : 0;
@@ -5755,6 +5758,11 @@ function parseStoryFile(content, fileName) {
     if (p.composition && p.composition !== before.composition) throw new Error(`${fileName}:${p.line}: the page continues page ${i} in composition "${before.composition ?? "(the purpose's)"}", not "${p.composition}"`);
     p.purpose = before.purpose;
     if (before.composition) p.composition = before.composition;
+  }
+  for (const [i, p] of pages.entries()) {
+    if (!p.spread) continue;
+    if (p.repeat) throw new Error(`${fileName}:${p.line}: a page list's page is no spread ("spread: true" lies once, in the middle of the story)`);
+    if (p.continues || pages[i + 1]?.continues) throw new Error(`${fileName}:${p.line}: a spread neither continues a page nor is continued (its composition counts the columns of two pages)`);
   }
   for (const p of pages) {
     if (!p.purpose) throw new Error(`${fileName}:${p.line}: page without "purpose:"`);
@@ -5921,16 +5929,30 @@ function longestText(text, { place, time, person, group, work, byNames }, perLin
     return "x".repeat((isShort(v) ? variable?.shortMaxLength : variable?.maxLength) ?? 0);
   });
 }
-var formatPagesOf = (_page) => 1;
-function startingPageCounts(story) {
-  const total = (copies) => story.pages.reduce((n, page) => n + formatPagesOf(page) * (page.repeat ? copies : 1), 0);
+var formatPagesOf = (page) => page.spread ? 2 : 1;
+function startingPages(story) {
+  const pages = (copies) => story.pages.flatMap((page, i) => Array.from({ length: page.repeat ? copies : 1 }, () => [i + 1, page]));
   const at = story.pages.findIndex((page) => page.repeat);
-  if (at < 0) return [["", total(1)]];
+  if (at < 0) return [["", pages(1)]];
   const { min, max } = story.pages[at].repeat;
-  if (!story.examples.length) return [["", total(min)]];
+  if (!story.examples.length) return [["", pages(min)]];
   return story.examples.map((ex, i) => {
     const filled = ex.pages.filter((p) => p.page === at + 1).length;
-    return [`example ${i + 1}: `, total(Math.min(max, Math.max(min, filled || min)))];
+    return [`example ${i + 1}: `, pages(Math.min(max, Math.max(min, filled || min)))];
+  });
+}
+var formatPageCount = (pages) => pages.reduce((n, [, page]) => n + formatPagesOf(page), 0);
+function spreadProblems(story) {
+  return startingPages(story).flatMap(([where, pages]) => {
+    const count = formatPageCount(pages);
+    let first = 1;
+    return pages.flatMap(([n, page]) => {
+      const at = first;
+      first += formatPagesOf(page);
+      if (!page.spread || count % 4 === 0 && at === count / 2) return [];
+      const here = `${where}page ${n}: spread: true lies on the two middle pages`;
+      return count % 4 !== 0 ? [`${here}, which face each other only where the story's page count is a multiple of 4; it has ${count}`] : [`${here}: of ${count} pages, ${count / 2} and ${count / 2 + 1}; this one lies on ${at} and ${at + 1}`];
+    });
   });
 }
 function checkStory(story, brand, fileName) {
@@ -5938,10 +5960,12 @@ function checkStory(story, brand, fileName) {
   const say = (msg) => problems.push(`${fileName}: ${msg}`);
   if (!brand.formats.includes(story.format)) say(`format "${story.format}" does not exist`);
   const allowed = brand.formatPages?.find((f) => f.id === story.format)?.pages;
-  if (allowed) for (const [where, count] of startingPageCounts(story)) {
+  if (allowed) for (const [where, pages] of startingPages(story)) {
+    const count = formatPageCount(pages);
     const wrong = count < allowed.min || count > allowed.max || count % allowed.step !== 0;
     if (wrong) say(`${where}${count} page${count === 1 ? "" : "s"}, format "${story.format}" takes ${allowed.min} to ${allowed.max}${allowed.step > 1 ? `, in multiples of ${allowed.step}` : ""}`);
   }
+  for (const problem of spreadProblems(story)) say(problem);
   const place = brand.places ? storyPlace(story, brand.places) : void 0;
   if (brand.places && story.place && !place) say(`place "${story.place}" does not exist`);
   const { time, people, groups, works } = brand;
@@ -6243,10 +6267,13 @@ function checkFiles(files) {
       for (const page of story.pages) {
         const purpose = purposes.find((p) => p.id === page.purpose);
         if (!purpose) continue;
-        for (const cid of page.composition ? [page.composition] : purpose.preferredCompositions) {
+        const candidates = page.composition ? [page.composition] : purpose.preferredCompositions;
+        if (page.spread && !candidates.some((cid) => compositions.find((c) => c.id === cid)?.mode === "regions")) error(file, `spread: true needs a composition in regions, purpose "${purpose.id}" ${page.composition ? `takes "${page.composition}" here` : "names none"}`);
+        for (const cid of candidates) {
           const composition = compositions.find((c) => c.id === cid);
-          if (!composition || composition.mode !== "regions" || !composition.regions || seen.has(cid)) continue;
-          seen.add(cid);
+          const as = page.spread ? `${cid}|spread` : cid;
+          if (!composition || composition.mode !== "regions" || !composition.regions || seen.has(as)) continue;
+          seen.add(as);
           const told = /* @__PURE__ */ new Set();
           const say = (m) => {
             if (!told.has(m)) {
@@ -6258,7 +6285,8 @@ function checkFiles(files) {
           if (format.widthMm === void 0 || format.heightMm === void 0) say(`regions mode needs a format with a size in mm, "${format.id}" has none`);
           if (print?.unit === void 0) say('regions mode needs a print block with "x:" in the .brand');
           const rows = format.grid?.rows;
-          const cols = format.grid?.cols;
+          const half = format.grid?.cols;
+          const cols = half !== void 0 && page.spread ? 2 * half : half;
           if (!format.grid) say(`regions mode needs a "grid: R C" in format "${format.id}"`);
           const slotIds = new Set(purpose.slots.map((s) => s.id));
           const slot = (id, where, r) => {
@@ -6285,6 +6313,7 @@ function checkFiles(files) {
             if (r.photo && cols !== void 0) {
               for (const pl of r.places) if (pl.cols[1] >= r.photo[0] && pl.cols[0] <= r.photo[1]) say(`${where}: place "${pl.slot}" columns ${pl.cols[0]}-${pl.cols[1]} lie on the photo's ${r.photo[0]}-${r.photo[1]}`);
             }
+            if (r.box && page.spread && half !== void 0 && r.box.cols[0] <= half && r.box.cols[1] > half) say(`${where}: box columns ${r.box.cols[0]}-${r.box.cols[1]} lie across the fold, a box stands on one page of a spread`);
             if (r.box && cols !== void 0 && r.box.cols[1] > cols) say(`${where}: box columns ${r.box.cols[0]}-${r.box.cols[1]} are outside the format's ${cols} columns`);
             const feet = new Set(r.columns ? r.places.map((pl) => pl.slot) : []);
             const own = (id) => slot(id, where, feet.has(id) ? {} : r);

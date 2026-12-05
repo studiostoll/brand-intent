@@ -202,17 +202,22 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
       for (const page of story.pages) {
         const purpose = purposes.find(p => p.id === page.purpose);
         if (!purpose) continue;
-        for (const cid of page.composition ? [page.composition] : purpose.preferredCompositions) {
+        const candidates = page.composition ? [page.composition] : purpose.preferredCompositions;
+        if (page.spread && !candidates.some(cid => compositions.find(c => c.id === cid)?.mode === 'regions')) error(file, `spread: true needs a composition in regions, purpose "${purpose.id}" ${page.composition ? `takes "${page.composition}" here` : 'names none'}`);
+        for (const cid of candidates) {
           const composition = compositions.find(c => c.id === cid);
-          if (!composition || composition.mode !== 'regions' || !composition.regions || seen.has(cid)) continue;
-          seen.add(cid);
+          const as = page.spread ? `${cid}|spread` : cid;
+          if (!composition || composition.mode !== 'regions' || !composition.regions || seen.has(as)) continue;
+          seen.add(as);
           const told = new Set<string>();
           const say = (m: string) => { if (!told.has(m)) { told.add(m); error(file, `composition "${cid}": ${m}`); } };
           const print = brand.print;
           if (format.widthMm === undefined || format.heightMm === undefined) say(`regions mode needs a format with a size in mm, "${format.id}" has none`);
           if (print?.unit === undefined) say('regions mode needs a print block with "x:" in the .brand');
           const rows = format.grid?.rows;
-          const cols = format.grid?.cols;
+          // A spread counts the columns of two pages
+          const half = format.grid?.cols;
+          const cols = half !== undefined && page.spread ? 2 * half : half;
           if (!format.grid) say(`regions mode needs a "grid: R C" in format "${format.id}"`);
           const slotIds = new Set<string>(purpose.slots.map(s => s.id));
           // A repeated region holds its item's slots, every other region the rest
@@ -236,6 +241,7 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
             }
             if (r.photo && cols !== undefined && r.photo[0] !== 1 && r.photo[1] !== cols) say(`${where}: photo columns ${r.photo[0]}-${r.photo[1]} stand on neither side of the format's ${cols} columns`);
             if (r.photo && cols !== undefined) for (const pl of r.places) if (pl.cols[1] >= r.photo[0] && pl.cols[0] <= r.photo[1]) say(`${where}: place "${pl.slot}" columns ${pl.cols[0]}-${pl.cols[1]} lie on the photo's ${r.photo[0]}-${r.photo[1]}`);
+            if (r.box && page.spread && half !== undefined && r.box.cols[0] <= half && r.box.cols[1] > half) say(`${where}: box columns ${r.box.cols[0]}-${r.box.cols[1]} lie across the fold, a box stands on one page of a spread`);
             if (r.box && cols !== undefined && r.box.cols[1] > cols) say(`${where}: box columns ${r.box.cols[0]}-${r.box.cols[1]} are outside the format's ${cols} columns`);
             // A slot placed at the foot of a region's columns is the page's, not an item's
             const feet = new Set(r.columns ? r.places.map(pl => pl.slot) : []);

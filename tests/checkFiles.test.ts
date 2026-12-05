@@ -159,6 +159,18 @@ test('use: the slots name roles of that kind, not styles', () => {
     assertEq(added(f => { regionsBase(f); f.formats.find(x => x.id === f.stories[0].format)!.grid = { rows: 4, cols: 3 }; }).some(m => m.includes('columns 2-4 are outside the format\'s 3 columns')), true, 'columns');
   });
 
+  test('regions: a spread counts the columns of two pages, a box stands on one of them', () => {
+    const spread = (cols: string, box = '') => (f: BrandFiles) => {
+      const [a, b] = purpose(f).slots.map(sl => sl.id);
+      regionsBase(f, `id: printed\nimage: none\n\nregion all\n  fields: 1-4\n${box}  place: ${a} top ${cols}\n  place: ${b} bottom 1-4\n  group: ${a}\n  stack: field 1\n`);
+      for (const page of f.stories[0].pages) page.spread = true;
+    };
+    const own = (m: string[]) => m.filter(x => x.includes('composition "printed"'));
+    assertEq(own(added(spread('5-8'))), [], 'columns 5-8 of 2 x 4');
+    assertEq(own(added(spread('7-9'))).some(m => m.includes('columns 7-9 are outside the format\'s 8 columns')), true, 'past the second page');
+    assertEq(own(added(spread('5-8', '  box: 3-6 0.5mm 0.5x\n'))).some(m => m.includes('lie across the fold')), true, 'box');
+  });
+
   test('regions: by content, the rest keeps enough fields for its stack', () => {
     const relative = (t: string) => t.replace('fields: 1-2', 'fields: rest').replace('fields: 3-4', 'fields: content');
     const text = (f: BrandFiles) => { const [a, b] = purpose(f).slots.map(sl => sl.id); return `id: printed\nimage: none\n\nregion head\n  fields: 1-2\n  logo: top left\n  place: ${a} top 1-3\n  group: ${a}\n  stack: field 3\n\nregion foot\n  fields: 3-4\n  place: ${b} bottom right 2-4\n  group: ${b}\n  stack: neighbour 1.5x\n  size: ${b} 4x\n`; };

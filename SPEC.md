@@ -1732,7 +1732,7 @@ cta        row 6  cols 3--4  right bottom
 
 ### Regions Mode
 
-A printed piece: regions on the format's grid. The format's `grid: R C` gives R fields (equal heights) and C columns; the brand's `print` block gives the margin, the gutter (between fields and between columns) and the unit x. The format must be in mm and the brand must name `x:`.
+A printed piece: regions on the format's grid. The format's `grid: R C` gives R fields (equal heights) and C columns; the brand's `print` block gives the margin, the gutter (between fields and between columns) and the unit x. The format must be in mm and the brand must name `x:`. On a [spread](#spreads) the composition counts 2 × C columns across two pages of the format, each between its own margins.
 
 ```
 id: direction-sign
@@ -2042,6 +2042,7 @@ A story is an ordered set of pages, posted or shared together: a carousel, a seq
 | `work:` | string | No | [Work](#work-work) id this page is about, instead of the story's. One page names one work; the breads of the week are a page list with one work per copy |
 | `repeat:` | `MIN-MAX` | No | The page is a [page list](#page-lists): between MIN and MAX copies of it in a row, e.g. `2-6`. 1 ≤ MIN ≤ MAX. At most one page per story |
 | `continues:` | bool | No | `true`: the page takes the items that didn't fit on the page before it (a region with [`columns:`](#items-down-columns)), in that page's purpose and composition. It may leave out `purpose:` and `composition:`; if it names them, they are those of the page before. Its example lists no items, its other slots are its own (a back page's title). Not on the first page, nor on or after a page list |
+| `spread:` | bool | No | `true`: the page is a [spread](#spreads), across two pages of the format. Only on the two middle pages of the story. Not with `repeat:` or `continues:`, nor before a page that continues it |
 | `SLOTID:` | string | No | Fixed text for a slot the purpose declares. A bare `SLOTID:` takes the following 4-space lines, as in purpose examples: an empty line between two of them is a paragraph break |
 
 Every slot of the purpose is one of three kinds on a page:
@@ -2054,7 +2055,24 @@ Every slot of the purpose is one of three kinds on a page:
 
 A slot with `value:` in the purpose is fixed there and is never named on a page.
 
-Where the story's format has [`pages:`](#layer-3-format-format), the pages the story starts with are a count it allows: its pages as written and, with a [page list](#page-lists), as many copies as each example fills (MIN copies without an example). `checkStory` reports another count.
+Where the story's format has [`pages:`](#layer-3-format-format), the pages the story starts with are a count it allows: its pages as written and, with a [page list](#page-lists), as many copies as each example fills (MIN copies without an example). `checkStory` reports another count. A [spread](#spreads) counts two pages.
+
+### Spreads
+
+A page with `spread: true` lies across two pages of the format, side by side: one page of the story, two pages of the document.
+
+```
+page
+  purpose: range
+  composition: range-spread
+  spread: true
+```
+
+It is laid out as one: its composition, in [regions](#regions-mode), counts twice the format's columns, 24 on a grid of 12, with columns 1–12 on the left page and 13–24 on the right. Each half stands between the page's own margins, so the two inner margins lie side by side at the fold and a column on either side is where it is on a single page; x, type and every measure are the single page's. The fields run across both. A span that reaches from one half into the other takes the two inner margins with it: `photo: 1-24` runs from the left page's outer margin to the right one's, over the fold. A `box:` stands on one of the two pages.
+
+Where the document goes out as pages (print, one PDF in reading order), a spread is two of them, left then right, each cut at its own trim: what lies across the fold ends at the one page's trim and goes on at the other's. With a bleed, each page's bleed beyond the fold shows what lies there; with `bleed: 0` there is none.
+
+A spread lies on the two middle pages of the story, counted in pages of the format: of N pages, pages N/2 and N/2 + 1, which face each other on one sheet only where N is a multiple of 4. So a story has at most one, and pages added or removed move the middle: of 8 pages the spread is pages 4 and 5, the story's fourth page, with three before it and three after. With a [page list](#page-lists) this holds for every count the story starts with. `checkStory` reports a spread anywhere else.
 
 ### Page lists
 
