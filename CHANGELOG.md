@@ -2,6 +2,11 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.73 · 5 Dec 2026
+
+- **Composition.** An anchored flow takes `width: N/M [left|center|right]`, its share of the safe area's width, and `on FORMAT: width N/M [SIDE]` for one format; a format has one distance and one width per flow.
+- **Composition.** `flow: width N/M` takes a side, `left`, `center` or `right`, where the column stands; without it, on the side the first slot's text is aligned to. The items keep their own alignment.
+
 ## v0.72 · 3 Dec 2026
 
 - **Brand.** `trim:` in a `typography` style also takes `side` and `cap side`: with `side` a left-aligned line stands with the ink of its first glyph on the edge, a right-aligned one with the ink of its last, measured per line; a centred line stays.
