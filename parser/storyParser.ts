@@ -857,14 +857,14 @@ export function storyContents(story: Pick<ParsedStory, 'pages' | 'examples'>, sl
 
 /** A text of the story's page at `index` with the document's variables answered: `{folio}` the page's number
  *  (`folio`: another, e.g. the right page of a spread), `{story NAME}` the story's line, `{contents SLOT}` a line per
- *  page that writes SLOT, "**N** title". Every other variable stays; one the story can't answer too (`checkStory`). */
+ *  page that writes SLOT: its number in strong, an en space, its title. Every other variable stays; one the story can't answer too (`checkStory`). */
 export function resolveDocumentVariables(text: string, story: Pick<ParsedStory, 'pages' | 'examples' | 'values'>, index: number, opts: { folio?: number; example?: number } = {}): string {
   return text.replace(VARIABLE, (all, name: string) => {
     if (name === 'folio') return String(opts.folio ?? storyFolios(story)[index]);
     if (name.startsWith('story ')) return story.values?.[name.slice(6)] ?? all;
     if (name.startsWith('contents ')) {
       const entries = storyContents(story, name.slice(9), index, opts.example);
-      return entries.length ? entries.map(e => `**${e.page}** ${e.title}`).join('\n') : all;
+      return entries.length ? entries.map(e => `**${e.page}**\u2002${e.title}`).join('\n') : all;
     }
     return all;
   });

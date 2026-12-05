@@ -6458,7 +6458,7 @@ function resolveDocumentVariables(text, story, index, opts = {}) {
     if (name.startsWith("story ")) return story.values?.[name.slice(6)] ?? all;
     if (name.startsWith("contents ")) {
       const entries = storyContents(story, name.slice(9), index, opts.example);
-      return entries.length ? entries.map((e) => `**${e.page}** ${e.title}`).join("\n") : all;
+      return entries.length ? entries.map((e) => `**${e.page}**\u2002${e.title}`).join("\n") : all;
     }
     return all;
   });

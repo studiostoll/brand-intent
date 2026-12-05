@@ -764,7 +764,7 @@ test('document: page numbers count a spread two, pages face in pairs', () => {
 
 test('document: folio, story lines and a contents list from the pages', () => {
   assertEq(PAPER_STORY.values, { issue: 'Issue 3' });
-  assertEq(resolveDocumentVariables(PAPER_STORY.pages[0].texts.primary!, PAPER_STORY, 0), '**2** Where it began\n**3** The range\n**5** Come by');
+  assertEq(resolveDocumentVariables(PAPER_STORY.pages[0].texts.primary!, PAPER_STORY, 0), '**2**\u2002Where it began\n**3**\u2002The range\n**5**\u2002Come by');
   assertEq(resolveDocumentVariables(PAPER_STORY.pages[2].texts.primary!, PAPER_STORY, 2), 'Issue 3, page 3');
   assertEq(resolveDocumentVariables('{folio} {date}', PAPER_STORY, 2, { folio: 4 }), '4 {date}');
 });
