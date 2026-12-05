@@ -36,6 +36,23 @@ function assertThrows(fn: () => unknown, match: string) {
   throw new Error(`expected error containing "${match}", nothing thrown`);
 }
 
+const printed = (extra: string, category = 'print') => parseFormatFile(`id: sheet\nlabel: Sheet\nsublabel: Print\ncategory: ${category}\n\nsize: 200mm 300mm\ngrid: 10 6\n${extra}`, 'sheet.format');
+
+test('a line grid: fields and margin counted in lines', () => {
+  const b = printed('baseline: 12pt\nfields: 5l 2l\n').baseline!;
+  assertEq([Math.round(b.lineMm * 1000) / 1000, b.field, b.gap, Math.round(b.marginMm * 100) / 100], [4.233, 5, 2, 6.07], 'baseline');
+  assertEq(printed('').baseline, undefined, 'none');
+});
+
+test('a line grid: errors', () => {
+  assertThrows(() => printed('baseline: 12pt\n'), 'needs both');
+  assertThrows(() => printed('fields: 5l 2l\n'), 'needs both');
+  assertThrows(() => printed('baseline: 12\nfields: 5l 2l\n'), 'in pt or mm');
+  assertThrows(() => printed('baseline: 12pt\nfields: 5 2\n'), 'in lines');
+  assertThrows(() => printed('baseline: 12pt\nfields: 8l 2l\n'), 'more than the page');
+  assertThrows(() => printed('baseline: 12pt\nfields: 5l 2l\n', 'instagram'), 'for a print format');
+});
+
 const format = (category: string) =>
   `id: 1.91:1\nlabel: 1.91:1\nsublabel: Feed Landscape\ncategory: ${category}\n\nsize: 1200 630\ngrid: 3 6\n`;
 

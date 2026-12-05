@@ -33,6 +33,9 @@ export interface ParsedFormat {
   /** Print only (`pages: 4-64 by 4`): how many pages a document in this format may have: `min` to `max`, a multiple
    *  of `step` (1 without `by`). Absent: any number. */
   pages?: FormatPages;
+  /** Print only (`baseline: 12pt` with `fields: 5l 2l`): the line grid the page stands on. Text baselines, fields and
+   *  the margin are counted in its lines. */
+  baseline?: FormatBaseline;
   // Optional grid override — absent means auto portrait/landscape selection
   grid?: { rows: number; cols: number };
   // Zones — always stored in px (mm values converted during parse)
@@ -45,6 +48,9 @@ export interface ParsedFormat {
 }
 
 export interface FormatPages { min: number; max: number; step: number }
+/** A line grid: the line's height in mm, a field's height and the distance between two fields in lines, and the
+ *  margin the fields leave, the same on all four sides, in mm. */
+export interface FormatBaseline { lineMm: number; field: number; gap: number; marginMm: number }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -114,6 +120,8 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
   let pages: FormatPages | undefined;
   let pagesLine = 0;
   let grid: ParsedFormat['grid'] | undefined;
+  let ruled: { mm: number; at: number } | undefined;
+  let fieldLines: { field: number; gap: number; at: number } | undefined;
   let danger: ZoneInsets = ZONE_NONE;
   let gridCrop: ZoneInsets | null = null;
   let comfortRaw: number | undefined;   // px for screen, mm for print/signage
@@ -217,6 +225,20 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
         break;
       }
 
+      case 'baseline': {
+        const m = value.match(/^(\d+(?:\.\d+)?)(pt|mm)$/);
+        if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${lineNum}: baseline is the height of a line in pt or mm (e.g. "12pt"), got "${value}"`);
+        ruled = { mm: m[2] === 'pt' ? parseFloat(m[1]) * 25.4 / 72 : parseFloat(m[1]), at: lineNum };
+        break;
+      }
+
+      case 'fields': {
+        const m = value.match(/^(\d+)l\s+(\d+)l$/);
+        if (!m || Number(m[1]) < 1) throw new Error(`${fileName}:${lineNum}: fields is a field's height and the distance between two fields in lines (e.g. "5l 2l"), got "${value}"`);
+        fieldLines = { field: Number(m[1]), gap: Number(m[2]), at: lineNum };
+        break;
+      }
+
       case 'danger': {
         const parts = value.split(/\s+/);
         danger = parseInsets(parts, fileName, lineNum, 'danger');
@@ -260,6 +282,19 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
 
   if (pages && category !== 'print') throw new Error(`${fileName}:${pagesLine}: pages is for a print format, category is ${category}`);
 
+  // ── The line grid ────────────────────────────────────────────────────────────
+  let baseline: FormatBaseline | undefined;
+  if (ruled || fieldLines) {
+    const at = (ruled ?? fieldLines)!.at;
+    if (!ruled || !fieldLines) throw new Error(`${fileName}:${at}: a line grid needs both "baseline:" and "fields:"`);
+    if (category !== 'print' || widthMm === undefined || heightMm === undefined) throw new Error(`${fileName}:${at}: a line grid is for a print format with a size in mm`);
+    if (!grid) throw new Error(`${fileName}:${at}: a line grid counts the fields of "grid:", the format names none`);
+    const lines = grid.rows * fieldLines.field + (grid.rows - 1) * fieldLines.gap;
+    const marginMm = (heightMm - lines * ruled.mm) / 2;
+    if (!(marginMm > 0)) throw new Error(`${fileName}:${at}: ${grid.rows} fields are ${lines} lines, ${(lines * ruled.mm).toFixed(1)} mm: more than the page's ${heightMm} mm`);
+    baseline = { lineMm: ruled.mm, field: fieldLines.field, gap: fieldLines.gap, marginMm };
+  }
+
   // ── Resolve px dimensions for mm-based formats ───────────────────────────────
   const effectiveDpi = dpi ?? 300;
   if (widthMm !== undefined && heightMm !== undefined) {
@@ -297,6 +332,7 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
     dpi: dpi ?? (category === 'print' || category === 'signage' ? effectiveDpi : undefined),
     bleedMm,
     pages,
+    ...(baseline ? { baseline } : {}),
     grid,
     danger, gridCrop,
     comfort, comfortMm,

@@ -159,6 +159,18 @@ test('use: the slots name roles of that kind, not styles', () => {
     assertEq(added(f => { regionsBase(f); f.formats.find(x => x.id === f.stories[0].format)!.grid = { rows: 4, cols: 3 }; }).some(m => m.includes('columns 2-4 are outside the format\'s 3 columns')), true, 'columns');
   });
 
+  test('regions: distances in lines need a line grid and one of the brand\'s print lines', () => {
+    const lined = (grid: boolean, gap: string) => (f: BrandFiles) => {
+      const [a, b] = purpose(f).slots.map(sl => sl.id);
+      regionsBase(f, `id: printed\nimage: none\n\nregion head\n  fields: 1-4\n  logo: top left\n  rule: 0.5mm ${gap}\n  place: ${a} top 1-4\n  place: ${b} bottom 1-4\n`);
+      f.brand!.print = { ...f.brand!.print!, lines: [1, 2] };
+      if (grid) f.formats = f.formats.map(x => ({ ...x, baseline: { lineMm: 4, field: 5, gap: 2, marginMm: 10 } }));
+    };
+    assertEq((added(lined(false, '1l'))).some(m => m.includes('has no line grid')), true, 'no grid');
+    assertEq((added(lined(true, '3l'))).some(m => m.includes('rule space 3l is not one of')), true, 'not a print line');
+    assertEq((added(lined(true, '2l'))), [], 'holds');
+  });
+
   test('regions: a spread counts the columns of two pages, a box stands on one of them', () => {
     const spread = (cols: string, box = '') => (f: BrandFiles) => {
       const [a, b] = purpose(f).slots.map(sl => sl.id);

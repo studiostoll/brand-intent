@@ -29,7 +29,7 @@ export interface BrandFiles {
   brand?: ParsedBrand;
   /** Without an identity, `scope.audience` is not checked. */
   identity?: Pick<ParsedIdentity, 'audiences'>;
-  formats: Pick<ParsedFormat, 'id' | 'purposes' | 'grid' | 'widthMm' | 'heightMm'>[];
+  formats: Pick<ParsedFormat, 'id' | 'purposes' | 'grid' | 'widthMm' | 'heightMm' | 'baseline'>[];
   compositions: (Pick<ParsedComposition, 'id' | 'mode' | 'sticky' | 'regions'> & Partial<Pick<ParsedComposition, 'anchoredFlows'>>)[];
   purposes: ParsedPurpose[];
   stories: ParsedStory[];
@@ -250,6 +250,12 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
               if (cols !== undefined && pl.cols[1] > cols) say(`${where}: place "${pl.slot}" columns ${pl.cols[0]}-${pl.cols[1]} are outside the format's ${cols} columns`);
               own(pl.slot);
             }
+            // Distances in lines: on a format with a line grid, one of the brand's (`print` `lines:`); 0 is the next line
+            const inLines: [string, number | undefined][] = [['stack distance', r.stack && 'neighbour' in r.stack ? r.stack.gapL : undefined],
+              ...(r.groupGaps ?? []).map(g => ['group distance', g ?? undefined] as [string, number | undefined]), ['rule space', r.rule?.spaceL], ['gap', r.gap?.within], ['gap', r.gap?.between]];
+            const counted = [...inLines.map(([, n]) => n), r.lineL, r.logoLines].some(n => n !== undefined);
+            if (counted && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
+            for (const [what, n] of inLines) if (n && format.baseline && !print?.lines?.includes(n)) say(`${where}: ${what} ${n}l is not one of the brand's print lines`);
             if (r.stack && 'neighbour' in r.stack && r.stack.gapX !== undefined && print?.unit !== undefined && !print.spacers?.includes(r.stack.gapX)) {
               say(`${where}: stack distance ${r.stack.gapX}x is not one of the brand's print spacers`);
             }

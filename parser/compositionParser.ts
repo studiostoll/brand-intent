@@ -56,6 +56,9 @@ export interface ParsedRegion {
   /** A line without fields of its own (`line: 2x`, `fields` is then `line`): its height in x. It stands on the edge
    *  of the fields next to it, those of the region above (the first region: below), and takes its height from them. */
   lineX?: number;
+  /** `line: 1l`: its height in lines of the format's line grid. It stands on the edge of its neighbour's fields,
+   *  without a gap: they end where it starts. */
+  lineL?: number;
   /** The region's slots in an outlined box (`box: 7-12 0.5mm 0.75x`): the columns it spans, its line, the space
    *  between line and text. As tall as what it holds, on the region's bottom edge. */
   box?: { cols: [number, number]; lineMm: number; padX: number };
@@ -65,7 +68,7 @@ export interface ParsedRegion {
   logo?: { v: 'top' | 'bottom'; h: 'left' | 'right' };
   places: ParsedRegionPlace[];
   group?: SlotId[];
-  stack?: { field: number } | { neighbour: true; gapX?: number };
+  stack?: { field: number } | { neighbour: true; gapX?: number; gapL?: number };
   baseline?: SlotId[];
   fit?: SlotId[];
   /** Slot → the height of its capitals in x, as a role counts. */
@@ -80,9 +83,19 @@ export interface ParsedRegion {
    *  before the next. Only in a region that repeats. A slot it places stands at the foot of the columns it covers
    *  (`place: qr bottom right 11-12`), inside one or across whole ones; those columns' items end above it. */
   columns?: [number, number][];
-  /** A line above the region's content (`rule: 0.8mm 0.5x`): its thickness and the space between it and the text
-   *  in x. In a repeated region a line above each item. */
-  rule?: { mm: number; spaceX: number };
+  /** A line above the region's content (`rule: 0.8mm 0.5x`): its thickness and the space between it and the text,
+   *  in x or in lines (`1l`, `spaceL`). In a repeated region a line above each item. */
+  rule?: { mm: number; spaceX: number; spaceL?: number };
+  /** The distances between the group's lines where the composition names them (`group: title 2l lead`): one per pair
+   *  of neighbours, `null` where the spacers rule decides. In lines. */
+  groupGaps?: (number | null)[];
+  /** With `columns:` (`gap: 1l 4l`): the distance inside an item between its slots, and between two items, in lines. */
+  gap?: { within: number; between: number };
+  /** With `columns:` (`balance: rows`): items stand in rows across the columns, each row's items starting, slot by
+   *  slot, on shared lines. */
+  balanceRows?: true;
+  /** A region's logo at a height of its own (`logo: top left 5l`): in lines. */
+  logoLines?: number;
   /** `photo: item`, with `columns:`: each item's own photo (`photo:` in its example block) stands above its slots, as
    *  wide as its column, in the photo's ratio. */
   photoItem?: true;
@@ -395,7 +408,7 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
     }
     if (region) {
       const key = line.match(/^([a-z][a-z-]*):\s*(.*)$/);
-      const REGION_KEYS = ['fields', 'line', 'box', 'photo', 'logo', 'repeat', 'columns', 'break', 'balance', 'rule', 'place', 'group', 'stack', 'baseline', 'fit', 'size'];
+      const REGION_KEYS = ['fields', 'line', 'box', 'photo', 'logo', 'repeat', 'columns', 'break', 'balance', 'gap', 'rule', 'place', 'group', 'stack', 'baseline', 'fit', 'size'];
       if (key && !['id', 'name', 'mode', 'image', 'illustration', 'grid', 'icon', 'sticky', 'flow'].includes(key[1]) && !REGION_KEYS.includes(key[1])) {
         throw new Error(`${fileName}:${lineNum}: unknown region key "${key[1]}" in region "${region.id}" (expected ${REGION_KEYS.join(', ')})`);
       }
@@ -424,6 +437,12 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
           if (!m || parseFloat(m[1]) <= 0) throw new Error(`${at}: invalid ${what} "${v}" (expected a number of x, e.g. "4x" or "1.5x")`);
           return parseFloat(m[1]);
         };
+        const linesOf = (v: string | undefined, what: string): number => {
+          const m = v?.match(/^(\d+)l$/);
+          if (!m) throw new Error(`${at}: invalid ${what} "${v ?? ''}" (expected a count of lines, e.g. "2l")`);
+          return Number(m[1]);
+        };
+        const isLines = (v: string | undefined) => /^\d+l$/.test(v ?? '');
         const once = (have: unknown) => { if (have) throw new Error(`${at}: "${key[1]}:" twice in region "${region!.id}"`); };
         switch (key[1]) {
           case 'fields': {
@@ -439,7 +458,8 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
             fieldsSet.add(region);
             if (words.length !== 1) throw new Error(`${at}: invalid line "${value}" (expected its height in x, e.g. "2x")`);
             region.fields = 'line';
-            region.lineX = xOf(words[0], 'line');
+            if (isLines(words[0])) { region.lineL = linesOf(words[0], 'line'); if (!region.lineL) throw new Error(`${at}: invalid line "${value}" (a line is a line at least)`); }
+            else region.lineX = xOf(words[0], 'line');
             break;
           }
           case 'box': {
@@ -458,9 +478,10 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
           }
           case 'logo': {
             once(region.logo);
-            if (words.length !== 2 || !['top', 'bottom'].includes(words[0]) || !['left', 'right'].includes(words[1])) {
-              throw new Error(`${at}: invalid region logo "${value}" (expected "top|bottom left|right")`);
+            if (words.length < 2 || words.length > 3 || !['top', 'bottom'].includes(words[0]) || !['left', 'right'].includes(words[1]) || (words.length === 3 && !(isLines(words[2]) && linesOf(words[2], 'logo height') > 0))) {
+              throw new Error(`${at}: invalid region logo "${value}" (expected "top|bottom left|right [Nl]")`);
             }
+            if (words[2]) region.logoLines = linesOf(words[2], 'logo height');
             if (logoRegionLine) throw new Error(`${at}: only one region may have a logo (see line ${logoRegionLine})`);
             logoRegionLine = lineNum;
             region.logo = { v: words[0] as 'top' | 'bottom', h: words[1] as 'left' | 'right' };
@@ -480,7 +501,18 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
           }
           case 'group': {
             once(region.group);
-            region.group = slotList();
+            // `group: title 2l lead`: a distance in lines between two neighbours where the composition names it
+            const ids: string[] = [], gaps: (number | null)[] = [];
+            let pending: number | null = null;
+            for (const w of words) {
+              if (!isLines(w)) { if (ids.length) gaps.push(pending); pending = null; ids.push(w); continue; }
+              if (!ids.length || pending !== null) throw new Error(`${at}: invalid group "${value}" (a distance in lines stands between two slots)`);
+              pending = linesOf(w, 'group distance');
+            }
+            if (pending !== null) throw new Error(`${at}: invalid group "${value}" (a distance in lines stands between two slots)`);
+            if (!ids.length) throw new Error(`${at}: group: needs at least one slot`);
+            region.group = ids.map(slotName);
+            if (gaps.some(g => g !== null)) region.groupGaps = gaps;
             groupLines.set(region, lineNum);
             break;
           }
@@ -492,9 +524,9 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
             } else if (words[0] === 'neighbour' && words.length === 1) {
               region.stack = { neighbour: true };
             } else if (words[0] === 'neighbour' && words.length === 2) {
-              region.stack = { neighbour: true, gapX: xOf(words[1], 'stack distance') };
+              region.stack = isLines(words[1]) ? { neighbour: true, gapL: linesOf(words[1], 'stack distance') } : { neighbour: true, gapX: xOf(words[1], 'stack distance') };
             } else {
-              throw new Error(`${at}: invalid stack "${value}" (expected "field N" or "neighbour [Nx]")`);
+              throw new Error(`${at}: invalid stack "${value}" (expected "field N" or "neighbour [Nx|Nl]")`);
             }
             break;
           }
@@ -539,16 +571,22 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
             break;
           }
           case 'balance': {
-            once(region.balanceColumns);
-            if (value !== 'columns') throw new Error(`${at}: invalid balance "${value}" (expected "columns": the columns end about level)`);
-            region.balanceColumns = true;
+            once(region.balanceColumns ?? region.balanceRows);
+            if (value !== 'columns' && value !== 'rows') throw new Error(`${at}: invalid balance "${value}" (expected "columns": the columns end about level, or "rows": the items start on shared lines across the columns)`);
+            if (value === 'rows') region.balanceRows = true; else region.balanceColumns = true;
+            break;
+          }
+          case 'gap': {
+            once(region.gap);
+            if (words.length !== 2) throw new Error(`${at}: invalid gap "${value}" (expected the distance inside an item and between two items, e.g. "1l 4l")`);
+            region.gap = { within: linesOf(words[0], 'gap'), between: linesOf(words[1], 'gap') };
             break;
           }
           case 'rule': {
             once(region.rule);
             const mm = words[0]?.match(/^(\d+(?:\.\d+)?)mm$/);
-            if (words.length !== 2 || !mm || parseFloat(mm[1]) <= 0) throw new Error(`${at}: invalid rule "${value}" (expected its thickness and the space below it, e.g. "0.8mm 0.5x")`);
-            region.rule = { mm: parseFloat(mm[1]), spaceX: xOf(words[1], 'rule space') };
+            if (words.length !== 2 || !mm || parseFloat(mm[1]) <= 0) throw new Error(`${at}: invalid rule "${value}" (expected its thickness and the space below it, e.g. "0.8mm 0.5x" or "0.5mm 1l")`);
+            region.rule = isLines(words[1]) ? { mm: parseFloat(mm[1]), spaceX: 0, spaceL: linesOf(words[1], 'rule space') } : { mm: parseFloat(mm[1]), spaceX: xOf(words[1], 'rule space') };
             break;
           }
         }
@@ -941,6 +979,9 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
       // Its items flow down its columns and fill its fields; without columns each item takes the fields it needs
       if (r.photoItem && !r.columns) throw new Error(`${at}: region "${r.id}": "photo: item" stands above an item in its column, the region needs "repeat:" and "columns:"`);
       if (r.columns && !r.repeat) throw new Error(`${at}: region "${r.id}" has columns, what flows down them are the items of a "repeat:"`);
+      if (r.balanceRows && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
+      if (r.balanceRows && (r.breakEntries || r.breakLines)) throw new Error(`${at}: region "${r.id}": "balance: rows" sets whole items in rows, it breaks none ("break:")`);
+      if (r.gap && !r.columns) throw new Error(`${at}: region "${r.id}": "gap:" is the distance between items down its columns, it has none`);
       if (r.balanceColumns && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
       if ((r.breakEntries || r.breakLines) && !r.columns) throw new Error(`${at}: region "${r.id}": "break:" is how its items break between its columns, it has none`);
       if (r.columns && (r.fields === 'content' || r.fields === 'line')) throw new Error(`${at}: region "${r.id}": its items flow down its columns and fill its fields ("fields: rest" or "A-B")`);

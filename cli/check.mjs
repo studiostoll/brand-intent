@@ -2942,7 +2942,7 @@ background ${id}
   }
   if (printDeclared) {
     const measures = { margin: "margin", gutter: "gutter", "logo-height": "logoHeight", "clear-space": "clearSpace" };
-    const known = /* @__PURE__ */ new Set(["x", "logo", "spacers", ...Object.keys(measures)]);
+    const known = /* @__PURE__ */ new Set(["x", "logo", "spacers", "lines", ...Object.keys(measures)]);
     for (const [key, { line }] of Object.entries(printRaw)) {
       if (key === "roles" || key === "steps") throw new Error(`${fileName}:${line}: print takes no ${key}: a type size for print is "cap:" on a typography style`);
       if (!known.has(key)) throw new Error(`${fileName}:${line}: unknown print property "${key}"`);
@@ -2975,6 +2975,15 @@ background ${id}
     if (spacers) {
       print.spacers = spacers.value.split(",").map((v) => inX("spacers", v.trim(), spacers.line));
       if (print.spacers.some((v, n, all) => n > 0 && v <= all[n - 1])) throw new Error(`${fileName}:${spacers.line}: print spacers must be ascending, got "${spacers.value}"`);
+    }
+    const lines2 = printRaw["lines"];
+    if (lines2) {
+      print.lines = lines2.value.split(",").map((v) => {
+        const m = v.trim().match(/^(\d+)l$/);
+        if (!m || Number(m[1]) < 1) throw new Error(`${fileName}:${lines2.line}: print lines is a count of lines (e.g. "1l, 2l, 4l"), got "${v.trim()}"`);
+        return Number(m[1]);
+      });
+      if (print.lines.some((v, n, all) => n > 0 && v <= all[n - 1])) throw new Error(`${fileName}:${lines2.line}: print lines must be ascending, got "${lines2.value}"`);
     }
     const logo = printRaw["logo"];
     if (logo) {
@@ -3294,6 +3303,8 @@ function parseFormatFile(content, fileName) {
   let pages;
   let pagesLine = 0;
   let grid;
+  let ruled;
+  let fieldLines;
   let danger = ZONE_NONE;
   let gridCrop = null;
   let comfortRaw;
@@ -3377,6 +3388,18 @@ function parseFormatFile(content, fileName) {
         grid = { rows, cols };
         break;
       }
+      case "baseline": {
+        const m = value.match(/^(\d+(?:\.\d+)?)(pt|mm)$/);
+        if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${lineNum}: baseline is the height of a line in pt or mm (e.g. "12pt"), got "${value}"`);
+        ruled = { mm: m[2] === "pt" ? parseFloat(m[1]) * 25.4 / 72 : parseFloat(m[1]), at: lineNum };
+        break;
+      }
+      case "fields": {
+        const m = value.match(/^(\d+)l\s+(\d+)l$/);
+        if (!m || Number(m[1]) < 1) throw new Error(`${fileName}:${lineNum}: fields is a field's height and the distance between two fields in lines (e.g. "5l 2l"), got "${value}"`);
+        fieldLines = { field: Number(m[1]), gap: Number(m[2]), at: lineNum };
+        break;
+      }
       case "danger": {
         const parts = value.split(/\s+/);
         danger = parseInsets(parts, fileName, lineNum, "danger");
@@ -3412,6 +3435,17 @@ function parseFormatFile(content, fileName) {
   if (!sublabel) throw new Error(`${fileName}: missing required field "sublabel"`);
   if (!category) throw new Error(`${fileName}: missing required field "category"`);
   if (pages && category !== "print") throw new Error(`${fileName}:${pagesLine}: pages is for a print format, category is ${category}`);
+  let baseline;
+  if (ruled || fieldLines) {
+    const at = (ruled ?? fieldLines).at;
+    if (!ruled || !fieldLines) throw new Error(`${fileName}:${at}: a line grid needs both "baseline:" and "fields:"`);
+    if (category !== "print" || widthMm === void 0 || heightMm === void 0) throw new Error(`${fileName}:${at}: a line grid is for a print format with a size in mm`);
+    if (!grid) throw new Error(`${fileName}:${at}: a line grid counts the fields of "grid:", the format names none`);
+    const lines2 = grid.rows * fieldLines.field + (grid.rows - 1) * fieldLines.gap;
+    const marginMm = (heightMm - lines2 * ruled.mm) / 2;
+    if (!(marginMm > 0)) throw new Error(`${fileName}:${at}: ${grid.rows} fields are ${lines2} lines, ${(lines2 * ruled.mm).toFixed(1)} mm: more than the page's ${heightMm} mm`);
+    baseline = { lineMm: ruled.mm, field: fieldLines.field, gap: fieldLines.gap, marginMm };
+  }
   const effectiveDpi = dpi ?? 300;
   if (widthMm !== void 0 && heightMm !== void 0) {
     const pxPerMm = effectiveDpi / 25.4;
@@ -3449,6 +3483,7 @@ function parseFormatFile(content, fileName) {
     dpi: dpi ?? (category === "print" || category === "signage" ? effectiveDpi : void 0),
     bleedMm,
     pages,
+    ...baseline ? { baseline } : {},
     grid,
     danger,
     gridCrop,
@@ -4433,7 +4468,7 @@ function parseCompositionFile(content, fileName) {
     }
     if (region) {
       const key = line.match(/^([a-z][a-z-]*):\s*(.*)$/);
-      const REGION_KEYS = ["fields", "line", "box", "photo", "logo", "repeat", "columns", "break", "balance", "rule", "place", "group", "stack", "baseline", "fit", "size"];
+      const REGION_KEYS = ["fields", "line", "box", "photo", "logo", "repeat", "columns", "break", "balance", "gap", "rule", "place", "group", "stack", "baseline", "fit", "size"];
       if (key && !["id", "name", "mode", "image", "illustration", "grid", "icon", "sticky", "flow"].includes(key[1]) && !REGION_KEYS.includes(key[1])) {
         throw new Error(`${fileName}:${lineNum}: unknown region key "${key[1]}" in region "${region.id}" (expected ${REGION_KEYS.join(", ")})`);
       }
@@ -4462,6 +4497,12 @@ function parseCompositionFile(content, fileName) {
           if (!m || parseFloat(m[1]) <= 0) throw new Error(`${at}: invalid ${what} "${v}" (expected a number of x, e.g. "4x" or "1.5x")`);
           return parseFloat(m[1]);
         };
+        const linesOf = (v, what) => {
+          const m = v?.match(/^(\d+)l$/);
+          if (!m) throw new Error(`${at}: invalid ${what} "${v ?? ""}" (expected a count of lines, e.g. "2l")`);
+          return Number(m[1]);
+        };
+        const isLines = (v) => /^\d+l$/.test(v ?? "");
         const once = (have) => {
           if (have) throw new Error(`${at}: "${key[1]}:" twice in region "${region.id}"`);
         };
@@ -4479,7 +4520,10 @@ function parseCompositionFile(content, fileName) {
             fieldsSet.add(region);
             if (words.length !== 1) throw new Error(`${at}: invalid line "${value}" (expected its height in x, e.g. "2x")`);
             region.fields = "line";
-            region.lineX = xOf(words[0], "line");
+            if (isLines(words[0])) {
+              region.lineL = linesOf(words[0], "line");
+              if (!region.lineL) throw new Error(`${at}: invalid line "${value}" (a line is a line at least)`);
+            } else region.lineX = xOf(words[0], "line");
             break;
           }
           case "box": {
@@ -4498,9 +4542,10 @@ function parseCompositionFile(content, fileName) {
           }
           case "logo": {
             once(region.logo);
-            if (words.length !== 2 || !["top", "bottom"].includes(words[0]) || !["left", "right"].includes(words[1])) {
-              throw new Error(`${at}: invalid region logo "${value}" (expected "top|bottom left|right")`);
+            if (words.length < 2 || words.length > 3 || !["top", "bottom"].includes(words[0]) || !["left", "right"].includes(words[1]) || words.length === 3 && !(isLines(words[2]) && linesOf(words[2], "logo height") > 0)) {
+              throw new Error(`${at}: invalid region logo "${value}" (expected "top|bottom left|right [Nl]")`);
             }
+            if (words[2]) region.logoLines = linesOf(words[2], "logo height");
             if (logoRegionLine) throw new Error(`${at}: only one region may have a logo (see line ${logoRegionLine})`);
             logoRegionLine = lineNum;
             region.logo = { v: words[0], h: words[1] };
@@ -4520,7 +4565,22 @@ function parseCompositionFile(content, fileName) {
           }
           case "group": {
             once(region.group);
-            region.group = slotList();
+            const ids = [], gaps = [];
+            let pending = null;
+            for (const w of words) {
+              if (!isLines(w)) {
+                if (ids.length) gaps.push(pending);
+                pending = null;
+                ids.push(w);
+                continue;
+              }
+              if (!ids.length || pending !== null) throw new Error(`${at}: invalid group "${value}" (a distance in lines stands between two slots)`);
+              pending = linesOf(w, "group distance");
+            }
+            if (pending !== null) throw new Error(`${at}: invalid group "${value}" (a distance in lines stands between two slots)`);
+            if (!ids.length) throw new Error(`${at}: group: needs at least one slot`);
+            region.group = ids.map(slotName);
+            if (gaps.some((g) => g !== null)) region.groupGaps = gaps;
             groupLines.set(region, lineNum);
             break;
           }
@@ -4532,9 +4592,9 @@ function parseCompositionFile(content, fileName) {
             } else if (words[0] === "neighbour" && words.length === 1) {
               region.stack = { neighbour: true };
             } else if (words[0] === "neighbour" && words.length === 2) {
-              region.stack = { neighbour: true, gapX: xOf(words[1], "stack distance") };
+              region.stack = isLines(words[1]) ? { neighbour: true, gapL: linesOf(words[1], "stack distance") } : { neighbour: true, gapX: xOf(words[1], "stack distance") };
             } else {
-              throw new Error(`${at}: invalid stack "${value}" (expected "field N" or "neighbour [Nx]")`);
+              throw new Error(`${at}: invalid stack "${value}" (expected "field N" or "neighbour [Nx|Nl]")`);
             }
             break;
           }
@@ -4587,16 +4647,23 @@ function parseCompositionFile(content, fileName) {
             break;
           }
           case "balance": {
-            once(region.balanceColumns);
-            if (value !== "columns") throw new Error(`${at}: invalid balance "${value}" (expected "columns": the columns end about level)`);
-            region.balanceColumns = true;
+            once(region.balanceColumns ?? region.balanceRows);
+            if (value !== "columns" && value !== "rows") throw new Error(`${at}: invalid balance "${value}" (expected "columns": the columns end about level, or "rows": the items start on shared lines across the columns)`);
+            if (value === "rows") region.balanceRows = true;
+            else region.balanceColumns = true;
+            break;
+          }
+          case "gap": {
+            once(region.gap);
+            if (words.length !== 2) throw new Error(`${at}: invalid gap "${value}" (expected the distance inside an item and between two items, e.g. "1l 4l")`);
+            region.gap = { within: linesOf(words[0], "gap"), between: linesOf(words[1], "gap") };
             break;
           }
           case "rule": {
             once(region.rule);
             const mm = words[0]?.match(/^(\d+(?:\.\d+)?)mm$/);
-            if (words.length !== 2 || !mm || parseFloat(mm[1]) <= 0) throw new Error(`${at}: invalid rule "${value}" (expected its thickness and the space below it, e.g. "0.8mm 0.5x")`);
-            region.rule = { mm: parseFloat(mm[1]), spaceX: xOf(words[1], "rule space") };
+            if (words.length !== 2 || !mm || parseFloat(mm[1]) <= 0) throw new Error(`${at}: invalid rule "${value}" (expected its thickness and the space below it, e.g. "0.8mm 0.5x" or "0.5mm 1l")`);
+            region.rule = isLines(words[1]) ? { mm: parseFloat(mm[1]), spaceX: 0, spaceL: linesOf(words[1], "rule space") } : { mm: parseFloat(mm[1]), spaceX: xOf(words[1], "rule space") };
             break;
           }
         }
@@ -4939,6 +5006,9 @@ function parseCompositionFile(content, fileName) {
       }
       if (r.photoItem && !r.columns) throw new Error(`${at}: region "${r.id}": "photo: item" stands above an item in its column, the region needs "repeat:" and "columns:"`);
       if (r.columns && !r.repeat) throw new Error(`${at}: region "${r.id}" has columns, what flows down them are the items of a "repeat:"`);
+      if (r.balanceRows && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
+      if (r.balanceRows && (r.breakEntries || r.breakLines)) throw new Error(`${at}: region "${r.id}": "balance: rows" sets whole items in rows, it breaks none ("break:")`);
+      if (r.gap && !r.columns) throw new Error(`${at}: region "${r.id}": "gap:" is the distance between items down its columns, it has none`);
       if (r.balanceColumns && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
       if ((r.breakEntries || r.breakLines) && !r.columns) throw new Error(`${at}: region "${r.id}": "break:" is how its items break between its columns, it has none`);
       if (r.columns && (r.fields === "content" || r.fields === "line")) throw new Error(`${at}: region "${r.id}": its items flow down its columns and fill its fields ("fields: rest" or "A-B")`);
@@ -6321,6 +6391,16 @@ function checkFiles(files) {
               if (cols !== void 0 && pl.cols[1] > cols) say(`${where}: place "${pl.slot}" columns ${pl.cols[0]}-${pl.cols[1]} are outside the format's ${cols} columns`);
               own(pl.slot);
             }
+            const inLines = [
+              ["stack distance", r.stack && "neighbour" in r.stack ? r.stack.gapL : void 0],
+              ...(r.groupGaps ?? []).map((g) => ["group distance", g ?? void 0]),
+              ["rule space", r.rule?.spaceL],
+              ["gap", r.gap?.within],
+              ["gap", r.gap?.between]
+            ];
+            const counted = [...inLines.map(([, n]) => n), r.lineL, r.logoLines].some((n) => n !== void 0);
+            if (counted && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
+            for (const [what, n] of inLines) if (n && format.baseline && !print?.lines?.includes(n)) say(`${where}: ${what} ${n}l is not one of the brand's print lines`);
             if (r.stack && "neighbour" in r.stack && r.stack.gapX !== void 0 && print?.unit !== void 0 && !print.spacers?.includes(r.stack.gapX)) {
               say(`${where}: stack distance ${r.stack.gapX}x is not one of the brand's print spacers`);
             }

@@ -1022,6 +1022,7 @@ typography headline
 | `logo-height:` | x | No | The logo's height |
 | `clear-space:` | x | No | The room every mark keeps free around it |
 | `spacers:` | list of x | No | The distances a layout may use, ascending |
+| `lines:` | list of `Nl` | No | The distances a layout may use on a format with a [line grid](#line-grid), in lines, ascending (e.g. `1l, 2l, 4l, 8l`) |
 
 The block holds measures, not type and not colour. A type size for print is `cap:` on a [`typography`](#typography-name-block) style; colours come from the brand's themes, families and levels. A measure in x without `x:`, a `cap:` in a brand without `x:`, an unknown key, a `logo:` that is no declared logo and spacers out of order are parser errors.
 
@@ -1338,6 +1339,14 @@ The format file describes a canvas: platform, dimensions, safe zones. It knows n
 | `bleed:` | float | No | Print bleed margin in mm. `0`: the printer takes none |
 | `pages:` | `MIN-MAX` or `MIN-MAX by STEP` | No | Print only. How many pages a document in this format may have: MIN to MAX, a multiple of STEP (default 1), e.g. `4-64 by 4` for a folded newspaper. MIN and MAX are multiples of STEP. Without it, any number. `checkStory` reports a [story](#story-story) that starts with another count |
 | `purposes:` | list | No | Valid purpose IDs for this format (default: all) |
+| `baseline:` | `Npt` or `Nmm` | No | Print only, with `fields:`. The height of a line of the page's [line grid](#line-grid) |
+| `fields:` | `Nl Nl` | With `baseline:` | A field's height and the distance between two fields, in lines (e.g. `5l 2l`) |
+
+### Line Grid
+
+A print format with `baseline:` and `fields:` stands on a line grid. The fields of `grid:` are each as high as `fields:` says, so the lines the page holds are rows × field + (rows − 1) × distance, and the margin is what they leave, half above and half below, the same on all four sides. It takes the place of the brand's print margin; the print gutter stays the distance between two columns. Format example: 12 fields of 5 lines, 2 apart, at 12 pt are 82 lines.
+
+Lines are counted from the top margin. Every text's first baseline stands on a line, and its leading is the nearest whole or half line to its style's. In [regions](#regions-mode) a distance may then be counted in lines, `Nl`: at least N lines from the baseline of the upper line to the capitals of the lower one, whose baseline stands on the next line. `0l` is no distance asked for: the next line the capitals fit on. A brand names the distances its compositions use in its print block (`lines:`).
 
 ### Safe Zone Model
 
@@ -1785,6 +1794,21 @@ region foot
 | `break: lines` | With `columns:`: as `break: entries`, and an item's running text, its last slot, breaks between its lines: see [items down columns](#items-down-columns) |
 | `balance: columns` | With `columns:`: the items are shared out so the columns end about level, instead of each column filled before the next starts: see [items down columns](#items-down-columns) |
 | `rule: Nmm Nx` | A line across the region above what it holds: its thickness in mm, and the space between the line and the capitals below in x. In a region with columns a line above each item, across its column, the same space between the item above and the line |
+
+#### Distances in lines
+
+On a format with a [line grid](#line-grid):
+
+| Key | Description |
+|-----|-------------|
+| `group: SLOT Nl SLOT ...` | The distance between two neighbours of the group, where the composition names it; the others follow the spacers |
+| `stack: neighbour Nl` | The group stands N lines above what stands below it |
+| `rule: Nmm Nl` | The distance from the line to the capitals below |
+| `gap: Nl Nl` | With `columns:`: the distance inside an item between its slots, and between two items |
+| `line: Nl` | A line region N lines high on the edge of its neighbour's fields, without a gap: a caption directly under a photo that ends where it starts |
+| `logo: top\|bottom left\|right Nl` | The logo N lines high instead of the brand's `logo-height:` |
+
+`balance: rows` (with `columns:`, in any format) sets the items in rows across the columns: they flow down the columns in order, each column taking as many (the last may take fewer), and the items of a row start on shared lines, slot by slot, so their rules run as pairs. An item's own photos stand on one foot. No item breaks; rows that don't fit the region don't hold.
 
 #### Items down columns
 

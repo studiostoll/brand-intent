@@ -163,6 +163,8 @@ export interface ParsedPrintDef {
   clearSpace?: number;
   /** The distances a layout may use, in x, ascending. */
   spacers?: number[];
+  /** The distances a layout may use on a format with a line grid, in lines, ascending (`lines: 1l, 2l, 4l`). */
+  lines?: number[];
 }
 
 export type PhotoLookKey = 'saturation' | 'contrast' | 'warmth' | 'fade' | 'mono' | 'duotone';
@@ -2481,7 +2483,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   // Finalise print measures
   if (printDeclared) {
     const measures = { margin: 'margin', gutter: 'gutter', 'logo-height': 'logoHeight', 'clear-space': 'clearSpace' } as const;
-    const known = new Set(['x', 'logo', 'spacers', ...Object.keys(measures)]);
+    const known = new Set(['x', 'logo', 'spacers', 'lines', ...Object.keys(measures)]);
     for (const [key, { line }] of Object.entries(printRaw)) {
       if (key === 'roles' || key === 'steps') throw new Error(`${fileName}:${line}: print takes no ${key}: a type size for print is "cap:" on a typography style`);
       if (!known.has(key)) throw new Error(`${fileName}:${line}: unknown print property "${key}"`);
@@ -2515,6 +2517,15 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     if (spacers) {
       print.spacers = spacers.value.split(',').map(v => inX('spacers', v.trim(), spacers.line));
       if (print.spacers.some((v, n, all) => n > 0 && v <= all[n - 1])) throw new Error(`${fileName}:${spacers.line}: print spacers must be ascending, got "${spacers.value}"`);
+    }
+    const lines = printRaw['lines'];
+    if (lines) {
+      print.lines = lines.value.split(',').map(v => {
+        const m = v.trim().match(/^(\d+)l$/);
+        if (!m || Number(m[1]) < 1) throw new Error(`${fileName}:${lines.line}: print lines is a count of lines (e.g. "1l, 2l, 4l"), got "${v.trim()}"`);
+        return Number(m[1]);
+      });
+      if (print.lines.some((v, n, all) => n > 0 && v <= all[n - 1])) throw new Error(`${fileName}:${lines.line}: print lines must be ascending, got "${lines.value}"`);
     }
     const logo = printRaw['logo'];
     if (logo) {

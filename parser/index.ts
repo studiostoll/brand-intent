@@ -66,7 +66,7 @@ export type {
 } from './types';
 
 export { parseFormatFile } from './formatParser';
-export type { ParsedFormat, FormatPages } from './formatParser';
+export type { ParsedFormat, FormatPages, FormatBaseline } from './formatParser';
 
 export { parsePurposeFile, checkPurpose } from './purposeParser';
 export type { ParsedPurpose, ParsedPurposeSlot, ParsedPurposeItem, ParsedItemTexts, ParsedExample, CountRange, Density, ListMarker } from './purposeParser';

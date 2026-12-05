@@ -293,7 +293,7 @@ test('regions mode: items flowing down a region\'s columns, a rule above each', 
   assertThrows(() => two('  fields: rest\n  break: lines\n'), /it has none/, 'lines need columns');
   assertThrows(() => two('  fields: rest\n  break: entries\n'), /it has none/, 'break needs columns');
   assertEq(two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  balance: columns\n').regions?.[1].balanceColumns, true, 'balanced columns');
-  assertThrows(() => two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  balance: rows\n'), /invalid balance/, 'balance: columns only');
+  assertThrows(() => two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  balance: pages\n'), /invalid balance/, 'balance: columns or rows');
   assertThrows(() => two('  fields: rest\n  balance: columns\n'), /it has none/, 'balance needs columns');
   assertThrows(() => two('  fields: rest\n  repeat: month\n'), /or they flow down its "columns:"/, 'repeat without columns needs content');
   const photos = two('  fields: rest\n  repeat: month\n  columns: 1-6 7-12\n  photo: item\n').regions?.[1];
@@ -361,6 +361,30 @@ test('a plain flow and an anchored flow can\'t be combined', () => {
 
 test('a second plain flow throws', () => {
   assertThrows(() => comp(`flow:\n  | primary left\nflow:\n  | secondary left\n`), /second plain/, 'two plain');
+});
+
+const ruled = (body: string) => parseCompositionFile(`id: c\nmode: regions\n\n${body}`, 'c.composition');
+
+test('regions in lines: group distances, stack, rule, line, logo height', () => {
+  const [head, foot] = ruled('region head\n  fields: 1-6\n  logo: top left 5l\n  group: kicker 2l title lead 0l note\n  stack: neighbour 4l\n\nregion foot\n  line: 1l\n  place: code top 1-6\n').regions!;
+  assertEq(head.group, ['kicker', 'title', 'lead', 'note'], 'group');
+  assertEq(head.groupGaps, [2, null, 0], 'gaps');
+  assertEq(head.stack, { neighbour: true, gapL: 4 }, 'stack');
+  assertEq([head.logoLines, foot.lineL, foot.fields], [5, 1, 'line'], 'logo and line');
+  assertEq(ruled('region a\n  fields: 1\n  group: title lead\n  stack: field 1\n').regions![0].groupGaps, undefined, 'no gaps named');
+});
+
+test('regions in lines: items in rows, their gaps and rules', () => {
+  const [r] = ruled('region list\n  fields: 1-6\n  repeat: way\n  columns: 1-3 4-6\n  balance: rows\n  gap: 1l 4l\n  rule: 0.5mm 0l\n').regions!;
+  assertEq([r.balanceRows, r.balanceColumns ?? null, r.gap, r.rule], [true, null, { within: 1, between: 4 }, { mm: 0.5, spaceX: 0, spaceL: 0 }], 'region');
+});
+
+test('regions in lines: errors', () => {
+  assertThrows(() => ruled('region a\n  fields: 1\n  group: 2l title lead\n  stack: field 1\n'), /between two slots/, 'leading gap');
+  assertThrows(() => ruled('region a\n  fields: 1\n  group: title lead 2l\n  stack: field 1\n'), /between two slots/, 'trailing gap');
+  assertThrows(() => ruled('region a\n  fields: 1\n  gap: 1l 2l\n'), /it has none/, 'gap without columns');
+  assertThrows(() => ruled('region a\n  fields: 1\n  repeat: way\n  columns: 1-3 4-6\n  balance: rows\n  break: lines\n'), /breaks none/, 'rows and break');
+  assertThrows(() => ruled('region a\n  fields: 1\n  logo: top left 2x\n'), /invalid region logo/, 'logo in x');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
