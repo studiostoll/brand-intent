@@ -72,7 +72,7 @@ export type { ParsedFormat, FormatPages, FormatBaseline, FormatEdges } from './f
 export { parsePurposeFile, checkPurpose } from './purposeParser';
 export type { ParsedPurpose, ParsedPurposeSlot, ParsedPurposeItem, ParsedItemTexts, ParsedExample, CountRange, Density, ListMarker } from './purposeParser';
 
-export { parseCompositionFile, elementEdges, elementLine, placedElements, GRID_RULES } from './compositionParser';
+export { parseCompositionFile, elementEdges, elementLine, placedElements, GRID_RULES, type PlacedOn } from './compositionParser';
 export { markedText, unmarkedText, markCount, TEXT_PARTS } from './textMark';
 export type { TextPart } from './textMark';
 export type {
@@ -91,7 +91,7 @@ export type {
   SpacingToken,
 } from './compositionParser';
 
-export { parseStoryFile, checkStory, storyPlace, storyTextVariables, STORY_VARIABLES } from './storyParser';
+export { parseStoryFile, checkStory, storyPlace, storyTextVariables, STORY_VARIABLES, storyFolios, facingPage, isDocumentVariable, storyContents, resolveDocumentVariables, documentProblem } from './storyParser';
 export { parsePlaceFile, addressStreet, isOpenYet, weekdayOf, weekOpeningDays, weekHoursOn, upcomingHours, specialHoursOn, hoursOn, parseDays, WEEKDAYS } from './placeParser';
 export type { ParsedPlace, OpeningRange, OpeningDays, PlaceCapacity, Weekday, WeekHours, HoursFrom, SpecialDays, SpecialHours } from './placeParser';
 export { parseTimeFile, timeEntry, timeEntryNames, seasonForDate, isInSeason, yearsSince, isMonthDay, isDate, isDateOrYear, parseTimeSpan, parseDayList, daysBetween, localDate } from './timeParser';

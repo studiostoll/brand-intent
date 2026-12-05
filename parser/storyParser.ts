@@ -33,7 +33,8 @@ export type StoryVariable =
   | 'group' | 'where' | 'group-since' | 'group-years'
   | 'work' | 'kind' | 'by' | 'price' | 'on' | 'time' | 'days-until'
   | 'item' | 'item-name' | 'item-note'
-  | 'n' | 'count';
+  | 'n' | 'count'
+  | 'folio' | 'story' | 'contents';
 
 /** Longest resolved form per variable (German and English), used for the `maxLength` check.
  *  `location`: the variable needs coordinates: the story's place's, else the brand's `location`
@@ -45,7 +46,7 @@ export type StoryVariable =
  *  `{daily NAME}` is written with its moment's name; the table lists it as `daily`. `{hours NAME}` is a
  *  place's set of special days and is listed with `hours`.
  *  `shortMaxLength`: the variable has a short form, written `{NAME short}`, and this is its longest. */
-export const STORY_VARIABLES: Record<StoryVariable, { maxLength: number; shortMaxLength?: number; location?: true; place?: true; needs?: 'address' | 'hours' | 'opening' | 'hoursFrom'; time?: 'seasons' | 'founded' | 'daily'; person?: true; personNeeds?: 'since' | 'reason'; group?: true; groupNeeds?: 'where' | 'since'; work?: true; workNeeds?: 'price' | 'on' | 'time' | 'items'; list?: true }> = {
+export const STORY_VARIABLES: Record<StoryVariable, { document?: true; maxLength: number; shortMaxLength?: number; location?: true; place?: true; needs?: 'address' | 'hours' | 'opening' | 'hoursFrom'; time?: 'seasons' | 'founded' | 'daily'; person?: true; personNeeds?: 'since' | 'reason'; group?: true; groupNeeds?: 'where' | 'since'; work?: true; workNeeds?: 'price' | 'on' | 'time' | 'items'; list?: true }> = {
   weekday: { maxLength: 10, shortMaxLength: 3 },    // "Donnerstag", short "Thu"
   date: { maxLength: 13, shortMaxLength: 7 },       // "30. September", short "30. Sep"
   sunrise: { maxLength: 8, location: true },        // "12:59 PM"
@@ -90,6 +91,9 @@ export const STORY_VARIABLES: Record<StoryVariable, { maxLength: number; shortMa
   'item-note': { maxLength: 0, work: true, workNeeds: 'items' },     // its note
   n: { maxLength: 2, list: true },                  // "10": the page's position in its page list
   count: { maxLength: 2, list: true },              // "10": how many pages the page list has
+  folio: { maxLength: 3, document: true },          // "7": the page of the document the text stands on
+  story: { maxLength: 0, document: true },          // {story NAME}: the story's "story NAME:" line
+  contents: { maxLength: 0, document: true },       // {contents SLOT}: a line per page that writes SLOT, with its number
 };
 
 /** Longest form of one `{hours}` line without its label: "10:30 AM–10:30 PM". */
@@ -126,6 +130,9 @@ export interface ParsedStory {
   /** Work id the story is about. Work variables resolve from it on every page that doesn't name its own, and
    *  the story is offered only while the work is in season. */
   work?: string;
+  /** `story NAME:` lines: what the document says of itself (an issue, its date, a running title), which a text
+   *  reads as `{story NAME}`. Fixed text, no variables. */
+  values?: Record<string, string>;
   pages: ParsedStoryPage[];
   /** Example fills for the open slots, one story topic each. */
   examples: ParsedStoryExample[];
@@ -234,7 +241,7 @@ function variableKey(name: string): StoryVariable | undefined {
 /** Whether a variable name carries a name of the brand's own as its second word: `{daily oven}`, a moment
  *  of the .time, and `{hours christmas}`, a place's set of special days. */
 function isNamed(name: string): boolean {
-  return name.startsWith('daily ') || name.startsWith('hours ');
+  return name.startsWith('daily ') || name.startsWith('hours ') || name.startsWith('story ') || name.startsWith('contents ');
 }
 
 /** Whether a variable name asks for the short form: "date short". `{daily short}` is the moment named
@@ -259,6 +266,7 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
   let person: string | undefined;
   let group: string | undefined;
   let work: string | undefined;
+  const values: Record<string, string> = {};
   const pages: (ParsedStoryPage & { line: number; keys: Set<string> })[] = [];
   const examples: (ParsedStoryExample & { line: number })[] = [];
 
@@ -330,9 +338,10 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
   function checkVariables(text: string, lineNum: number, allowed: boolean) {
     for (const v of storyTextVariables(text)) {
       if (!allowed) throw new Error(`${fileName}:${lineNum}: variable "{${v}}" in an example — examples are sample texts, variables belong in page texts`);
+      if (v === 'story' || v === 'contents') throw new Error(`${fileName}:${lineNum}: "{${v}}" needs ${v === 'story' ? 'the name of a "story NAME:" line, e.g. {story issue}' : 'the slot that is a page\'s title, e.g. {contents title}'}`);
       if (v === 'daily') throw new Error(`${fileName}:${lineNum}: "{daily}" needs the moment's name, e.g. {daily oven}`);
       const key = variableKey(v);
-      if (!key) throw new Error(`${fileName}:${lineNum}: unknown variable "{${v}}" (expected ${Object.keys(STORY_VARIABLES).map(k => (k === 'daily' ? '{daily NAME}' : k === 'hours' ? '{hours}, {hours NAME}' : `{${k}}`)).join(', ')})`);
+      if (!key) throw new Error(`${fileName}:${lineNum}: unknown variable "{${v}}" (expected ${Object.keys(STORY_VARIABLES).map(k => (k === 'daily' ? '{daily NAME}' : k === 'story' ? '{story NAME}' : k === 'contents' ? '{contents SLOT}' : k === 'hours' ? '{hours}, {hours NAME}' : `{${k}}`)).join(', ')})`);
       if (!isNamed(v) && v !== key) {
         const short = Object.entries(STORY_VARIABLES).filter(([, d]) => d.shortMaxLength).map(([k]) => `{${k} short}`).join(', ');
         if (!isShort(v)) throw new Error(`${fileName}:${lineNum}: "{${v}}": the only word after a variable's name is "short" (${short})`);
@@ -420,6 +429,15 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
         else if (key === 'person') person = value;
         else if (key === 'group') group = value;
         else work = value;
+        continue;
+      }
+      const own = key.match(/^story\s+(\S+)$/);
+      if (own) {
+        if (!ID.test(own[1])) throw new Error(`${fileName}:${lineNum}: invalid name "story ${own[1]}" (expected lowercase letters, digits and hyphens)`);
+        if (!value) throw new Error(`${fileName}:${lineNum}: empty "story ${own[1]}"`);
+        if (values[own[1]] !== undefined) throw new Error(`${fileName}:${lineNum}: duplicate "story ${own[1]}"`);
+        if (storyTextVariables(value).length) throw new Error(`${fileName}:${lineNum}: "story ${own[1]}" is fixed text, it takes no variables`);
+        values[own[1]] = value;
         continue;
       }
       if (key === 'id' || key === 'name' || key === 'format' || key === 'topic' || key === 'place') {
@@ -632,6 +650,7 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
     ...(scrim ? { scrim } : {}),
     ...(place ? { place } : {}),
     ...(when ? { when } : {}),
+    ...(Object.keys(values).length ? { values } : {}),
     ...(person ? { person } : {}),
     ...(group ? { group } : {}),
     ...(work ? { work } : {}),
@@ -801,6 +820,64 @@ function longestText(text: string, { place, time, person, group, work, byNames }
 /** How many format pages one page of a story is. */
 const formatPagesOf = (page: ParsedStoryPage): number => page.spread ? 2 : 1;
 
+// ── The document ──────────────────────────────────────────────────────────────
+
+/** The number of each page of a story in its document, counted in pages of the format from 1: a spread takes two,
+ *  and its number is that of its left page. */
+export function storyFolios(story: Pick<ParsedStory, 'pages'>): number[] {
+  let at = 1;
+  return story.pages.map(page => { const n = at; at += formatPagesOf(page); return n; });
+}
+
+/** The page of a story (its index) that faces the page at `index` in a document folded on its pages' inside edge
+ *  (`fold: inside`): page 2 faces 3, 4 faces 5; the first and the last page face none, nor does a spread, which is
+ *  both sides itself. */
+export function facingPage(story: Pick<ParsedStory, 'pages'>, index: number): number | undefined {
+  const folios = storyFolios(story), page = story.pages[index];
+  if (!page || page.spread) return undefined;
+  const other = folios[index] % 2 ? index - 1 : index + 1;
+  // Odd pages lie right: theirs is the page before, if it ends right before; even pages, the page after
+  return story.pages[other] && !story.pages[other].spread && folios[index] > 1 ? other : undefined;
+}
+
+/** Whether a variable is one the story answers itself, from its pages and its `story NAME:` lines. */
+export function isDocumentVariable(name: string): boolean {
+  return name === 'folio' || name.startsWith('story ') || name.startsWith('contents ');
+}
+
+/** What a contents list names: every page but `except` that writes `slot` (its own text, else that of the
+ *  example, from 0), with its number, in the document's order. A title on several lines is one; its mark's signs go. */
+export function storyContents(story: Pick<ParsedStory, 'pages' | 'examples'>, slot: string, except: number, example = 0): { page: number; title: string }[] {
+  const folios = storyFolios(story);
+  return story.pages.flatMap((page, i) => {
+    const text = page.texts[slot as SlotId] ?? story.examples[example]?.pages.find(p => p.page === i + 1)?.texts[slot as SlotId];
+    return i === except || !text ? [] : [{ page: folios[i], title: unmarkedText(text).replace(/\s*\n\s*/g, ' ') }];
+  });
+}
+
+/** A text of the story's page at `index` with the document's variables answered: `{folio}` the page's number
+ *  (`folio`: another, e.g. the right page of a spread), `{story NAME}` the story's line, `{contents SLOT}` a line per
+ *  page that writes SLOT, "**N** title". Every other variable stays; one the story can't answer too (`checkStory`). */
+export function resolveDocumentVariables(text: string, story: Pick<ParsedStory, 'pages' | 'examples' | 'values'>, index: number, opts: { folio?: number; example?: number } = {}): string {
+  return text.replace(VARIABLE, (all, name: string) => {
+    if (name === 'folio') return String(opts.folio ?? storyFolios(story)[index]);
+    if (name.startsWith('story ')) return story.values?.[name.slice(6)] ?? all;
+    if (name.startsWith('contents ')) {
+      const entries = storyContents(story, name.slice(9), index, opts.example);
+      return entries.length ? entries.map(e => `**${e.page}** ${e.title}`).join('\n') : all;
+    }
+    return all;
+  });
+}
+
+/** Why a story can't answer a document variable; undefined where it can. */
+export function documentProblem(story: Pick<ParsedStory, 'pages' | 'examples' | 'values'>, name: string): string | undefined {
+  if ((name === 'folio' || name.startsWith('contents ')) && story.pages.some(p => p.repeat)) return `{${name}}: a story with a page list has no fixed page numbers`;
+  if (name.startsWith('story ') && story.values?.[name.slice(6)] === undefined) return `{${name}} needs a "${name}:" line in the story`;
+  if (name.startsWith('contents ') && !storyContents(story, name.slice(9), -1).length) return `{${name}}: no page writes "${name.slice(9)}"`;
+  return undefined;
+}
+
 /** The pages a story starts with, each list with where it comes from: as written; with a page list, as each example
  *  fills it, or with MIN copies where there is no example. A page is its 1-based number in the file. */
 function startingPages(story: ParsedStory): [string, [number, ParsedStoryPage][]][] {
@@ -911,12 +988,17 @@ export function checkStory(
   const purposes = new Map(brand.purposes.map(p => [p.id, p]));
   /** Which of the page's subjects are named at all, by the page, the story or (for a group) the page's person. */
   type Named = { person: boolean; group: boolean; work: boolean };
-  const checkTexts = (where: string, purpose: ParsedPurpose, texts: Partial<Record<SlotId, string>>, facts: PageFacts, named: Named) => {
+  const checkTexts = (where: string, purpose: ParsedPurpose, texts: Partial<Record<SlotId, string>>, pageIndex: number, facts: PageFacts, named: Named) => {
     for (const [slotId, text] of Object.entries(texts) as [SlotId, string][]) {
       const slot = purpose.slots.find(s => s.id === slotId);
       if (!slot) { say(`${where}: slot "${slotId}" is not declared by purpose "${purpose.id}"`); continue; }
       if (slot.value) { say(`${where}: slot "${slotId}" has a fixed value in purpose "${purpose.id}"`); continue; }
       for (const v of new Set(storyTextVariables(text))) {
+        if (isDocumentVariable(v)) {
+          const problem = documentProblem(story, v);
+          if (problem) say(`${where}: ${problem}`);
+          continue;
+        }
         const problem = variableProblem(v, {
           location: brand.location, places: brand.places, place, placeUnknown: !!story.place && !place, time,
           person: facts.person, group: facts.group, work: facts.work, named,
@@ -925,7 +1007,8 @@ export function checkStory(
         });
         if (problem) say(`${where}: ${problem}`);
       }
-      const longest = longestText(text, facts, slot.slotType === 'list');
+      // What the document says counts as what it is; a page number at its longest
+      const longest = longestText(resolveDocumentVariables(text, story, pageIndex, { folio: 999 }), facts, slot.slotType === 'list');
       const parts = slot.slotType === 'list' ? longest.split('\n') : [longest];
       if (slot.slotType === 'list' && slot.maxItems && parts.length > slot.maxItems) say(`${where}: slot "${slotId}" has ${parts.length} items, maxItems is ${slot.maxItems}`);
       if (markCount(text) > 1) say(`${where}: slot "${slotId}" marks more than one part (==...==)`);
@@ -990,7 +1073,7 @@ export function checkStory(
         if (notHex) say(`${where}: background {item} needs colours, but item "${notHex.value}" of work "${facts.work.id}" is not #RRGGBB`);
       }
     }
-    checkTexts(where, purpose, page.texts, facts, named);
+    checkTexts(where, purpose, page.texts, i, facts, named);
   });
   if (story.prompt) {
     const open = story.pages.some(page => purposes.get(page.purpose)?.slots.some(slot => !slot.value && page.texts[slot.id] === undefined));
@@ -1000,7 +1083,7 @@ export function checkStory(
     for (const ep of ex.pages) {
       const purpose = purposes.get(story.pages[ep.page - 1].purpose);
       const where = `example ${i + 1}, page ${ep.page}`;
-      if (purpose) checkTexts(where, purpose, ep.texts, ...pageFacts[ep.page - 1]);
+      if (purpose) checkTexts(where, purpose, ep.texts, ep.page - 1, ...pageFacts[ep.page - 1]);
       // An item's slots are written in its blocks, every other slot outside them
       if (purpose) for (const slotId of Object.keys(ep.texts)) {
         const item = purpose.items?.find(it => it.slots.includes(slotId as SlotId));
@@ -1011,7 +1094,7 @@ export function checkStory(
         if (!item) { say(`${where}: purpose "${purpose.id}" has no item "${entry.item}"`); continue; }
         const outside = Object.keys(entry.texts).find(slotId => !item.slots.includes(slotId as SlotId));
         if (outside) say(`${where}, ${entry.item} ${n + 1}: item "${item.id}" has no slot "${outside}" (its slots: ${item.slots.join(' ')})`);
-        else checkTexts(`${where}, ${entry.item} ${n + 1}`, purpose, entry.texts, ...pageFacts[ep.page - 1]);
+        else checkTexts(`${where}, ${entry.item} ${n + 1}`, purpose, entry.texts, ep.page - 1, ...pageFacts[ep.page - 1]);
       }
       if (ep.photo && brand.photos && !brand.photos.includes(ep.photo)) say(`example ${i + 1}, page ${ep.page}: photo "${ep.photo}" does not exist`);
       for (const [key, p] of Object.entries(ep.placedPhotos ?? {})) if (brand.photos && !brand.photos.includes(p.photo)) say(`example ${i + 1}, page ${ep.page}: photo ${key} "${p.photo}" does not exist`);

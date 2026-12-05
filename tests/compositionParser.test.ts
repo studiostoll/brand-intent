@@ -425,6 +425,32 @@ test('on: each element\'s edges in mm, a text\'s inset lines in from its cells',
   assertThrows(() => elementEdges(ruled('on 13 / 1: color sand\n'), edges), /outside the sheet/, 'past the columns');
 });
 
+test('on: turn takes the cells half round, sides and ends flipped', () => {
+  const c = ruled('on 2-4 / 1-3: text title\non turn title: text lead\non 1 / 1: logo top left\n');
+  const placed = placedElements(c, 12, { fields: 12 });
+  assertEq([placed[1].cols, placed[1].fields], [[9, 11], [10, 12]]);
+  assertEq([(placed[1] as { h: string }).h, (placed[1] as { v: string }).v], ['right', 'bottom']);
+  assertEq((placed[1] as { v: string }).v, 'bottom');
+  const mark = placedElements(ruled('on 1 / 1: logo top left\n'), 12)[0];
+  const turned = placedElements(ruled('on turn facing logo: logo\n'), 12, { fields: 12, facing: [mark] })[0] as { h: string; v: string };
+  assertEq([turned.h, turned.v], ['right', 'bottom']);
+});
+
+test('facing: cells, sides and ends from the page before; baseline and rows name its elements', () => {
+  const before = placedElements(ruled('on 1-12 / 1-7: photo view\non 1-4 / 12: text mark bottom\n'), 12);
+  const c = ruled('on turn facing view: photo view\non turn facing mark: text mark\non mirror facing mark: text running right\non 1-6 / 6: text title baseline facing mark\non 1-12 / 8-12: items way across columns 1-6 7-12 rows facing list\n');
+  assertEq(c.elements![0], { name: 'view', cols: [0, 0], fields: [0, 0], turn: 'view', facing: true, kind: 'photo', photo: 'view' });
+  assertEq([c.elements![3].baseline, c.elements![3].baselineFacing, c.elements![4].rows], ['mark', true, 'list']);
+  const placed = placedElements(c, 12, { fields: 12, facing: before });
+  assertEq([placed[0].cols, placed[0].fields], [[1, 12], [6, 12]]);
+  assertEq([placed[1].cols, placed[1].fields, (placed[1] as { h: string }).h, (placed[1] as { v: string }).v], [[9, 12], [1, 1], 'right', 'top']);
+  assertEq([placed[2].fields, (placed[2] as { h: string }).h, (placed[2] as { v: string }).v], [[12, 12], 'right', 'top']);
+  assertThrows(() => placedElements(c, 12, { fields: 12 }), /needs the page facing/, 'without the facing page');
+  assertThrows(() => placedElements(ruled('on mirror facing none: photo view\n'), 12, { facing: before }), /no element "none"/, 'unknown facing name');
+  assertThrows(() => ruled('on 1-12 / 8-12: items way rows facing list\n'), /have rows/, 'rows without rows');
+  assertThrows(() => ruled('on 1 / 1: color sand rows facing list\n'), /sets the rows of items/, 'rows on a colour');
+});
+
 test('on: mirror takes the other cells and hangs from the other side', () => {
   const c = ruled('on 2-4 / 3-6: cutout jar left\non 2-4 / 7: text title\non mirror jar: cutout cup\non mirror title: text lead\n');
   assertEq(c.elements![2], { name: 'cup', cols: [0, 0], fields: [0, 0], mirror: 'jar', kind: 'cutout', photo: 'cup', h: 'right' });

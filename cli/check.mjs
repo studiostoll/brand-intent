@@ -4511,9 +4511,10 @@ function readGridSize(words, at) {
   words.unshift("caps");
   return bad();
 }
+var flipped = (side) => side === "left" ? "right" : side === "right" ? "left" : side === "top" ? "bottom" : side === "bottom" ? "top" : side;
 function readElement(rest, at, before) {
-  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | items NAME ... | logo" or "on mirror NAME: ..."';
-  const mirrored = rest.match(/^mirror\s+(\S+)\s*:\s*(.+)$/);
+  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | items NAME ... | logo" or "on mirror|turn [facing] NAME: ..."';
+  const mirrored = rest.match(/^(mirror|turn)\s+(facing\s+)?([^\s:]+)\s*:\s*(.+)$/);
   const m = mirrored ? void 0 : rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
   if (!mirrored && !m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
   const earlier = (name, what) => {
@@ -4526,10 +4527,11 @@ function readElement(rest, at, before) {
     if (a < 1 || b < a) throw new Error(`${at}: invalid ${what} "${v}" (counted from 1, ascending)`);
     return [a, b];
   };
-  const of = mirrored ? earlier(mirrored[1], '"on mirror"') : void 0;
-  if (of?.center?.x) throw new Error(`${at}: "on mirror ${of.name}": it is centred on a line across, it has no cells to mirror`);
-  const cells = of ? { cols: [0, 0], fields: [0, 0], mirror: of.name } : { cols: range(m[1], "columns"), fields: range(m[2], "fields") };
-  const words = (mirrored ? mirrored[2] : m[3]).trim().split(/\s+/);
+  const how = mirrored?.[1], isFacing = !!mirrored?.[2];
+  const of = mirrored && !isFacing ? earlier(mirrored[3], `"on ${how}"`) : void 0;
+  if (of?.center?.x || of?.center?.y && how === "turn") throw new Error(`${at}: "on ${how} ${of.name}": it is centred on a line, it has no cells to ${how}`);
+  const cells = mirrored ? { cols: [0, 0], fields: [0, 0], [how]: mirrored[3], ...isFacing ? { facing: true } : {} } : { cols: range(m[1], "columns"), fields: range(m[2], "fields") };
+  const words = (mirrored ? mirrored[4] : m[3]).trim().split(/\s+/);
   const kind = words.shift();
   let as;
   const asAt = words.indexOf("as");
@@ -4563,26 +4565,42 @@ function readElement(rest, at, before) {
     center[axis] = { element: target.name, at: side };
     words.splice(i, 3);
   }
-  let baseline;
+  const written = (k) => k === "text" || k === "items";
+  let baseline, baselineFacing = false;
   const baselineAt = words.indexOf("baseline");
   if (baselineAt !== -1) {
-    const target = earlier(words[baselineAt + 1], '"baseline"');
-    const written = (k) => k === "text" || k === "items";
-    if (!written(kind) || !written(target.kind)) throw new Error(`${at}: "baseline" sets a text's first baseline, or items', on that of a text or items`);
-    baseline = target.name;
-    words.splice(baselineAt, 2);
+    baselineFacing = words[baselineAt + 1] === "facing";
+    const name = words[baselineAt + (baselineFacing ? 2 : 1)];
+    const target = baselineFacing ? void 0 : earlier(name, '"baseline"');
+    if (baselineFacing && !name) throw new Error(`${at}: "baseline facing" names an element of the facing page`);
+    if (!written(kind) || target && !written(target.kind)) throw new Error(`${at}: "baseline" sets a text's first baseline, or items', on that of a text or items`);
+    baseline = name;
+    words.splice(baselineAt, baselineFacing ? 3 : 2);
+  }
+  let rows;
+  const rowsAt = words.findIndex((w, i) => w === "rows" && words[i - 1] !== "balance");
+  if (rowsAt !== -1) {
+    if (words[rowsAt + 1] !== "facing" || !words[rowsAt + 2]) throw new Error(`${at}: expected "rows facing NAME": items whose rows start where those of the facing page's items NAME do`);
+    if (kind !== "items") throw new Error(`${at}: "rows facing" sets the rows of items, a ${kind} has none`);
+    rows = words[rowsAt + 2];
+    words.splice(rowsAt, 3);
   }
   if ((center.x || center.y) && kind !== "photo" && kind !== "cutout" && kind !== "color") throw new Error(`${at}: "center-x" and "center-y" move a photo, a cutout or a color; a ${kind} stands on its cells`);
-  const relations = { ...center.x || center.y ? { center } : {}, ...baseline ? { baseline } : {}, ...breaks ? { breaks } : {} };
+  const relations = { ...center.x || center.y ? { center } : {}, ...baseline ? { baseline } : {}, ...baselineFacing ? { baselineFacing: true } : {}, ...rows ? { rows } : {}, ...breaks ? { breaks } : {} };
   const mirroredSide = () => {
     const h = of && "h" in of ? of.h : void 0;
-    return h === void 0 ? void 0 : h === "left" ? "right" : h === "right" ? "left" : h;
+    return h === void 0 ? void 0 : flipped(h);
+  };
+  const turnedEnd = () => of && how === "turn" && "v" in of ? flipped(of.v) : void 0;
+  const sided = [];
+  const said = (side) => {
+    sided.push(side);
   };
   const id = (w, what) => {
     if (!w || !/^[a-z][a-z0-9-]*$/.test(w)) throw new Error(`${at}: ${kind} needs ${what} (lowercase letters, digits and hyphens), got "${w ?? ""}"`);
     return w;
   };
-  const named = (name) => ({ name: as === void 0 ? name : id(as, 'a name after "as"'), ...cells, ...relations });
+  const named = (name) => ({ name: as === void 0 ? name : id(as, 'a name after "as"'), ...cells, ...relations, ...isFacing && sided.length ? { sided: [...sided] } : {} });
   const done = () => {
     if (words.length) throw new Error(`${at}: ${kind}: unexpected "${words.join(" ")}"`);
   };
@@ -4598,7 +4616,9 @@ function readElement(rest, at, before) {
     }
     case "cutout": {
       const photo = id(words.shift(), "a photo key");
-      const h = take("left", "center", "right") ?? mirroredSide() ?? "left";
+      const own = take("left", "center", "right");
+      if (own) said("h");
+      const h = own ?? mirroredSide() ?? "left";
       done();
       return { ...named(photo), kind, photo, h };
     }
@@ -4608,7 +4628,10 @@ function readElement(rest, at, before) {
       return { ...named(color), kind, color };
     }
     case "logo": {
-      const v = take("top", "bottom") ?? "top", h = take("left", "right") ?? mirroredSide() ?? "left";
+      const ownV = take("top", "bottom"), ownH = take("left", "right");
+      if (ownV) said("v");
+      if (ownH) said("h");
+      const v = ownV ?? turnedEnd() ?? "top", h = ownH ?? mirroredSide() ?? "left";
       done();
       return { ...named("logo"), kind, v, h };
     }
@@ -4621,9 +4644,13 @@ function readElement(rest, at, before) {
         inset = Number(n[1]);
         words.splice(i, 2);
       }
-      const written = take("top", "bottom"), v = written ?? "top";
-      if (baseline && written) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${written}"`);
-      const h = take("left", "right") ?? (words.includes("fit") ? void 0 : mirroredSide()) ?? "left";
+      const end = take("top", "bottom");
+      if (end) said("v");
+      if (baseline && end) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${end}"`);
+      const v = end ?? (baseline ? void 0 : turnedEnd()) ?? "top";
+      const ownH = take("left", "right");
+      if (ownH) said("h");
+      const h = ownH ?? (words.includes("fit") ? void 0 : mirroredSide()) ?? "left";
       const slots = [], gaps = [], set = [];
       let gap = null;
       while (words.length) {
@@ -4662,6 +4689,7 @@ function readElement(rest, at, before) {
     }
     case "items": {
       const flow = readItems(words, at);
+      if (rows && !(flow.order === "across" || flow.balance === "rows")) throw new Error(`${at}: "rows facing" sets the rows of items that have rows ("across" or "balance rows")`);
       const element = { ...named(flow.items[0]), kind, ...flow };
       itemsWithin(element, at);
       return element;
@@ -5898,8 +5926,14 @@ var STORY_VARIABLES = {
   // its note
   n: { maxLength: 2, list: true },
   // "10": the page's position in its page list
-  count: { maxLength: 2, list: true }
+  count: { maxLength: 2, list: true },
   // "10": how many pages the page list has
+  folio: { maxLength: 3, document: true },
+  // "7": the page of the document the text stands on
+  story: { maxLength: 0, document: true },
+  // {story NAME}: the story's "story NAME:" line
+  contents: { maxLength: 0, document: true }
+  // {contents SLOT}: a line per page that writes SLOT, with its number
 };
 var HOURS_RANGE_LENGTH = 17;
 var WEEK_DAYS_LENGTH = 8;
@@ -5917,7 +5951,7 @@ function variableKey(name) {
   return key in STORY_VARIABLES ? key : void 0;
 }
 function isNamed(name) {
-  return name.startsWith("daily ") || name.startsWith("hours ");
+  return name.startsWith("daily ") || name.startsWith("hours ") || name.startsWith("story ") || name.startsWith("contents ");
 }
 function isShort(name) {
   return name.endsWith(" short") && !isNamed(name);
@@ -5935,6 +5969,7 @@ function parseStoryFile(content, fileName) {
   let person;
   let group;
   let work;
+  const values = {};
   const pages = [];
   const examples = [];
   let currentPage = null;
@@ -5988,9 +6023,10 @@ function parseStoryFile(content, fileName) {
   function checkVariables(text, lineNum, allowed) {
     for (const v of storyTextVariables(text)) {
       if (!allowed) throw new Error(`${fileName}:${lineNum}: variable "{${v}}" in an example \u2014 examples are sample texts, variables belong in page texts`);
+      if (v === "story" || v === "contents") throw new Error(`${fileName}:${lineNum}: "{${v}}" needs ${v === "story" ? 'the name of a "story NAME:" line, e.g. {story issue}' : "the slot that is a page's title, e.g. {contents title}"}`);
       if (v === "daily") throw new Error(`${fileName}:${lineNum}: "{daily}" needs the moment's name, e.g. {daily oven}`);
       const key = variableKey(v);
-      if (!key) throw new Error(`${fileName}:${lineNum}: unknown variable "{${v}}" (expected ${Object.keys(STORY_VARIABLES).map((k) => k === "daily" ? "{daily NAME}" : k === "hours" ? "{hours}, {hours NAME}" : `{${k}}`).join(", ")})`);
+      if (!key) throw new Error(`${fileName}:${lineNum}: unknown variable "{${v}}" (expected ${Object.keys(STORY_VARIABLES).map((k) => k === "daily" ? "{daily NAME}" : k === "story" ? "{story NAME}" : k === "contents" ? "{contents SLOT}" : k === "hours" ? "{hours}, {hours NAME}" : `{${k}}`).join(", ")})`);
       if (!isNamed(v) && v !== key) {
         const short = Object.entries(STORY_VARIABLES).filter(([, d]) => d.shortMaxLength).map(([k]) => `{${k} short}`).join(", ");
         if (!isShort(v)) throw new Error(`${fileName}:${lineNum}: "{${v}}": the only word after a variable's name is "short" (${short})`);
@@ -6067,6 +6103,15 @@ function parseStoryFile(content, fileName) {
         else if (key === "person") person = value;
         else if (key === "group") group = value;
         else work = value;
+        continue;
+      }
+      const own = key.match(/^story\s+(\S+)$/);
+      if (own) {
+        if (!ID.test(own[1])) throw new Error(`${fileName}:${lineNum}: invalid name "story ${own[1]}" (expected lowercase letters, digits and hyphens)`);
+        if (!value) throw new Error(`${fileName}:${lineNum}: empty "story ${own[1]}"`);
+        if (values[own[1]] !== void 0) throw new Error(`${fileName}:${lineNum}: duplicate "story ${own[1]}"`);
+        if (storyTextVariables(value).length) throw new Error(`${fileName}:${lineNum}: "story ${own[1]}" is fixed text, it takes no variables`);
+        values[own[1]] = value;
         continue;
       }
       if (key === "id" || key === "name" || key === "format" || key === "topic" || key === "place") {
@@ -6263,6 +6308,7 @@ function parseStoryFile(content, fileName) {
     ...scrim ? { scrim } : {},
     ...place ? { place } : {},
     ...when ? { when } : {},
+    ...Object.keys(values).length ? { values } : {},
     ...person ? { person } : {},
     ...group ? { group } : {},
     ...work ? { work } : {},
@@ -6382,6 +6428,47 @@ function longestText(text, { place, time, person, group, work, byNames }, perLin
   });
 }
 var formatPagesOf = (page) => page.spread ? 2 : 1;
+function storyFolios(story) {
+  let at = 1;
+  return story.pages.map((page) => {
+    const n = at;
+    at += formatPagesOf(page);
+    return n;
+  });
+}
+function facingPage(story, index) {
+  const folios = storyFolios(story), page = story.pages[index];
+  if (!page || page.spread) return void 0;
+  const other = folios[index] % 2 ? index - 1 : index + 1;
+  return story.pages[other] && !story.pages[other].spread && folios[index] > 1 ? other : void 0;
+}
+function isDocumentVariable(name) {
+  return name === "folio" || name.startsWith("story ") || name.startsWith("contents ");
+}
+function storyContents(story, slot, except, example = 0) {
+  const folios = storyFolios(story);
+  return story.pages.flatMap((page, i) => {
+    const text = page.texts[slot] ?? story.examples[example]?.pages.find((p) => p.page === i + 1)?.texts[slot];
+    return i === except || !text ? [] : [{ page: folios[i], title: unmarkedText(text).replace(/\s*\n\s*/g, " ") }];
+  });
+}
+function resolveDocumentVariables(text, story, index, opts = {}) {
+  return text.replace(VARIABLE, (all, name) => {
+    if (name === "folio") return String(opts.folio ?? storyFolios(story)[index]);
+    if (name.startsWith("story ")) return story.values?.[name.slice(6)] ?? all;
+    if (name.startsWith("contents ")) {
+      const entries = storyContents(story, name.slice(9), index, opts.example);
+      return entries.length ? entries.map((e) => `**${e.page}** ${e.title}`).join("\n") : all;
+    }
+    return all;
+  });
+}
+function documentProblem(story, name) {
+  if ((name === "folio" || name.startsWith("contents ")) && story.pages.some((p) => p.repeat)) return `{${name}}: a story with a page list has no fixed page numbers`;
+  if (name.startsWith("story ") && story.values?.[name.slice(6)] === void 0) return `{${name}} needs a "${name}:" line in the story`;
+  if (name.startsWith("contents ") && !storyContents(story, name.slice(9), -1).length) return `{${name}}: no page writes "${name.slice(9)}"`;
+  return void 0;
+}
 function startingPages(story) {
   const pages = (copies) => story.pages.flatMap((page, i) => Array.from({ length: page.repeat ? copies : 1 }, () => [i + 1, page]));
   const at = story.pages.findIndex((page) => page.repeat);
@@ -6460,7 +6547,7 @@ function checkStory(story, brand, fileName) {
     return work.by.map((id) => persons?.get(id) ? personLabel(persons.get(id)) : groupMap?.get(id)?.name ?? "");
   };
   const purposes = new Map(brand.purposes.map((p) => [p.id, p]));
-  const checkTexts = (where, purpose, texts, facts, named) => {
+  const checkTexts = (where, purpose, texts, pageIndex, facts, named) => {
     for (const [slotId, text] of Object.entries(texts)) {
       const slot = purpose.slots.find((s) => s.id === slotId);
       if (!slot) {
@@ -6472,6 +6559,11 @@ function checkStory(story, brand, fileName) {
         continue;
       }
       for (const v of new Set(storyTextVariables(text))) {
+        if (isDocumentVariable(v)) {
+          const problem2 = documentProblem(story, v);
+          if (problem2) say(`${where}: ${problem2}`);
+          continue;
+        }
         const problem = variableProblem(v, {
           location: brand.location,
           places: brand.places,
@@ -6487,7 +6579,7 @@ function checkStory(story, brand, fileName) {
         });
         if (problem) say(`${where}: ${problem}`);
       }
-      const longest = longestText(text, facts, slot.slotType === "list");
+      const longest = longestText(resolveDocumentVariables(text, story, pageIndex, { folio: 999 }), facts, slot.slotType === "list");
       const parts = slot.slotType === "list" ? longest.split("\n") : [longest];
       if (slot.slotType === "list" && slot.maxItems && parts.length > slot.maxItems) say(`${where}: slot "${slotId}" has ${parts.length} items, maxItems is ${slot.maxItems}`);
       if (markCount(text) > 1) say(`${where}: slot "${slotId}" marks more than one part (==...==)`);
@@ -6552,7 +6644,7 @@ function checkStory(story, brand, fileName) {
         if (notHex) say(`${where}: background {item} needs colours, but item "${notHex.value}" of work "${facts.work.id}" is not #RRGGBB`);
       }
     }
-    checkTexts(where, purpose, page.texts, facts, named);
+    checkTexts(where, purpose, page.texts, i, facts, named);
   });
   if (story.prompt) {
     const open = story.pages.some((page) => purposes.get(page.purpose)?.slots.some((slot) => !slot.value && page.texts[slot.id] === void 0));
@@ -6562,7 +6654,7 @@ function checkStory(story, brand, fileName) {
     for (const ep of ex.pages) {
       const purpose = purposes.get(story.pages[ep.page - 1].purpose);
       const where = `example ${i + 1}, page ${ep.page}`;
-      if (purpose) checkTexts(where, purpose, ep.texts, ...pageFacts[ep.page - 1]);
+      if (purpose) checkTexts(where, purpose, ep.texts, ep.page - 1, ...pageFacts[ep.page - 1]);
       if (purpose) for (const slotId of Object.keys(ep.texts)) {
         const item = purpose.items?.find((it) => it.slots.includes(slotId));
         if (item) say(`${where}: slot "${slotId}" belongs to item "${item.id}" of purpose "${purpose.id}": write it in a "${item.id}" block`);
@@ -6575,7 +6667,7 @@ function checkStory(story, brand, fileName) {
         }
         const outside = Object.keys(entry.texts).find((slotId) => !item.slots.includes(slotId));
         if (outside) say(`${where}, ${entry.item} ${n + 1}: item "${item.id}" has no slot "${outside}" (its slots: ${item.slots.join(" ")})`);
-        else checkTexts(`${where}, ${entry.item} ${n + 1}`, purpose, entry.texts, ...pageFacts[ep.page - 1]);
+        else checkTexts(`${where}, ${entry.item} ${n + 1}`, purpose, entry.texts, ep.page - 1, ...pageFacts[ep.page - 1]);
       }
       if (ep.photo && brand.photos && !brand.photos.includes(ep.photo)) say(`example ${i + 1}, page ${ep.page}: photo "${ep.photo}" does not exist`);
       for (const [key, p] of Object.entries(ep.placedPhotos ?? {})) if (brand.photos && !brand.photos.includes(p.photo)) say(`example ${i + 1}, page ${ep.page}: photo ${key} "${p.photo}" does not exist`);
@@ -6764,6 +6856,33 @@ function checkFiles(files) {
               for (const part of TEXT_PARTS) if (marked[part] && !parts.has(part)) error(file, `composition "${cid}": page ${n}: "${slot2}" has text ${part === "mark" ? "marked" : `${part} the mark`} ("${marked[part]}"), no element places "${slot2}.${part}"`);
             }
           }
+          if (composition?.mode === "regions") {
+            const index = story.pages.indexOf(page), here = `page ${index + 1}: composition "${cid}"`;
+            const placed = new Set([...composition.elements ?? []].flatMap((e) => e.kind === "text" ? e.slots : []).concat((composition.regions ?? []).flatMap((r) => r.places.map((p) => p.slot))));
+            for (const slot2 of purpose.slots) if (placed.has(slot2.id) && slot2.value) for (const v of storyTextVariables(slot2.value).filter(isDocumentVariable)) {
+              const problem = documentProblem(story, v);
+              if (problem) error(file, `${here}: purpose "${purpose.id}", slot "${slot2.id}": ${problem}`);
+            }
+            const related = (composition.elements ?? []).filter((e) => e.facing || e.baselineFacing || e.rows);
+            if (related.length) {
+              const other = facingPage(story, index);
+              if (format.fold !== "inside") error(file, `${here}: a facing page needs a format with "fold: inside", "${format.id}" has none`);
+              else if (other !== index - 1) error(file, `${here}: element "${related[0].name}" relates to the facing page, written on the page before; ${other === void 0 ? "this page faces none" : "this page faces the one after it, write the relation there"}`);
+              else {
+                const before = compositions.find((c) => c.id === story.pages[other].composition);
+                if (!before) error(file, `${here}: the facing page ${other + 1} names no composition for "facing" to relate to`);
+                else for (const e of related) {
+                  for (const [what, name] of [["facing", e.facing ? e.mirror ?? e.turn : void 0], ["baseline facing", e.baselineFacing ? e.baseline : void 0], ["rows facing", e.rows]]) {
+                    if (!name) continue;
+                    const target = before.elements?.find((o) => o.name === name);
+                    if (!target) error(file, `${here}: element "${e.name}": "${what} ${name}": composition "${before.id}" of the facing page has no element "${name}"`);
+                    else if (what === "baseline facing" && target.kind !== "text" && target.kind !== "items") error(file, `${here}: element "${e.name}": "baseline facing ${name}": it is a ${target.kind}, it has no baseline`);
+                    else if (what === "rows facing" && !(target.kind === "items" && (target.order === "across" || target.balance === "rows"))) error(file, `${here}: element "${e.name}": "rows facing ${name}": it has no rows (items "across" or "balance rows")`);
+                  }
+                }
+              }
+            }
+          }
           if (!composition || composition.mode !== "regions" || !composition.regions || seen.has(as)) continue;
           seen.add(as);
           const told = /* @__PURE__ */ new Set();
@@ -6849,7 +6968,7 @@ function checkFiles(files) {
                 if (of?.size?.kind === "caps" && of.size.unit === "lines" && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
                 if (of?.size?.kind === "caps" && of.size.unit === "fields" && rows !== void 0 && of.size.n > rows) say(`${where}: capitals ${of.size.n} fields high, format "${format.id}" has ${rows} fields`);
                 let on = e;
-                while (on.mirror) on = composition.elements.find((o) => o.name === on.mirror);
+                while ((on.mirror ?? on.turn) && !on.facing) on = composition.elements.find((o) => o.name === (on.mirror ?? on.turn));
                 if (of?.size?.kind === "fit" && of.size.foldGap && !(page.spread && half !== void 0 && on.cols[0] <= half && on.cols[1] > half)) say(`${where}: "fold gap" needs a spread and an element across its fold, "${e.slots[i]}" is not`);
               }
               const counted = [e.inset, ...e.gaps.map((g) => g ?? void 0)].filter((n) => !!n);

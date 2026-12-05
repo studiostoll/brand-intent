@@ -5,7 +5,7 @@
  */
 
 import { markedText, unmarkedText, markCount } from '../parser/textMark';
-import { parseStoryFile, checkStory, storyPlace, storyTextVariables } from '../parser/storyParser';
+import { parseStoryFile, checkStory, storyPlace, storyTextVariables, storyFolios, facingPage, resolveDocumentVariables } from '../parser/storyParser';
 import { addressStreet, type ParsedPlace } from '../parser/placeParser';
 import { parsePurposeFile } from '../parser/purposeParser';
 import { parseTimeFile } from '../parser/timeParser';
@@ -723,6 +723,59 @@ test('a marked part of a text: its parts, and the text without the signs', () =>
   assertEq(markedText('==Bread== daily'), { before: '', mark: 'Bread', after: 'daily' });
   assertEq([markedText('a == b == c'), unmarkedText('a == b == c'), markCount('==a== and ==b c==')], [undefined, 'a == b == c', 2]);
   assertEq(unmarkedText('Our ==bread==.'), 'Our bread.');
+});
+
+// ── The document ────────────────────────────────────────────────────────────
+
+const PAPER_STORY = parseStoryFile(`id: paper
+format: 9:16
+story issue: Issue 3
+
+page
+  purpose: notice
+  primary: {contents secondary}
+
+page
+  purpose: notice
+  secondary: Where it ==began==
+
+page
+  purpose: notice
+  spread: true
+  primary: {story issue}, page {folio}
+
+page
+  purpose: notice
+  secondary:
+    Come
+    by
+
+example
+  page 3
+    secondary: The range
+`, 'paper.story');
+
+test('document: page numbers count a spread two, pages face in pairs', () => {
+  assertEq(storyFolios(PAPER_STORY), [1, 2, 3, 5]);
+  assertEq([0, 1, 2, 3].map(i => facingPage(PAPER_STORY, i)), [undefined, undefined, undefined, undefined]);
+  const four = { pages: [1, 2, 3, 4].map(() => ({ purpose: 'notice', texts: {} })) };
+  assertEq([0, 1, 2, 3].map(i => facingPage(four, i)), [undefined, 2, 1, undefined]);
+});
+
+test('document: folio, story lines and a contents list from the pages', () => {
+  assertEq(PAPER_STORY.values, { issue: 'Issue 3' });
+  assertEq(resolveDocumentVariables(PAPER_STORY.pages[0].texts.primary!, PAPER_STORY, 0), '**2** Where it began\n**3** The range\n**5** Come by');
+  assertEq(resolveDocumentVariables(PAPER_STORY.pages[2].texts.primary!, PAPER_STORY, 2), 'Issue 3, page 3');
+  assertEq(resolveDocumentVariables('{folio} {date}', PAPER_STORY, 2, { folio: 4 }), '4 {date}');
+});
+
+test('document: what a story cannot answer', () => {
+  const problems = (text: string, head = '') => checkStory(parseStoryFile(`${HEAD}${head}page\n  purpose: notice\n  primary: ${text}\n`, 's.story'), BRAND, 's.story');
+  assertEq(problems('{story issue}', 'story issue: 3\n'), []);
+  assertEq(problems('{story issue}'), ['s.story: page 1: {story issue} needs a "story issue:" line in the story']);
+  assertEq(problems('{contents title}'), ['s.story: page 1: {contents title}: no page writes "title"']);
+  assertThrows(() => parseStoryFile(`${HEAD}page\n  purpose: notice\n  primary: {contents}\n`, 's.story'), 'needs the slot');
+  assertThrows(() => parseStoryFile(`${HEAD}story issue: {date}\npage\n  purpose: notice\n`, 's.story'), 'takes no variables');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

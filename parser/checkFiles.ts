@@ -15,7 +15,7 @@ import { checkPurpose } from './purposeParser';
 import type { ParsedStory } from './storyParser';
 import { markedText, TEXT_PARTS, type TextPart } from './textMark';
 import type { SlotId } from './types';
-import { checkStory, storyPlace, storyTextVariables, variableProblem } from './storyParser';
+import { checkStory, documentProblem, facingPage, isDocumentVariable, storyPlace, storyTextVariables, variableProblem } from './storyParser';
 import type { ParsedPlace } from './placeParser';
 import type { ParsedTime } from './timeParser';
 import type { ParsedPerson } from './personParser';
@@ -31,7 +31,7 @@ export interface BrandFiles {
   brand?: ParsedBrand;
   /** Without an identity, `scope.audience` is not checked. */
   identity?: Pick<ParsedIdentity, 'audiences'>;
-  formats: Pick<ParsedFormat, 'id' | 'purposes' | 'grid' | 'widthMm' | 'heightMm' | 'baseline'>[];
+  formats: Pick<ParsedFormat, 'id' | 'purposes' | 'grid' | 'widthMm' | 'heightMm' | 'baseline' | 'fold'>[];
   compositions: (Pick<ParsedComposition, 'id' | 'mode' | 'sticky' | 'regions'> & Partial<Pick<ParsedComposition, 'anchoredFlows' | 'elements'>>)[];
   purposes: ParsedPurpose[];
   stories: ParsedStory[];
@@ -244,6 +244,34 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
               for (const part of TEXT_PARTS) if (marked[part] && !parts.has(part)) error(file, `composition "${cid}": page ${n}: "${slot}" has text ${part === 'mark' ? 'marked' : `${part} the mark`} ("${marked[part]}"), no element places "${slot}.${part}"`);
             }
           }
+          // What its elements say of the facing page, and the document's variables in the purpose's fixed texts: per story page
+          if (composition?.mode === 'regions') {
+            const index = story.pages.indexOf(page), here = `page ${index + 1}: composition "${cid}"`;
+            const placed = new Set<string>([...composition.elements ?? []].flatMap(e => e.kind === 'text' ? e.slots : []).concat((composition.regions ?? []).flatMap(r => r.places.map(p => p.slot))));
+            for (const slot of purpose.slots) if (placed.has(slot.id) && slot.value) for (const v of storyTextVariables(slot.value).filter(isDocumentVariable)) {
+              const problem = documentProblem(story, v);
+              if (problem) error(file, `${here}: purpose "${purpose.id}", slot "${slot.id}": ${problem}`);
+            }
+            const related = (composition.elements ?? []).filter(e => e.facing || e.baselineFacing || e.rows);
+            if (related.length) {
+              const other = facingPage(story, index);
+              if (format.fold !== 'inside') error(file, `${here}: a facing page needs a format with "fold: inside", "${format.id}" has none`);
+              else if (other !== index - 1) error(file, `${here}: element "${related[0].name}" relates to the facing page, written on the page before; ${other === undefined ? 'this page faces none' : 'this page faces the one after it, write the relation there'}`);
+              else {
+                const before = compositions.find(c => c.id === story.pages[other].composition);
+                if (!before) error(file, `${here}: the facing page ${other + 1} names no composition for "facing" to relate to`);
+                else for (const e of related) {
+                  for (const [what, name] of [['facing', e.facing ? e.mirror ?? e.turn : undefined], ['baseline facing', e.baselineFacing ? e.baseline : undefined], ['rows facing', e.rows]] as const) {
+                    if (!name) continue;
+                    const target = before.elements?.find(o => o.name === name);
+                    if (!target) error(file, `${here}: element "${e.name}": "${what} ${name}": composition "${before.id}" of the facing page has no element "${name}"`);
+                    else if (what === 'baseline facing' && target.kind !== 'text' && target.kind !== 'items') error(file, `${here}: element "${e.name}": "baseline facing ${name}": it is a ${target.kind}, it has no baseline`);
+                    else if (what === 'rows facing' && !(target.kind === 'items' && (target.order === 'across' || target.balance === 'rows'))) error(file, `${here}: element "${e.name}": "rows facing ${name}": it has no rows (items "across" or "balance rows")`);
+                  }
+                }
+              }
+            }
+          }
           if (!composition || composition.mode !== 'regions' || !composition.regions || seen.has(as)) continue;
           seen.add(as);
           const told = new Set<string>();
@@ -320,9 +348,9 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
                 if (of?.role && !(purpose.use && brand.roles?.[purpose.use]?.[of.role])) say(`${where}: "${of.role}" is no role of purpose "${purpose.id}"'s kind of use (${purpose.use ?? 'it names none'})`);
                 if (of?.size?.kind === 'caps' && of.size.unit === 'lines' && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
                 if (of?.size?.kind === 'caps' && of.size.unit === 'fields' && rows !== undefined && of.size.n > rows) say(`${where}: capitals ${of.size.n} fields high, format "${format.id}" has ${rows} fields`);
-                // A mirrored element lies across the fold where the one it mirrors does
+                // A reflected element lies across the fold where the one it names does
                 let on: ParsedElement = e;
-                while (on.mirror) on = composition.elements!.find(o => o.name === on.mirror)!;
+                while ((on.mirror ?? on.turn) && !on.facing) on = composition.elements!.find(o => o.name === (on.mirror ?? on.turn))!;
                 if (of?.size?.kind === 'fit' && of.size.foldGap && !(page.spread && half !== undefined && on.cols[0] <= half && on.cols[1] > half)) say(`${where}: "fold gap" needs a spread and an element across its fold, "${e.slots[i]}" is not`);
               }
               const counted = [e.inset, ...e.gaps.map(g => g ?? undefined)].filter((n): n is number => !!n);

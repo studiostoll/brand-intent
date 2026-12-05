@@ -236,6 +236,29 @@ test('use: the slots name roles of that kind, not styles', () => {
     assertEq(own(added(with_('on 1-4 / 1-4: items nope columns 1-2 3-4 gap 0l 1l\n'))).some(m => m.includes('no line grid')), true, 'lines');
   });
 
+  test('regions: facing relations name elements of the page before that faces this one, document variables what the story says', () => {
+    const pages = (second: string, change: (f: BrandFiles) => void = () => {}) => added(f => {
+      regionsBase(f, 'id: printed\nimage: none\n\non 1-4 / 1: color sand\n');
+      f.brand!.brandColors = { ...f.brand!.brandColors, sand: '#eeddcc' };
+      const story = f.stories[0], p = purpose(f);
+      f.compositions.push(parseCompositionFile(`id: facing-page\nimage: none\n\n${second}`, 'facing-page.composition'));
+      p.preferredCompositions.push('facing-page');
+      story.pages = ['printed', 'printed', 'facing-page', 'printed'].map(composition => ({ purpose: p.id, composition, texts: {} }));
+      story.examples = [];
+      delete story.prompt;
+      f.formats.find(x => x.id === story.format)!.fold = 'inside';
+      change(f);
+    }).filter(m => m.includes('composition "facing-page"'));
+    assertEq(pages('on mirror facing sand: color sand\n'), [], 'holds');
+    assertEq(pages('on mirror facing clay: color sand\n').some(m => m.includes('has no element "clay"')), true, 'unknown');
+    assertEq(pages('on 1 / 1: color sand rows facing sand\n'.replace(' rows facing sand', ''), f => { f.stories[0].pages[1].composition = 'facing-page'; }).length, 0, 'no relation, no check');
+    assertEq(pages('on mirror facing sand: color sand\n', f => { f.formats.find(x => x.id === f.stories[0].format)!.fold = undefined; }).some(m => m.includes('"fold: inside"')), true, 'no fold');
+    assertEq(pages('on mirror facing sand: color sand\n', f => { f.stories[0].pages.splice(0, 1); }).some(m => m.includes('faces')), true, 'faces none before');
+    const folio = (value: string) => pages('on 1 / 1: text kicker\n', f => { const p = purpose(f); const slot = p.slots[0]; slot.value = value; const c = f.compositions[f.compositions.length - 1]; (c.elements![0] as { slots: string[] }).slots = [slot.id]; });
+    assertEq(folio('{folio}').filter(m => m.includes('fixed') || m.includes('{')), [], 'folio');
+    assertEq(folio('{story title}').some(m => m.includes('needs a "story title:" line')), true, 'story line');
+  });
+
   test('regions: a repeated region holds its item\'s slots, the others the rest', () => {
     const [a, b] = purpose(base()).slots.map(sl => sl.id);
     // The item's slot moves into item blocks in every example that writes it

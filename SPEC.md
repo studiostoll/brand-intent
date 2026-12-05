@@ -1884,7 +1884,28 @@ on 5-8 / 9: text lead baseline title
 |----------|-------------|
 | `on mirror NAME: ELEMENT` | In place of the cells: those of `NAME`, reflected at the sheet's middle (on a spread the fold): its fields, its columns counted from the other side. A cutout, text or logo without a side of its own takes the other side of `NAME`'s, so a cutout hangs from its other edge and a text is set from the other side. A picture is never flipped. `NAME` is not centred across |
 | `center-x LINE`, `center-y LINE` | A photo, cutout or color is moved off its cells, keeping their size, until the middle of what it shows (a cutout: of what is drawn) lies on the line: `page` (the sheet's middle), `fold` (`center-x` only, on a spread), or `NAME left\|right\|center` across, `NAME top\|foot\|center` down |
+| `on turn NAME: ELEMENT` | As `on mirror`, turned half round about the sheet's middle: the columns counted from the other side and the fields from the other end. A text or logo without a side or end of its own takes the other ones, a cutout the other side. Nothing it shows is turned |
 | `baseline NAME` | The first baseline of a text or items element stands on the first baseline of the text or items element `NAME`; its cells give its columns. A text takes no `top` or `bottom` with it |
+
+###### Across facing pages
+
+In a document folded on its pages' inside edge (`fold: inside`), pages 2 and 3, 4 and 5 and so on lie open side by side without being a [spread](#spreads): each its own page with its own composition. An element of the **second** of the two (the right page) may relate to an element of the first, written in the composition of the page before:
+
+```
+on turn facing scene: photo scene
+on mirror facing roaster: color sand
+on 1-6 / 6: text title baseline facing title
+on 1-12 / 8-12: items step across columns 1-4 5-8 9-12 rows facing area
+```
+
+| Relation | Description |
+|----------|-------------|
+| `on mirror facing NAME: ELEMENT` | The cells of the facing page's element `NAME`, reflected about the fold: the same fields, the columns counted from the other side of the page. Sides as with `on mirror` |
+| `on turn facing NAME: ELEMENT` | Those cells turned half round about the fold's middle: columns from the other side, fields from the other end. Sides and ends as with `on turn` |
+| `baseline facing NAME` | The first baseline on the first baseline of the facing page's text or items `NAME` |
+| `rows facing NAME` | Items that set rows (`across`, `balance rows`): each row starts where the same row of the facing page's items `NAME` starts, as far as both have rows. A row that would have to start higher than the items above it end doesn't hold |
+
+The facing page's composition is the one its story page names. `checkFiles` reports a relation on a page that faces no page, or only the one after it; a format without `fold: inside`; and a name the facing composition doesn't have. A spread faces no page. An implementation checks every facing relation on the pair as laid out and reports one that doesn't hold (`facing`); like the print area it can't be declared away.
 
 ##### Rules and declared breaks
 
@@ -2172,6 +2193,7 @@ A story is an ordered set of pages, posted or shared together: a carousel, a seq
 | `topic:` | string | No | Story topic: what the whole story is about, one sentence. People can change it per story; it guides AI writing and review on every page |
 | `scrim:` | `none` | No | No [scrim](#photo-look-block) on any page of the story, whatever the brand and the pages' purposes declare |
 | `place:` | string | No | [Place](#place-place) id the story speaks for. When omitted and the brand has exactly one place, the story speaks for that one; with several places, it speaks for the brand in general (sky and weather use the `.brand` `location`, place variables are not available) |
+| `story NAME:` | string | No | What the document says of itself: an issue, its date, a running title (repeatable, a name each). A text reads it as [`{story NAME}`](#document-variables). Fixed text, no variables |
 | `when:` | string | No | Name of a [`.time`](#time-time) entry the story fits: a window or a season. Implementations offer the story as a template only [in season](#when-in-season). Absent: all year |
 | `person:` | string | No | [Person](#person-person) id the story speaks about. Person variables resolve from it on every page that doesn't name its own |
 | `group:` | string | No | [Group](#group-group) id the story speaks about. Group variables resolve from it on every page that doesn't name its own |
@@ -2230,6 +2252,39 @@ It is laid out as one: its composition, in [regions](#regions-mode), counts twic
 Where the document goes out as pages (print, one PDF in reading order), a spread is two of them, left then right, each cut at its own trim: what lies across the fold ends at the one page's trim and goes on at the other's. With a bleed, each page's bleed beyond the fold shows what lies there; with `bleed: 0` there is none.
 
 A spread lies on the two middle pages of the story, counted in pages of the format: of N pages, pages N/2 and N/2 + 1, which face each other on one sheet only where N is a multiple of 4. So a story has at most one, and pages added or removed move the middle: of 8 pages the spread is pages 4 and 5, the story's fourth page, with three before it and three after. With a [page list](#page-lists) this holds for every count the story starts with. `checkStory` reports a spread anywhere else.
+
+### Document variables
+
+A story of several pages is a document, and a page's text may say what only the document knows. These variables resolve from the story, not from a date:
+
+| Variable | Resolves to |
+|----------|-------------|
+| `{folio}` | The number of the page, counted in pages of the format from 1: a [spread](#spreads) takes two. On a spread it is the number of the half the text stands on |
+| `{story NAME}` | The story's `story NAME:` line |
+| `{contents SLOT}` | A contents list: a line for every other page of the story that writes the slot `SLOT` (its own text, else the example's), in order, `**N** text`, the page's number in strong. The slot is the one that holds a page's title; a title on several lines is one line, a mark's signs go. A page without it isn't listed |
+
+```
+story issue: Issue 1
+story title: The Paper
+
+page
+  purpose: paper
+  composition: cover
+  dateline: {story issue}
+  contents: {contents title}
+```
+
+What a document says on every page, a folio or a running title, is written once: as the `value:` of a slot of the pages' purpose. The compositions that show it place the slot; on the others it isn't there.
+
+```
+slot folio
+  value: {folio}
+
+slot running
+  value: {story title}
+```
+
+`checkStory` reports a `{story NAME}` the story has no line for, a `{contents SLOT}` no page writes, and `{folio}` or `{contents SLOT}` in a story with a [page list](#page-lists), whose numbers aren't fixed; `checkFiles` the same in a purpose's `value:`, for the slots a page's composition places. `maxLength` counts them as what they say, a page number as three characters.
 
 ### Page lists
 

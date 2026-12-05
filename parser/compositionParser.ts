@@ -58,6 +58,19 @@ export type ParsedElement = {
   /** `on mirror NAME:`: the cells of the element `NAME`, reflected at the sheet's middle. `cols` and `fields` are 0
    *  until the sheet's columns are known (`placedElements`). */
   mirror?: string;
+  /** `on turn NAME:`: the element `NAME`'s cells turned half round about the sheet's middle (columns and fields
+   *  reflected). `cols` and `fields` are 0 until the sheet is known. */
+  turn?: string;
+  /** `on mirror facing NAME:`, `on turn facing NAME:`: `NAME` is an element of the page facing this one, written on the
+   *  page before; its cells are reflected about the fold's middle. */
+  facing?: true;
+  /** Of a facing relation: the sides (`h` left/right, `v` top/bottom) the line names itself; the others are the named
+   *  element's, reflected. */
+  sided?: ('h' | 'v')[];
+  /** `rows facing NAME` (items that set rows): each row starts where the same row of the facing page's items NAME does. */
+  rows?: string;
+  /** `baseline facing NAME`: `baseline` names an element of the page facing this one. */
+  baselineFacing?: true;
   /** `center-x LINE`, `center-y LINE`: the element is moved off its cells until its middle lies on the line. */
   center?: { x?: ElementLine; y?: ElementLine };
   /** `baseline NAME` (a text): its first baseline on the first baseline of the text element `NAME`. */
@@ -232,16 +245,40 @@ function readGridSize(words: string[], at: string): GridSize {
   return bad();
 }
 
-/** A composition's elements on a sheet of `columns` columns (both pages' on a spread): a mirrored element
- *  (`on mirror NAME:`) with the cells it takes, the named element's fields and its columns counted from the other side. */
-export function placedElements(composition: Pick<ParsedComposition, 'id' | 'elements'>, columns: number): ParsedElement[] {
-  const out: ParsedElement[] = [];
+/** What a composition's relations to the page facing it need: that page's elements, placed on its own columns, and the
+ *  grid's fields (a turn counts from the foot). */
+export interface PlacedOn { fields?: number; facing?: ParsedElement[] }
+
+const flipped = <T extends string>(side: T): T => (side === 'left' ? 'right' : side === 'right' ? 'left' : side === 'top' ? 'bottom' : side === 'bottom' ? 'top' : side) as T;
+
+/** A composition's elements on a sheet of `columns` columns (both pages' on a spread): a reflected element
+ *  (`on mirror NAME:`, `on turn NAME:`) with the cells it takes, the named element's columns counted from the other side,
+ *  a turned one's fields from the other end too. With `facing`, `NAME` is the facing page's, whose columns are as many:
+ *  about the fold's middle the same count. */
+export function placedElements(composition: Pick<ParsedComposition, 'id' | 'elements'>, columns: number, on: PlacedOn = {}): ParsedElement[] {
+  const out: ParsedElement[] = [], file = `${composition.id}.composition`;
   for (const e of composition.elements ?? []) {
-    if (!e.mirror) { out.push(e); continue; }
-    const of = out.find(o => o.name === e.mirror)!;
-    if (of.cols[1] > columns) throw new Error(`${composition.id}.composition: element "${of.name}" on columns ${of.cols.join('-')} lies outside the ${columns} columns`);
-    const placed: ParsedElement = { ...e, cols: [columns + 1 - of.cols[1], columns + 1 - of.cols[0]], fields: [...of.fields] as [number, number] };
-    itemsWithin(placed, `${composition.id}.composition`);
+    const name = e.mirror ?? e.turn;
+    if (!name) { out.push(e); continue; }
+    const what = `"on ${e.mirror ? 'mirror' : 'turn'}${e.facing ? ' facing' : ''} ${name}"`;
+    if (e.facing && !on.facing) throw new Error(`${file}: ${what} needs the page facing this one`);
+    const of = (e.facing ? on.facing! : out).find(o => o.name === name);
+    if (!of) throw new Error(`${file}: ${what}: the facing page has no element "${name}"`);
+    if (of.cols[1] > columns) throw new Error(`${file}: element "${of.name}" on columns ${of.cols.join('-')} lies outside the ${columns} columns`);
+    if (e.turn && on.fields === undefined) throw new Error(`${file}: ${what} needs the grid's fields`);
+    const fields: [number, number] = e.turn ? [on.fields! + 1 - of.fields[1], on.fields! + 1 - of.fields[0]] : [...of.fields];
+    let placed: ParsedElement = { ...e, cols: [columns + 1 - of.cols[1], columns + 1 - of.cols[0]], fields };
+    // A facing element's sides where its line names none: the named one's, reflected (on one sheet the parser did this)
+    if (e.facing) {
+      const sides = of as { h?: string; v?: string }, keep = placed as { h?: string; v?: string };
+      for (const side of ['h', 'v'] as const) {
+        if (keep[side] === undefined || sides[side] === undefined || e.sided?.includes(side) || side === 'v' && !e.turn) continue;
+        // A text on a baseline hangs where that says; a size that fits the columns has no side
+        if (side === 'v' && placed.baseline || side === 'h' && placed.kind === 'text' && placed.set?.some(x => x?.size?.kind === 'fit')) continue;
+        placed = { ...placed, [side]: flipped(sides[side]!) } as ParsedElement;
+      }
+    }
+    itemsWithin(placed, file);
     out.push(placed);
   }
   return out;
@@ -267,10 +304,10 @@ export function elementLine(line: ElementLine, axis: 'x' | 'y', sheet: { widthMm
  *  moved onto its line. `edges`: the sheet's (`formatEdges`). A cut-out or a logo is drawn inside this rectangle; where
  *  an implementation knows what a cut-out draws, `drawn` gives it, and the lines of the cut-out are those of its ink.
  *  A text's `baseline` moves it by its font, which only a layout knows: its rectangle here is its cells'. */
-export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elements'>, edges: { widthMm: number; heightMm: number; fold?: number; columns: { left: number; right: number }[]; fields: { top: number; foot: number }[]; lines: number[] }, drawn: Record<string, ElementBox> = {}): Record<string, ElementBox> {
+export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elements'>, edges: { widthMm: number; heightMm: number; fold?: number; columns: { left: number; right: number }[]; fields: { top: number; foot: number }[]; lines: number[] }, drawn: Record<string, ElementBox> = {}, facing?: ParsedElement[]): Record<string, ElementBox> {
   const lineMm = edges.lines.length > 1 ? edges.lines[1] - edges.lines[0] : 0;
   const out: Record<string, ElementBox> = {}, seen: Record<string, ElementBox> = {};
-  for (const e of placedElements(composition, edges.columns.length)) {
+  for (const e of placedElements(composition, edges.columns.length, { fields: edges.fields.length, facing })) {
     const l = edges.columns[e.cols[0] - 1], r = edges.columns[e.cols[1] - 1], t = edges.fields[e.fields[0] - 1], f = edges.fields[e.fields[1] - 1];
     if (!l || !r || !t || !f) throw new Error(`${composition.id}.composition: element "${e.name}" on ${e.cols.join('-')} / ${e.fields.join('-')} lies outside the sheet`);
     const inset = e.kind === 'text' ? (e.inset ?? 0) * lineMm : 0;
@@ -289,8 +326,8 @@ export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elemen
 
 /** `on COLS / FIELDS: KIND ...`, the line's part after `on`. */
 function readElement(rest: string, at: string, before: ParsedElement[]): ParsedElement {
-  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | items NAME ... | logo" or "on mirror NAME: ..."';
-  const mirrored = rest.match(/^mirror\s+(\S+)\s*:\s*(.+)$/);
+  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | items NAME ... | logo" or "on mirror|turn [facing] NAME: ..."';
+  const mirrored = rest.match(/^(mirror|turn)\s+(facing\s+)?([^\s:]+)\s*:\s*(.+)$/);
   const m = mirrored ? undefined : rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
   if (!mirrored && !m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
   const earlier = (name: string | undefined, what: string): ParsedElement => {
@@ -303,10 +340,12 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     if (a < 1 || b < a) throw new Error(`${at}: invalid ${what} "${v}" (counted from 1, ascending)`);
     return [a, b];
   };
-  const of = mirrored ? earlier(mirrored[1], '"on mirror"') : undefined;
-  if (of?.center?.x) throw new Error(`${at}: "on mirror ${of.name}": it is centred on a line across, it has no cells to mirror`);
-  const cells: { cols: [number, number]; fields: [number, number]; mirror?: string } = of ? { cols: [0, 0], fields: [0, 0], mirror: of.name } : { cols: range(m![1], 'columns'), fields: range(m![2], 'fields') };
-  const words = (mirrored ? mirrored[2] : m![3]).trim().split(/\s+/);
+  const how = mirrored?.[1] as 'mirror' | 'turn' | undefined, isFacing = !!mirrored?.[2];
+  // A facing element is another file's: its name is checked with the story (`checkFiles`)
+  const of = mirrored && !isFacing ? earlier(mirrored[3], `"on ${how}"`) : undefined;
+  if (of?.center?.x || of?.center?.y && how === 'turn') throw new Error(`${at}: "on ${how} ${of!.name}": it is centred on a line, it has no cells to ${how}`);
+  const cells: { cols: [number, number]; fields: [number, number]; mirror?: string; turn?: string; facing?: true } = mirrored ? { cols: [0, 0], fields: [0, 0], [how!]: mirrored[3], ...(isFacing ? { facing: true as const } : {}) } : { cols: range(m![1], 'columns'), fields: range(m![2], 'fields') };
+  const words = (mirrored ? mirrored[4] : m![3]).trim().split(/\s+/);
   const kind = words.shift()!;
   let as: string | undefined;
   const asAt = words.indexOf('as');
@@ -336,27 +375,41 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     center[axis] = { element: target.name, at: side as 'left' };
     words.splice(i, 3);
   }
-  let baseline: string | undefined;
+  const written = (k: string) => k === 'text' || k === 'items';
+  let baseline: string | undefined, baselineFacing = false;
   const baselineAt = words.indexOf('baseline');
   if (baselineAt !== -1) {
-    const target = earlier(words[baselineAt + 1], '"baseline"');
-    const written = (k: string) => k === 'text' || k === 'items';
-    if (!written(kind) || !written(target.kind)) throw new Error(`${at}: "baseline" sets a text's first baseline, or items', on that of a text or items`);
-    baseline = target.name;
-    words.splice(baselineAt, 2);
+    baselineFacing = words[baselineAt + 1] === 'facing';
+    const name = words[baselineAt + (baselineFacing ? 2 : 1)];
+    const target = baselineFacing ? undefined : earlier(name, '"baseline"');
+    if (baselineFacing && !name) throw new Error(`${at}: "baseline facing" names an element of the facing page`);
+    if (!written(kind) || target && !written(target.kind)) throw new Error(`${at}: "baseline" sets a text's first baseline, or items', on that of a text or items`);
+    baseline = name;
+    words.splice(baselineAt, baselineFacing ? 3 : 2);
+  }
+  let rows: string | undefined;
+  const rowsAt = words.findIndex((w, i) => w === 'rows' && words[i - 1] !== 'balance');
+  if (rowsAt !== -1) {
+    if (words[rowsAt + 1] !== 'facing' || !words[rowsAt + 2]) throw new Error(`${at}: expected "rows facing NAME": items whose rows start where those of the facing page's items NAME do`);
+    if (kind !== 'items') throw new Error(`${at}: "rows facing" sets the rows of items, a ${kind} has none`);
+    rows = words[rowsAt + 2];
+    words.splice(rowsAt, 3);
   }
   if ((center.x || center.y) && kind !== 'photo' && kind !== 'cutout' && kind !== 'color') throw new Error(`${at}: "center-x" and "center-y" move a photo, a cutout or a color; a ${kind} stands on its cells`);
-  const relations = { ...(center.x || center.y ? { center } : {}), ...(baseline ? { baseline } : {}), ...(breaks ? { breaks } : {}) };
-  // A mirrored element hangs from the other side where its line names none
+  const relations = { ...(center.x || center.y ? { center } : {}), ...(baseline ? { baseline } : {}), ...(baselineFacing ? { baselineFacing: true as const } : {}), ...(rows ? { rows } : {}), ...(breaks ? { breaks } : {}) };
+  // A reflected element hangs from the other side where its line names none, a turned one from the other end too
   const mirroredSide = <T extends string>(): T | undefined => {
     const h = of && 'h' in of ? of.h : undefined;
-    return h === undefined ? undefined : (h === 'left' ? 'right' : h === 'right' ? 'left' : h) as T;
+    return h === undefined ? undefined : flipped(h) as T;
   };
+  const turnedEnd = (): 'top' | 'bottom' | undefined => of && how === 'turn' && 'v' in of ? flipped(of.v) : undefined;
+  const sided: ('h' | 'v')[] = [];
+  const said = (side: 'h' | 'v') => { sided.push(side); };
   const id = (w: string | undefined, what: string): string => {
     if (!w || !/^[a-z][a-z0-9-]*$/.test(w)) throw new Error(`${at}: ${kind} needs ${what} (lowercase letters, digits and hyphens), got "${w ?? ''}"`);
     return w;
   };
-  const named = (name: string) => ({ name: as === undefined ? name : id(as, 'a name after "as"'), ...cells, ...relations });
+  const named = (name: string) => ({ name: as === undefined ? name : id(as, 'a name after "as"'), ...cells, ...relations, ...(isFacing && sided.length ? { sided: [...sided] } : {}) });
   const done = () => { if (words.length) throw new Error(`${at}: ${kind}: unexpected "${words.join(' ')}"`); };
   const take = <T extends string>(...allowed: T[]): T | undefined => {
     const i = words.findIndex(w => (allowed as string[]).includes(w));
@@ -364,9 +417,9 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
   };
   switch (kind) {
     case 'photo': { const photo = id(words.shift(), 'a photo key'); done(); return { ...named(photo), kind, photo }; }
-    case 'cutout': { const photo = id(words.shift(), 'a photo key'); const h = take('left', 'center', 'right') ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'left'; done(); return { ...named(photo), kind, photo, h }; }
+    case 'cutout': { const photo = id(words.shift(), 'a photo key'); const own = take('left', 'center', 'right'); if (own) said('h'); const h = own ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'left'; done(); return { ...named(photo), kind, photo, h }; }
     case 'color': { const color = id(words.shift(), 'a brand colour'); done(); return { ...named(color), kind, color }; }
-    case 'logo': { const v = take('top', 'bottom') ?? 'top', h = take('left', 'right') ?? mirroredSide<'left' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h }; }
+    case 'logo': { const ownV = take('top', 'bottom'), ownH = take('left', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? turnedEnd() ?? 'top', h = ownH ?? mirroredSide<'left' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h }; }
     case 'text': {
       let inset: number | undefined;
       const i = words.indexOf('inset');
@@ -376,10 +429,14 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
         inset = Number(n[1]);
         words.splice(i, 2);
       }
-      const written = take('top', 'bottom'), v = written ?? 'top';
-      if (baseline && written) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${written}"`);
+      const end = take('top', 'bottom');
+      if (end) said('v');
+      if (baseline && end) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${end}"`);
+      const v = end ?? (baseline ? undefined : turnedEnd()) ?? 'top';
       // A size that fits the columns has no side to mirror
-      const h = take('left', 'right') ?? (words.includes('fit') ? undefined : mirroredSide<'left' | 'right'>()) ?? 'left';
+      const ownH = take('left', 'right');
+      if (ownH) said('h');
+      const h = ownH ?? (words.includes('fit') ? undefined : mirroredSide<'left' | 'right'>()) ?? 'left';
       const slots: SlotId[] = [], gaps: (number | null)[] = [], set: (ElementSlot | null)[] = [];
       let gap: number | null = null;
       while (words.length) {
@@ -419,6 +476,7 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     }
     case 'items': {
       const flow = readItems(words, at);
+      if (rows && !(flow.order === 'across' || flow.balance === 'rows')) throw new Error(`${at}: "rows facing" sets the rows of items that have rows ("across" or "balance rows")`);
       const element: ParsedElement = { ...named(flow.items[0]), kind, ...flow };
       itemsWithin(element, at);
       return element;
