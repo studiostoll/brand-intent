@@ -1341,12 +1341,29 @@ The format file describes a canvas: platform, dimensions, safe zones. It knows n
 | `purposes:` | list | No | Valid purpose IDs for this format (default: all) |
 | `baseline:` | `Npt` or `Nmm` | No | Print only, with `fields:`. The height of a line of the page's [line grid](#line-grid) |
 | `fields:` | `Nl Nl` | With `baseline:` | A field's height and the distance between two fields, in lines (e.g. `5l 2l`) |
+| `edges:` | `cap Hmm` or `cap Hpt` | No | Print only, with the line grid. The fields stand on [type edges](#type-edges): H is the height of the running text's capitals, less than a line |
+| `print-area:` | `Nmm` | No | Print only. Nothing prints nearer than N mm to the trim, grounds and photos included: see [Print Area and Fold](#print-area-and-fold) |
+| `fold:` | `inside` | No | Print only. The pages face each other in pairs and fold on their inside edge |
 
 ### Line Grid
 
 A print format with `baseline:` and `fields:` stands on a line grid. The fields of `grid:` are each as high as `fields:` says, so the lines the page holds are rows × field + (rows − 1) × distance, and the margin is what they leave, half above and half below, the same on all four sides. It takes the place of the brand's print margin; the print gutter stays the distance between two columns. Format example: 12 fields of 5 lines, 2 apart, at 12 pt are 82 lines.
 
 Lines are counted from the top margin. Every text's first baseline stands on a line, and its leading is the nearest whole or half line to its style's. In [regions](#regions-mode) a distance may then be counted in lines, `Nl`: at least N lines from the baseline of the upper line to the capitals of the lower one, whose baseline stands on the next line. `0l` is no distance asked for: the next line the capitals fit on. A brand names the distances its compositions use in its print block (`lines:`).
+
+### Type Edges
+
+Without `edges:` a field is a run of whole line boxes. With `edges: cap H` it runs between the edges of its type: it starts on the top of the capitals of its first line and ends on the baseline of its last. What is placed on fields, a photo or a block, runs from that cap line to that baseline; a text in a field has its first baseline on the field's first line (larger type: on the first line its capitals fit below the field's top). The lines are counted from the first baseline, H below the top margin; a field of F lines is H + (F − 1) lines high, and from its foot to the next field's top are (G + 1) lines − H (`fields: Fl Gl`). That distance is also the gutter between two columns, in place of the brand's print gutter. The grid is rows × F + (rows − 1) × G lines, from the first capitals to the last baseline, and the margin is what it leaves, the same on all four sides.
+
+A sheet's edges have names: `field N top`, `field N foot`, `column N left`, `column N right` (N from 1, a spread's columns counted across both pages), line N's baseline, and `fold`.
+
+Example: 12 fields of 6 lines, 1 apart, at 12 pt with capitals of 2.35 mm are 83 lines; on a page 380 mm high the margin is 15.26 mm and the gutter 6.12 mm.
+
+### Print Area and Fold
+
+`print-area: N` is for a printer that takes no ink near the trim: the paper is the ground there. No ground, photo, rule, logo or letter, including accents and descenders, reaches nearer than N to the trim; a layout keeps its type inside, where need be a line further in. The grid's margin may not be smaller than N.
+
+With `fold: inside` the pages face each other in pairs, odd pages right of the fold, and the inside edge is the fold, not a trim: there the print area reaches the edge. A spread is one sheet with the fold down its middle; what lies across it prints.
 
 ### Safe Zone Model
 

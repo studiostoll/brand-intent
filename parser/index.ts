@@ -65,8 +65,8 @@ export type {
   LevelSlot,
 } from './types';
 
-export { parseFormatFile } from './formatParser';
-export type { ParsedFormat, FormatPages, FormatBaseline } from './formatParser';
+export { parseFormatFile, formatEdges } from './formatParser';
+export type { ParsedFormat, FormatPages, FormatBaseline, FormatEdges } from './formatParser';
 
 export { parsePurposeFile, checkPurpose } from './purposeParser';
 export type { ParsedPurpose, ParsedPurposeSlot, ParsedPurposeItem, ParsedItemTexts, ParsedExample, CountRange, Density, ListMarker } from './purposeParser';

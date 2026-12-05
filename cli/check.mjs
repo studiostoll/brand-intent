@@ -3278,6 +3278,7 @@ function parseInsets(parts, fileName, lineNum, field) {
   }
   throw new Error(`${fileName}:${lineNum}: ${field} requires 1, 2, or 4 values (got ${parts.length})`);
 }
+var inMm = (n, unit) => unit === "pt" ? parseFloat(n) * 25.4 / 72 : parseFloat(n);
 function scaleInsets(insets, factor) {
   return {
     top: Math.round(insets.top * factor),
@@ -3305,6 +3306,9 @@ function parseFormatFile(content, fileName) {
   let grid;
   let ruled;
   let fieldLines;
+  let edgeCap;
+  let printArea;
+  let fold;
   let danger = ZONE_NONE;
   let gridCrop = null;
   let comfortRaw;
@@ -3391,13 +3395,30 @@ function parseFormatFile(content, fileName) {
       case "baseline": {
         const m = value.match(/^(\d+(?:\.\d+)?)(pt|mm)$/);
         if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${lineNum}: baseline is the height of a line in pt or mm (e.g. "12pt"), got "${value}"`);
-        ruled = { mm: m[2] === "pt" ? parseFloat(m[1]) * 25.4 / 72 : parseFloat(m[1]), at: lineNum };
+        ruled = { mm: inMm(m[1], m[2]), at: lineNum };
         break;
       }
       case "fields": {
         const m = value.match(/^(\d+)l\s+(\d+)l$/);
         if (!m || Number(m[1]) < 1) throw new Error(`${fileName}:${lineNum}: fields is a field's height and the distance between two fields in lines (e.g. "5l 2l"), got "${value}"`);
         fieldLines = { field: Number(m[1]), gap: Number(m[2]), at: lineNum };
+        break;
+      }
+      case "edges": {
+        const m = value.match(/^cap\s+(\d+(?:\.\d+)?)(pt|mm)$/);
+        if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${lineNum}: edges is "cap HEIGHT" in pt or mm, the height of the running text's capitals (e.g. "cap 2.35mm"), got "${value}"`);
+        edgeCap = { mm: inMm(m[1], m[2]), at: lineNum };
+        break;
+      }
+      case "print-area": {
+        const m = value.match(/^(\d+(?:\.\d+)?)mm$/);
+        if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${lineNum}: print-area is how close to the trim anything may print, in mm (e.g. "15mm"), got "${value}"`);
+        printArea = { mm: parseFloat(m[1]), at: lineNum };
+        break;
+      }
+      case "fold": {
+        if (value !== "inside") throw new Error(`${fileName}:${lineNum}: fold must be inside, got "${value}"`);
+        fold = { at: lineNum };
         break;
       }
       case "danger": {
@@ -3442,10 +3463,22 @@ function parseFormatFile(content, fileName) {
     if (category !== "print" || widthMm === void 0 || heightMm === void 0) throw new Error(`${fileName}:${at}: a line grid is for a print format with a size in mm`);
     if (!grid) throw new Error(`${fileName}:${at}: a line grid counts the fields of "grid:", the format names none`);
     const lines2 = grid.rows * fieldLines.field + (grid.rows - 1) * fieldLines.gap;
-    const marginMm = (heightMm - lines2 * ruled.mm) / 2;
-    if (!(marginMm > 0)) throw new Error(`${fileName}:${at}: ${grid.rows} fields are ${lines2} lines, ${(lines2 * ruled.mm).toFixed(1)} mm: more than the page's ${heightMm} mm`);
+    const gridMm = edgeCap ? edgeCap.mm + (lines2 - 1) * ruled.mm : lines2 * ruled.mm;
+    const marginMm = (heightMm - gridMm) / 2;
+    if (!(marginMm > 0)) throw new Error(`${fileName}:${at}: ${grid.rows} fields are ${lines2} lines, ${gridMm.toFixed(1)} mm: more than the page's ${heightMm} mm`);
     baseline = { lineMm: ruled.mm, field: fieldLines.field, gap: fieldLines.gap, marginMm };
+    if (edgeCap) {
+      if (!(edgeCap.mm < ruled.mm)) throw new Error(`${fileName}:${edgeCap.at}: edges: capitals of ${edgeCap.mm.toFixed(2)} mm don't fit a line of ${ruled.mm.toFixed(2)} mm`);
+      baseline.capMm = edgeCap.mm;
+      baseline.gutterMm = (fieldLines.gap + 1) * ruled.mm - edgeCap.mm;
+      if (!(widthMm - 2 * marginMm - (grid.cols - 1) * baseline.gutterMm > 0)) throw new Error(`${fileName}:${edgeCap.at}: ${grid.cols} columns ${baseline.gutterMm.toFixed(1)} mm apart don't fit the page's ${widthMm} mm`);
+    }
   }
+  if (edgeCap && !baseline) throw new Error(`${fileName}:${edgeCap.at}: edges: type edges need a line grid ("baseline:" and "fields:")`);
+  for (const [key, given] of [["print-area", printArea], ["fold", fold]]) {
+    if (given && (category !== "print" || widthMm === void 0 || heightMm === void 0)) throw new Error(`${fileName}:${given.at}: ${key} is for a print format with a size in mm`);
+  }
+  if (printArea && baseline && baseline.marginMm < printArea.mm) throw new Error(`${fileName}:${printArea.at}: print-area: the grid's margin is ${baseline.marginMm.toFixed(2)} mm, it would print inside the ${printArea.mm} mm that stay blank`);
   const effectiveDpi = dpi ?? 300;
   if (widthMm !== void 0 && heightMm !== void 0) {
     const pxPerMm = effectiveDpi / 25.4;
@@ -3484,6 +3517,8 @@ function parseFormatFile(content, fileName) {
     bleedMm,
     pages,
     ...baseline ? { baseline } : {},
+    ...printArea ? { printAreaMm: printArea.mm } : {},
+    ...fold ? { fold: "inside" } : {},
     grid,
     danger,
     gridCrop,

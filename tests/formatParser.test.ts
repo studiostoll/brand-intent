@@ -4,7 +4,7 @@
  * Run: npm test
  */
 
-import { parseFormatFile } from '../parser/formatParser';
+import { parseFormatFile, formatEdges } from '../parser/formatParser';
 
 let pass = 0;
 let fail = 0;
@@ -116,6 +116,37 @@ test('a malformed pages range is refused', () => {
   assertThrows(() => parseFormatFile(format('print') + 'pages: 8-4\n', 'f.format'), 'MIN ≤ MAX');
   assertThrows(() => parseFormatFile(format('print') + 'pages: 4-62 by 4\n', 'f.format'), 'multiples of STEP');
   assertThrows(() => parseFormatFile(format('instagram') + 'pages: 1-4\n', 'f.format'), 'print format');
+});
+
+console.log('\ntype edges, print area, fold:');
+
+const edged = (extra: string) => parseFormatFile('id: x\nlabel: X\nsublabel: X\ncategory: print\nsize: 289mm 380mm\ngrid: 12 12\nbaseline: 12pt\nfields: 6l 1l\n' + extra, 'x.format');
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+test('fields run from a cap line to a baseline, the gutter is the gap between two fields', () => {
+  const b = edged('edges: cap 2.346mm\n').baseline!;
+  assertEq([r2(b.marginMm), r2(b.gutterMm!)], [15.26, 6.12], 'margin and gutter');
+  const e = formatEdges(edged('edges: cap 2.346mm\n'));
+  assertEq([r2(e.fields[0].top), r2(e.fields[0].foot - e.fields[0].top), r2(e.fields[1].top - e.fields[0].foot)], [15.26, 23.51, 6.12], 'fields');
+  assertEq([r2(e.columns[0].left), r2(e.columns[11].right), r2(e.columns[1].left - e.columns[0].right)], [15.26, 273.74, 6.12], 'columns');
+  assertEq([e.lines.length, r2(e.lines[0]), r2(e.lines[82]), r2(e.fields[11].foot)], [83, 17.61, 364.74, 364.74], 'lines');
+});
+
+test('the print area stays off the trim, not off the fold', () => {
+  const f = edged('edges: cap 2.346mm\nprint-area: 15mm\nfold: inside\n');
+  assertEq(formatEdges(f, { page: 1 }).printArea, { left: 0, top: 15, right: 274, bottom: 365 }, 'a right page');
+  assertEq(formatEdges(f, { page: 2 }).printArea, { left: 15, top: 15, right: 289, bottom: 365 }, 'a left page');
+  const s = formatEdges(f, { spread: true });
+  assertEq([s.fold, s.printArea, s.columns.length, r2(s.columns[12].left)], [289, { left: 15, top: 15, right: 563, bottom: 365 }, 24, 304.26], 'a spread');
+});
+
+test('type edges, print area and fold are refused where they can\'t hold', () => {
+  assertThrows(() => printed('edges: cap 2mm\n'), 'need a line grid');
+  assertThrows(() => edged('edges: 2mm\n'), 'cap HEIGHT');
+  assertThrows(() => edged('edges: cap 5mm\n'), 'don\'t fit a line');
+  assertThrows(() => edged('edges: cap 2.346mm\nprint-area: 16mm\n'), 'stay blank');
+  assertThrows(() => parseFormatFile(format('instagram') + 'print-area: 5mm\n', 'f.format'), 'for a print format');
+  assertThrows(() => edged('fold: outside\n'), 'fold must be');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
