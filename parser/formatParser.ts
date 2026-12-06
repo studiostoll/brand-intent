@@ -13,6 +13,9 @@ import type { ZoneInsets } from './types';
 
 // ── Parsed types ───────────────────────────────────────────────────────────────
 
+/** Where a format's guidelines come from: the issuer's name, the page read, the day it was read, a short summary. */
+export interface FormatSource { name?: string; url: string; date: string; note?: string }
+
 export interface ParsedFormat {
   id: string;
   /** Optional display name (from `name:` key). Falls back to label if not set. */
@@ -40,6 +43,9 @@ export interface ParsedFormat {
   printAreaMm?: number;
   /** Print only (`fold: inside`): the pages face each other in pairs and fold on their inside edge. */
   fold?: 'inside';
+  /** Where the format's guidelines come from (`source-name`, `source`, `source-date`, `source-note`): the issuer, the
+   *  page read, the day it was read (YYYY-MM-DD) and a short summary. Information only; nothing is derived from it. */
+  source?: FormatSource;
   // Optional grid override — absent means auto portrait/landscape selection
   grid?: { rows: number; cols: number };
   // Zones — always stored in px (mm values converted during parse)
@@ -132,6 +138,7 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
   let edgeCap: { mm: number; at: number } | undefined;
   let printArea: { mm: number; at: number } | undefined;
   let fold: { at: number } | undefined;
+  const sourceKeys: { name?: string; url?: string; date?: string; note?: string; at?: number } = {};
   let danger: ZoneInsets = ZONE_NONE;
   let gridCrop: ZoneInsets | null = null;
   let comfortRaw: number | undefined;   // px for screen, mm for print/signage
@@ -269,6 +276,20 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
         break;
       }
 
+      case 'source-name': case 'source': case 'source-date': case 'source-note': {
+        sourceKeys.at ??= lineNum;
+        if (!value) throw new Error(`${fileName}:${lineNum}: ${key} is empty`);
+        if (key === 'source') {
+          if (!/^https?:\/\/\S+$/.test(value)) throw new Error(`${fileName}:${lineNum}: source is the address of the page read (https://…), got "${value}"`);
+          sourceKeys.url = value;
+        } else if (key === 'source-date') {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))) throw new Error(`${fileName}:${lineNum}: source-date is the day the source was read, YYYY-MM-DD, got "${value}"`);
+          sourceKeys.date = value;
+        } else if (key === 'source-name') sourceKeys.name = value;
+        else sourceKeys.note = value;
+        break;
+      }
+
       case 'danger': {
         const parts = value.split(/\s+/);
         danger = parseInsets(parts, fileName, lineNum, 'danger');
@@ -341,6 +362,11 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
   }
   if (printArea && baseline && baseline.marginMm < printArea.mm) throw new Error(`${fileName}:${printArea.at}: print-area: the grid's margin is ${baseline.marginMm.toFixed(2)} mm, it would print inside the ${printArea.mm} mm that stay blank`);
 
+  // ── The source ───────────────────────────────────────────────────────────────
+  if (sourceKeys.at !== undefined && (!sourceKeys.url || !sourceKeys.date)) throw new Error(`${fileName}:${sourceKeys.at}: a source needs "source:" (the page's address) and "source-date:" (the day it was read)`);
+  const source: FormatSource | undefined = sourceKeys.url && sourceKeys.date
+    ? { ...(sourceKeys.name ? { name: sourceKeys.name } : {}), url: sourceKeys.url, date: sourceKeys.date, ...(sourceKeys.note ? { note: sourceKeys.note } : {}) } : undefined;
+
   // ── Resolve px dimensions for mm-based formats ───────────────────────────────
   const effectiveDpi = dpi ?? 300;
   if (widthMm !== undefined && heightMm !== undefined) {
@@ -381,6 +407,7 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
     ...(baseline ? { baseline } : {}),
     ...(printArea ? { printAreaMm: printArea.mm } : {}),
     ...(fold ? { fold: 'inside' as const } : {}),
+    ...(source ? { source } : {}),
     grid,
     danger, gridCrop,
     comfort, comfortMm,

@@ -1345,6 +1345,10 @@ The format file describes a canvas: platform, dimensions, safe zones. It knows n
 | `edges:` | `cap Hmm` or `cap Hpt` | No | Print only, with the line grid. The fields stand on [type edges](#type-edges): H is the height of the running text's capitals, less than a line |
 | `print-area:` | `Nmm` | No | Print only. Nothing prints nearer than N mm to the trim, grounds and photos included: see [Print Area and Fold](#print-area-and-fold) |
 | `fold:` | `inside` | No | Print only. The pages face each other in pairs and fold on their inside edge |
+| `source:` | `https://…` | No | Any category. The page the format's guidelines were read on. Comes with `source-date:` |
+| `source-date:` | `YYYY-MM-DD` | With `source:` | The day that page was read; an app shows when it is old |
+| `source-name:` | text | No | Who issues the guidelines (e.g. a printer) |
+| `source-note:` | text | No | A short summary of what the source says. No ` #` in it |
 
 ### Line Grid
 

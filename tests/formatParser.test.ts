@@ -140,6 +140,16 @@ test('the print area stays off the trim, not off the fold', () => {
   assertEq([s.fold, s.printArea, s.columns.length, r2(s.columns[12].left)], [289, { left: 15, top: 15, right: 563, bottom: 365 }, 24, 304.26], 'a spread');
 });
 
+test('a format names where its guidelines come from', () => {
+  const src = 'source-name: Newspaper Club\nsource: https://example.com/a#b\nsource-date: 2026-12-06\nsource-note: No bleed, 4 to 64 pages\n';
+  assertEq(printed(src).source, { name: 'Newspaper Club', url: 'https://example.com/a#b', date: '2026-12-06', note: 'No bleed, 4 to 64 pages' }, 'source');
+  assertEq(printed('').source, undefined, 'no source');
+  assertThrows(() => printed('source: https://example.com\n'), 'source-date');
+  assertThrows(() => printed('source-date: 2026-12-06\n'), 'source');
+  assertThrows(() => printed('source: example.com\nsource-date: 2026-12-06\n'), 'address');
+  assertThrows(() => printed('source: https://example.com\nsource-date: 6.12.2026\n'), 'YYYY-MM-DD');
+});
+
 test('type edges, print area and fold are refused where they can\'t hold', () => {
   assertThrows(() => printed('edges: cap 2mm\n'), 'need a line grid');
   assertThrows(() => edged('edges: 2mm\n'), 'cap HEIGHT');
