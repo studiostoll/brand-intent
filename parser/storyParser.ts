@@ -188,6 +188,8 @@ export interface ParsedStoryPage {
   /** `continues: true`: the page takes the items that didn't fit on the page before it, in that page's purpose and
    *  composition. It lists no items of its own. */
   continues?: true;
+  /** `section: NAME`: the page belongs to a section. A contents list names a section once, at its first page. */
+  section?: string;
   /** `spread: true`: the page lies across two pages of the format, side by side. Its composition counts twice the
    *  format's columns, each half between its own margins. Only on the two middle pages of the story. */
   spread?: true;
@@ -465,7 +467,7 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
       if (indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent in page (page keys use 2 spaces)`);
       if (readPlacedPhoto(line, lineNum, currentPage)) continue;
       if (/^when\s*:/.test(line)) throw new Error(`${fileName}:${lineNum}: when: is not a page key: a page about an occasion names its work with "work:" (an event is a work since v0.44); a window or season goes on the story`);
-      const read = readKey(line, lineNum, currentPage, ['purpose', 'composition', 'illustration', 'photo', 'video', 'placeholder', 'theme', 'background', 'place', 'person', 'group', 'work', 'repeat', 'continues', 'spread'], true);
+      const read = readKey(line, lineNum, currentPage, ['purpose', 'composition', 'illustration', 'photo', 'video', 'placeholder', 'theme', 'background', 'place', 'person', 'group', 'work', 'repeat', 'continues', 'spread', 'section'], true);
       if (read && 'multi' in read) { multiKey = read.multi; multiIndent = 4; }
       else if (read?.key === 'purpose') currentPage.purpose = read.value;
       else if (read?.key === 'place' || read?.key === 'person' || read?.key === 'group' || read?.key === 'work') {
@@ -499,6 +501,10 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
       else if (read?.key === 'continues') {
         if (read.value !== 'true' && read.value !== 'false') throw new Error(`${fileName}:${lineNum}: invalid continues "${read.value}" (expected true or false)`);
         if (read.value === 'true') currentPage.continues = true;
+      }
+      else if (read?.key === 'section') {
+        if (!/^[a-z0-9][a-z0-9-]*$/.test(read.value)) throw new Error(`${fileName}:${lineNum}: invalid section "${read.value}" (expected a name of lowercase letters, digits and hyphens)`);
+        currentPage.section = read.value;
       }
       else if (read?.key === 'spread') {
         if (read.value !== 'true' && read.value !== 'false') throw new Error(`${fileName}:${lineNum}: invalid spread "${read.value}" (expected true or false)`);
@@ -851,12 +857,15 @@ export function isDocumentVariable(name: string): boolean {
 }
 
 /** What a contents list names: every page but `except` that writes `slot` (its own text, else that of the
- *  example, from 0), with its number, in the document's order. A title on several lines is one; its mark's signs go. */
+ *  example, from 0), with its number, in the document's order; the pages of one `section:` once, at the first. A title on several lines is one; its mark's signs go. */
 export function storyContents(story: Pick<ParsedStory, 'pages' | 'examples'>, slot: string, except: number, example = 0): { page: number; title: string }[] {
-  const folios = storyFolios(story);
+  const folios = storyFolios(story), sections = new Set<string>();
   return story.pages.flatMap((page, i) => {
     const text = page.texts[slot as SlotId] ?? story.examples[example]?.pages.find(p => p.page === i + 1)?.texts[slot as SlotId];
-    return i === except || !text ? [] : [{ page: folios[i], title: unmarkedText(text).replace(/\s*\n\s*/g, ' ') }];
+    // A section is named once, at its first page that writes the slot
+    const again = !!page.section && sections.has(page.section);
+    if (page.section && text) sections.add(page.section);
+    return i === except || !text || again ? [] : [{ page: folios[i], title: unmarkedText(text).replace(/\s*\n\s*/g, ' ') }];
   });
 }
 

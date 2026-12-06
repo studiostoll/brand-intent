@@ -773,6 +773,13 @@ test('document: folio, story lines and a contents list from the pages', () => {
   assertEq(resolveDocumentVariables('{folio} {date}', PAPER_STORY, 2, { folio: 4 }), '4 {date}');
 });
 
+test('document: the pages of a section are one line of a contents list, at the first', () => {
+  const story = parseStoryFile(`${HEAD}page\n  purpose: notice\n  primary: {contents secondary}\n\npage\n  purpose: notice\n  secondary: Bread\n\npage\n  purpose: notice\n  section: loaves\n  secondary: Rye\n\npage\n  purpose: notice\n  section: loaves\n  secondary: Spelt\n\npage\n  purpose: notice\n  secondary: Come by\n`, 's.story');
+  assertEq(story.pages.map(p => p.section), [undefined, undefined, 'loaves', 'loaves', undefined]);
+  assertEq(resolveDocumentVariables(story.pages[0].texts.primary!, story, 0), '**2**\u2002Bread\n**3**\u2002Rye\n**5**\u2002Come by');
+  assertThrows(() => parseStoryFile(`${HEAD}page\n  purpose: notice\n  section: Loaves\n`, 's.story'), 'invalid section');
+});
+
 test('document: what a story cannot answer', () => {
   const problems = (text: string, head = '') => checkStory(parseStoryFile(`${HEAD}${head}page\n  purpose: notice\n  primary: ${text}\n`, 's.story'), BRAND, 's.story');
   assertEq(problems('{story issue}', 'story issue: 3\n'), []);
