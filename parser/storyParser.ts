@@ -585,16 +585,16 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
   if (!id) throw new Error(`${fileName}: missing story id (add "id:" line)`);
   if (!format) throw new Error(`${fileName}: missing "format:" line`);
   if (pages.length === 0) throw new Error(`${fileName}: no pages defined`);
-  // A page that continues the one before takes its purpose and composition; it may name them, the same
+  // A page that continues the one before takes its purpose, and its composition unless it names another of that purpose
+  // (a left and a right page are two compositions); it may name the purpose, the same
   for (const [i, p] of pages.entries()) {
     if (!p.continues) continue;
     const before = pages[i - 1];
     if (!before) throw new Error(`${fileName}:${p.line}: the first page continues none ("continues: true" takes what didn't fit on the page before)`);
     if (p.repeat || before.repeat) throw new Error(`${fileName}:${p.line}: a page list's page neither continues nor is continued`);
     if (p.purpose && p.purpose !== before.purpose) throw new Error(`${fileName}:${p.line}: the page continues page ${i} in purpose "${before.purpose}", not "${p.purpose}"`);
-    if (p.composition && p.composition !== before.composition) throw new Error(`${fileName}:${p.line}: the page continues page ${i} in composition "${before.composition ?? '(the purpose\'s)'}", not "${p.composition}"`);
     p.purpose = before.purpose;
-    if (before.composition) p.composition = before.composition;
+    if (!p.composition && before.composition) p.composition = before.composition;
   }
   // A spread's composition counts twice the columns of a page: no items flow between it and a page, and it is no
   // copy of a page list (checkStory says where it may lie)

@@ -313,6 +313,10 @@ test('continues: a page takes what didn\'t fit on the page before', () => {
   assertThrows(() => parse('page\n  continues: true\n'), 'the first page continues none');
   assertThrows(() => parse('page\n  purpose: calendar\n\npage\n  purpose: notice\n  continues: true\n'), 'not "notice"');
   assertThrows(() => parse('page\n  purpose: calendar\n\npage\n  continues: yes\n'), 'invalid continues "yes"');
+  // A continuing page may name a composition of its own (a right page after a left one); without, it takes the one before
+  const own = parse('page\n  purpose: calendar\n  composition: cal\n\npage\n  continues: true\n  composition: cal-facing\n\npage\n  continues: true\n');
+  assertEq(own.pages[1].composition, 'cal-facing', 'its own composition');
+  assertEq(own.pages[2].composition, 'cal-facing', 'the next takes the one before it');
   assertThrows(() => parse('page\n  purpose: calendar\n\npage\n  continues: true\n\nexample\n  page 2\n    month\n      month: Juni\n'), 'its items are those that didn\'t fit there');
 });
 
