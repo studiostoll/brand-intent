@@ -2581,7 +2581,7 @@ background ${id}
     const cqmin = (key) => {
       const p = props[key];
       const n = /^\d+(?:\.\d+)?$/.test(p.value) ? parseFloat(p.value) : NaN;
-      if (!(n > 0)) throw new Error(`${fileName}:${p.line}: finish "${id}" ${key}: must be a number above 0, in cqmin (% of the canvas's shorter side), got "${p.value}"`);
+      if (!(n > 0)) throw new Error(`${fileName}:${p.line}: finish "${id}" ${key}: must be a number above 0, in cqmin (% of the canvas's shorter side; scale: also takes millimetres, e.g. 52mm), got "${p.value}"`);
       return n;
     };
     const blend = props["blend"]?.value ?? "overlay";
@@ -2612,7 +2612,11 @@ background ${id}
       def.fit = fit;
       if (fit === "tile") {
         if (!props["scale"]) throw new Error(`${fileName}:${line}: finish "${id}" is tiled and needs "scale:", the width of one tile in cqmin`);
-        def.scale = cqmin("scale");
+        const mm = props["scale"].value.match(/^(\d+(?:\.\d+)?)mm$/);
+        if (mm) {
+          if (!(parseFloat(mm[1]) > 0)) throw new Error(`${fileName}:${props["scale"].line}: finish "${id}" scale: must be above 0 mm, got "${props["scale"].value}"`);
+          def.scaleMm = parseFloat(mm[1]);
+        } else def.scale = cqmin("scale");
       } else if (props["scale"]) {
         throw new Error(`${fileName}:${props["scale"].line}: finish "${id}" has scale:, but only a tiled image takes one (fit: cover fills the page)`);
       }
@@ -3315,6 +3319,7 @@ function parseFormatFile(content, fileName) {
   let edgeCap;
   let printArea;
   let fold;
+  const sourceKeys = {};
   let danger = ZONE_NONE;
   let gridCrop = null;
   let comfortRaw;
@@ -3427,6 +3432,22 @@ function parseFormatFile(content, fileName) {
         fold = { at: lineNum };
         break;
       }
+      case "source-name":
+      case "source":
+      case "source-date":
+      case "source-note": {
+        sourceKeys.at ??= lineNum;
+        if (!value) throw new Error(`${fileName}:${lineNum}: ${key} is empty`);
+        if (key === "source") {
+          if (!/^https?:\/\/\S+$/.test(value)) throw new Error(`${fileName}:${lineNum}: source is the address of the page read (https://\u2026), got "${value}"`);
+          sourceKeys.url = value;
+        } else if (key === "source-date") {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))) throw new Error(`${fileName}:${lineNum}: source-date is the day the source was read, YYYY-MM-DD, got "${value}"`);
+          sourceKeys.date = value;
+        } else if (key === "source-name") sourceKeys.name = value;
+        else sourceKeys.note = value;
+        break;
+      }
       case "danger": {
         const parts = value.split(/\s+/);
         danger = parseInsets(parts, fileName, lineNum, "danger");
@@ -3485,6 +3506,8 @@ function parseFormatFile(content, fileName) {
     if (given && (category !== "print" || widthMm === void 0 || heightMm === void 0)) throw new Error(`${fileName}:${given.at}: ${key} is for a print format with a size in mm`);
   }
   if (printArea && baseline && baseline.marginMm < printArea.mm) throw new Error(`${fileName}:${printArea.at}: print-area: the grid's margin is ${baseline.marginMm.toFixed(2)} mm, it would print inside the ${printArea.mm} mm that stay blank`);
+  if (sourceKeys.at !== void 0 && (!sourceKeys.url || !sourceKeys.date)) throw new Error(`${fileName}:${sourceKeys.at}: a source needs "source:" (the page's address) and "source-date:" (the day it was read)`);
+  const source = sourceKeys.url && sourceKeys.date ? { ...sourceKeys.name ? { name: sourceKeys.name } : {}, url: sourceKeys.url, date: sourceKeys.date, ...sourceKeys.note ? { note: sourceKeys.note } : {} } : void 0;
   const effectiveDpi = dpi ?? 300;
   if (widthMm !== void 0 && heightMm !== void 0) {
     const pxPerMm = effectiveDpi / 25.4;
@@ -3525,6 +3548,7 @@ function parseFormatFile(content, fileName) {
     ...baseline ? { baseline } : {},
     ...printArea ? { printAreaMm: printArea.mm } : {},
     ...fold ? { fold: "inside" } : {},
+    ...source ? { source } : {},
     grid,
     danger,
     gridCrop,
@@ -4617,11 +4641,18 @@ function readElement(rest, at, before) {
     const i = words.findIndex((w) => allowed.includes(w));
     return i === -1 ? void 0 : words.splice(i, 1)[0];
   };
+  if (words.includes("borderless") && kind !== "photo" && kind !== "color") throw new Error(`${at}: "borderless" runs a photo or a color to the trim, a ${kind} stands on its cells`);
+  const edgeless = () => {
+    if (!take("borderless")) return {};
+    if (center.x || center.y) throw new Error(`${at}: "borderless" runs the element's cells on the sheet's edge to the trim; "center-x" and "center-y" move it off them`);
+    return { borderless: true };
+  };
   switch (kind) {
     case "photo": {
       const photo = id(words.shift(), "a photo key");
+      const borderless = edgeless();
       done();
-      return { ...named(photo), kind, photo };
+      return { ...named(photo), kind, photo, ...borderless };
     }
     case "cutout": {
       const photo = id(words.shift(), "a photo key");
@@ -4633,8 +4664,9 @@ function readElement(rest, at, before) {
     }
     case "color": {
       const color = id(words.shift(), "a brand colour");
+      const borderless = edgeless();
       done();
-      return { ...named(color), kind, color };
+      return { ...named(color), kind, color, ...borderless };
     }
     case "logo": {
       const colorAt = words.indexOf("color");

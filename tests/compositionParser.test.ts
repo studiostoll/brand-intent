@@ -425,6 +425,20 @@ test('on: each element\'s edges in mm, a text\'s inset lines in from its cells',
   assertThrows(() => elementEdges(ruled('on 13 / 1: color sand\n'), edges), /outside the sheet/, 'past the columns');
 });
 
+test('on: borderless runs a photo or color from the sheet\'s edge to the trim', () => {
+  const edges = formatEdges(parseFormatFile('id: s\nlabel: S\nsublabel: S\ncategory: print\nsize: 170mm 250mm\ngrid: 12 12\nbaseline: 11pt\nfields: 4l 1l\nedges: cap 2.415mm\nbleed: 5\n', 's.format'));
+  const at = elementEdges(ruled('on 1-5 / 1-12: photo scene borderless\non 6-12 / 1-5: color sand borderless\non 6-8 / 7-8: photo small\n'), edges);
+  assertEq(at.scene, { left: 0, right: edges.columns[4].right, top: 0, foot: 250 });
+  assertEq(at.sand, { left: edges.columns[5].left, right: 170, top: 0, foot: edges.fields[4].foot });
+  assertEq(at.small.left, edges.columns[5].left);
+  assertEq((placedElements(ruled('on 1 / 1: photo a borderless\n'), 12)[0] as { borderless?: true }).borderless, true);
+  assertThrows(() => elementEdges(ruled('on 2-5 / 2-5: photo a borderless\n'), edges), /none of its cells lies on the sheet's edge/, 'inside');
+  assertThrows(() => ruled('on 1 / 1: text title borderless\n'), /"borderless" runs a photo or a color/, 'text');
+  assertThrows(() => ruled('on 1 / 1: color sand\non 1 / 1: photo a center-x sand left borderless\n'), /move it off them/, 'centred');
+  const tabloid = formatEdges(parseFormatFile('id: t\nlabel: T\nsublabel: T\ncategory: print\nsize: 289mm 380mm\ngrid: 12 12\nbaseline: 12pt\nfields: 6l 1l\nedges: cap 2.346mm\nprint-area: 15mm\n', 't.format'));
+  assertThrows(() => elementEdges(ruled('on 1-5 / 1-12: photo scene borderless\n'), tabloid), /has a print area/, 'print area');
+});
+
 test('on: turn takes the cells half round, sides and ends flipped', () => {
   const c = ruled('on 2-4 / 1-3: text title\non turn title: text lead\non 1 / 1: logo top left\n');
   const placed = placedElements(c, 12, { fields: 12 });

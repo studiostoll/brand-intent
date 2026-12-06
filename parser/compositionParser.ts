@@ -80,6 +80,9 @@ export type ParsedElement = {
   baseline?: string;
   /** `breaks RULE ...`: the grid rules this element breaks on purpose. */
   breaks?: GridRule[];
+  /** `borderless` (a photo or color): each side on the sheet's outermost column or field runs on to the trim
+   *  (`borderlessBox`). */
+  borderless?: true;
 } & (
   /** A photo of the story (`photo KEY:` there), cropped to fill the cells. */
   | { kind: 'photo'; photo: string }
@@ -312,7 +315,7 @@ export function elementLine(line: ElementLine, axis: 'x' | 'y', sheet: { widthMm
  *  moved onto its line. `edges`: the sheet's (`formatEdges`). A cut-out or a logo is drawn inside this rectangle; where
  *  an implementation knows what a cut-out draws, `drawn` gives it, and the lines of the cut-out are those of its ink.
  *  A text's `baseline` moves it by its font, which only a layout knows: its rectangle here is its cells'. */
-export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elements'>, edges: { widthMm: number; heightMm: number; fold?: number; columns: { left: number; right: number }[]; fields: { top: number; foot: number }[]; lines: number[] }, drawn: Record<string, ElementBox> = {}, facing?: ParsedElement[]): Record<string, ElementBox> {
+export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elements'>, edges: { widthMm: number; heightMm: number; fold?: number; printArea?: object; columns: { left: number; right: number }[]; fields: { top: number; foot: number }[]; lines: number[] }, drawn: Record<string, ElementBox> = {}, facing?: ParsedElement[]): Record<string, ElementBox> {
   const lineMm = edges.lines.length > 1 ? edges.lines[1] - edges.lines[0] : 0;
   const out: Record<string, ElementBox> = {}, seen: Record<string, ElementBox> = {};
   for (const e of placedElements(composition, edges.columns.length, { fields: edges.fields.length, facing })) {
@@ -320,6 +323,7 @@ export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elemen
     if (!l || !r || !t || !f) throw new Error(`${composition.id}.composition: element "${e.name}" on ${e.cols.join('-')} / ${e.fields.join('-')} lies outside the sheet`);
     const inset = e.kind === 'text' ? (e.inset ?? 0) * lineMm : 0;
     let box = { left: l.left, right: r.right, top: t.top + inset, foot: f.foot - inset };
+    if (e.borderless) box = borderlessBox(e, box, { widthMm: edges.widthMm, heightMm: edges.heightMm, columns: edges.columns.length, fields: edges.fields.length, printArea: !!edges.printArea }, `${composition.id}.composition`);
     const ink = drawn[e.name];
     // What is centred is what the element shows: a cut-out's ink where it is known, else its cells
     const shows = ink ?? box;
@@ -330,6 +334,16 @@ export function elementEdges(composition: Pick<ParsedComposition, 'id' | 'elemen
     seen[e.name] = move(shows);
   }
   return out;
+}
+
+/** The box of a `borderless` element: each side whose cells lie on the sheet's outermost column or field runs on to
+ *  the trim, the others stay on its cells (`box`). Refused where none lies on the edge, and on a format with a print
+ *  area, where no ink comes near the trim. An implementation that places elements itself takes the box from here. */
+export function borderlessBox(e: Pick<ParsedElement, 'name' | 'cols' | 'fields'>, box: ElementBox, sheet: { widthMm: number; heightMm: number; columns: number; fields: number; printArea?: boolean }, file: string): ElementBox {
+  if (sheet.printArea) throw new Error(`${file}: element "${e.name}" is borderless, but the format has a print area: no ink comes near its trim`);
+  const left = e.cols[0] === 1, right = e.cols[1] === sheet.columns, top = e.fields[0] === 1, foot = e.fields[1] === sheet.fields;
+  if (!left && !right && !top && !foot) throw new Error(`${file}: element "${e.name}" is borderless, but none of its cells lies on the sheet's edge`);
+  return { left: left ? 0 : box.left, right: right ? sheet.widthMm : box.right, top: top ? 0 : box.top, foot: foot ? sheet.heightMm : box.foot };
 }
 
 /** `on COLS / FIELDS: KIND ...`, the line's part after `on`. */
@@ -427,10 +441,17 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     const i = words.findIndex(w => (allowed as string[]).includes(w));
     return i === -1 ? undefined : words.splice(i, 1)[0] as T;
   };
+  // `borderless`: a photo or a block of colour runs on from the cells on the sheet's edge to the trim
+  if (words.includes('borderless') && kind !== 'photo' && kind !== 'color') throw new Error(`${at}: "borderless" runs a photo or a color to the trim, a ${kind} stands on its cells`);
+  const edgeless = (): { borderless?: true } => {
+    if (!take('borderless')) return {};
+    if (center.x || center.y) throw new Error(`${at}: "borderless" runs the element's cells on the sheet's edge to the trim; "center-x" and "center-y" move it off them`);
+    return { borderless: true };
+  };
   switch (kind) {
-    case 'photo': { const photo = id(words.shift(), 'a photo key'); done(); return { ...named(photo), kind, photo }; }
+    case 'photo': { const photo = id(words.shift(), 'a photo key'); const borderless = edgeless(); done(); return { ...named(photo), kind, photo, ...borderless }; }
     case 'cutout': { const photo = id(words.shift(), 'a photo key'); const own = take('left', 'center', 'right'); if (own) said('h'); const h = own ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'left'; done(); return { ...named(photo), kind, photo, h }; }
-    case 'color': { const color = id(words.shift(), 'a brand colour'); done(); return { ...named(color), kind, color }; }
+    case 'color': { const color = id(words.shift(), 'a brand colour'); const borderless = edgeless(); done(); return { ...named(color), kind, color, ...borderless }; }
     case 'logo': { const colorAt = words.indexOf('color'); let color: string | undefined; if (colorAt !== -1) { color = id(words[colorAt + 1], 'a brand colour after "color"'); words.splice(colorAt, 2); } const ownV = take('top', 'bottom'), ownH = take('left', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? reflectedEnd() ?? 'top', h = ownH ?? mirroredSide<'left' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h, ...(color ? { color } : {}) }; }
     case 'text': {
       let inset: number | undefined;
