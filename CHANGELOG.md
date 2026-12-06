@@ -2,6 +2,10 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.75 · 6 Dec 2026
+
+- **Brand.** `combine: Theme, Theme, …` names themes whose grounds and text colors may be put together: the `background` slot of one with every other slot of another. A combination reading below the weakest declared theme of its line, or below the `text:` minimum of `color-rules`, does not exist; `brand-intent check` warns about it. A combination has no name: `palette:`, `theme:` and `themes:` can't name it. The key may repeat; a theme stands in one line.
+
 ## v0.74 · 5 Dec 2026
 
 - **Story.** The variable `{wind-direction}`: where the wind of `{wind}` comes from, one of eight compass points in the brand's language (`from the northwest`), at most 18 characters; on a calm day a word for variable. It needs coordinates, as the other weather variables.
