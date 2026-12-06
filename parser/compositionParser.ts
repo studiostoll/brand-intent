@@ -95,7 +95,7 @@ export type ParsedElement = {
        *  says so of none. */
       set?: (ElementSlot | null)[] }
   /** The brand's print logo, as large as fits the cells, in their corner `v h`. */
-  | { kind: 'logo'; v: 'top' | 'bottom'; h: 'left' | 'right' }
+  | { kind: 'logo'; v: 'top' | 'bottom'; h: 'left' | 'right'; color?: string }
   /** The page's items of these kinds, flowing in the cells (`items NAME ...`). */
   | ({ kind: 'items' } & ElementItems)
 );
@@ -431,7 +431,7 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     case 'photo': { const photo = id(words.shift(), 'a photo key'); done(); return { ...named(photo), kind, photo }; }
     case 'cutout': { const photo = id(words.shift(), 'a photo key'); const own = take('left', 'center', 'right'); if (own) said('h'); const h = own ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'left'; done(); return { ...named(photo), kind, photo, h }; }
     case 'color': { const color = id(words.shift(), 'a brand colour'); done(); return { ...named(color), kind, color }; }
-    case 'logo': { const ownV = take('top', 'bottom'), ownH = take('left', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? reflectedEnd() ?? 'top', h = ownH ?? mirroredSide<'left' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h }; }
+    case 'logo': { const colorAt = words.indexOf('color'); let color: string | undefined; if (colorAt !== -1) { color = id(words[colorAt + 1], 'a brand colour after "color"'); words.splice(colorAt, 2); } const ownV = take('top', 'bottom'), ownH = take('left', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? reflectedEnd() ?? 'top', h = ownH ?? mirroredSide<'left' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h, ...(color ? { color } : {}) }; }
     case 'text': {
       let inset: number | undefined;
       const i = words.indexOf('inset');

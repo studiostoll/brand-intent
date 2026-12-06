@@ -2022,6 +2022,12 @@ function parseBrandFile(content, fileName) {
       case "locale":
         result.locale = value;
         break;
+      case "unbroken": {
+        const words = value.split(",").map((w) => w.trim()).filter(Boolean);
+        if (!words.length) throw new Error(`${fileName}:${lineNum}: unbroken: names no word (e.g. "unbroken: Moonwalker, Zima")`);
+        result.unbroken = words;
+        break;
+      }
       case "spacing":
         activeBlock = "spacing";
         break;
@@ -4631,12 +4637,18 @@ function readElement(rest, at, before) {
       return { ...named(color), kind, color };
     }
     case "logo": {
+      const colorAt = words.indexOf("color");
+      let color;
+      if (colorAt !== -1) {
+        color = id(words[colorAt + 1], 'a brand colour after "color"');
+        words.splice(colorAt, 2);
+      }
       const ownV = take("top", "bottom"), ownH = take("left", "right");
       if (ownV) said("v");
       if (ownH) said("h");
       const v = ownV ?? reflectedEnd() ?? "top", h = ownH ?? mirroredSide() ?? "left";
       done();
-      return { ...named("logo"), kind, v, h };
+      return { ...named("logo"), kind, v, h, ...color ? { color } : {} };
     }
     case "text": {
       let inset;
@@ -6962,6 +6974,7 @@ function checkFiles(files) {
             if (cols !== void 0 && e.cols[1] > cols) say(`${where}: columns ${e.cols.join("-")} are outside the format's ${cols} columns`);
             if (rows !== void 0 && e.fields[1] > rows) say(`${where}: fields ${e.fields.join("-")} are outside the format's ${rows} fields`);
             if (e.kind === "color" && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
+            if (e.kind === "logo" && e.color && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
             if (e.center?.x === "fold" && !page.spread) say(`${where}: "center-x fold" needs a spread`);
             if (e.kind === "items") {
               for (const id of e.items) if (!purpose.items?.some((it) => it.id === id)) say(`${where}: items "${id}" is no item of purpose "${purpose.id}"`);

@@ -333,6 +333,7 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
             if (cols !== undefined && e.cols[1] > cols) say(`${where}: columns ${e.cols.join('-')} are outside the format's ${cols} columns`);
             if (rows !== undefined && e.fields[1] > rows) say(`${where}: fields ${e.fields.join('-')} are outside the format's ${rows} fields`);
             if (e.kind === 'color' && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
+            if (e.kind === 'logo' && e.color && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
             if (e.center?.x === 'fold' && !page.spread) say(`${where}: "center-x fold" needs a spread`);
             if (e.kind === 'items') {
               // Its slots are its items' own; what it counts in lines as a region does

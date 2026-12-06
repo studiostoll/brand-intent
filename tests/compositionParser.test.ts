@@ -436,6 +436,13 @@ test('on: turn takes the cells half round, sides and ends flipped', () => {
   assertEq([turned.h, turned.v], ['right', 'bottom']);
 });
 
+test('on: a logo may name its colour', () => {
+  const logo = placedElements(ruled('on 1-4 / 12: logo bottom left color sand\n'), 12)[0] as { color?: string; v: string; h: string };
+  assertEq([logo.color, logo.v, logo.h], ['sand', 'bottom', 'left']);
+  assertEq((placedElements(ruled('on 1-4 / 12: logo bottom left\n'), 12)[0] as { color?: string }).color, undefined);
+  assertThrows(() => ruled('on 1-4 / 12: logo color\n'), /brand colour/, 'no name');
+});
+
 test('facing: cells, sides and ends from the page before; baseline and rows name its elements', () => {
   const before = placedElements(ruled('on 1-12 / 1-7: photo view\non 1-4 / 12: text mark bottom\n'), 12);
   const c = ruled('on turn facing view: photo view\non turn facing mark: text mark\non mirror facing mark: text running right\non 1-6 / 6: text title baseline facing mark\non 1-12 / 8-12: items way across columns 1-6 7-12 rows facing list\n');
