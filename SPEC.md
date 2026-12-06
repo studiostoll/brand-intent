@@ -333,6 +333,7 @@ The brand file encodes derived expression intent: visual language and operationa
 | `name:` | string | Yes | Display name |
 | `language:` | string | Yes | ISO 639-1 language code (e.g., `de`) |
 | `locale:` | string | Yes | BCP 47 locale (e.g., `de-DE`) |
+| `unbroken:` | word list | No | Names and words no line ever breaks, with or without a hyphen: `unbroken: Moonwalker, Zen Energy` (each word of an entry on its own, case ignored). A product name is no word for hyphenation |
 | `brand-colors` | block | Yes | Color primitive definitions (flat or grouped) |
 | `state-colors` | block | No | Per-brand fixed state colors (problem/warning/success/info/inactive) |
 | `color-bounds` | block | No | Luminance + saturation bounds for guided derivation |

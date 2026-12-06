@@ -83,6 +83,13 @@ test('typography: label and group', () => {
   assertEq(out.typographies?.['headline-1'].group, 'Narrative', 'group');
 });
 
+test('unbroken: words no line breaks', () => {
+  const out = parseBrandFile(`${HEADER}unbroken: Moonwalker, Zen Energy\n${TYPE}`, 'test.brand');
+  assertEq(out.unbroken, ['Moonwalker', 'Zen Energy'], 'listed');
+  assertEq(parseBrandFile(`${HEADER}${TYPE}`, 'test.brand').unbroken, undefined, 'none');
+  assertThrows(() => parseBrandFile(`${HEADER}unbroken:\n${TYPE}`, 'test.brand'), /names no word/, 'empty');
+});
+
 test('roles: two kinds, none without a block', () => {
   const out = withRoles(`roles sign\n  a: title\n\nroles campaign\n  a: text-3\n`);
   assertEq(Object.keys(out.roles ?? {}), ['sign', 'campaign'], 'kinds');

@@ -67,6 +67,8 @@ export interface ParsedBrand {
   name: string;
   language: string;
   locale: string;
+  /** `unbroken: A, B`: names and words no line ever breaks, with or without a hyphen. Each word of an entry on its own. */
+  unbroken?: string[];
   /** Named font primitives: name → font definition. First entry is the brand default. */
   fonts?: Record<string, ParsedFontDef>;
   /** Core brand color primitives: name → hex (e.g. primary, secondary, accent1, accent2, white).
@@ -1465,6 +1467,12 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       case 'name':         result.name = value; break;
       case 'language':     result.language = value; break;
       case 'locale':       result.locale = value; break;
+      case 'unbroken': {
+        const words = value.split(',').map(w => w.trim()).filter(Boolean);
+        if (!words.length) throw new Error(`${fileName}:${lineNum}: unbroken: names no word (e.g. "unbroken: Moonwalker, Zima")`);
+        result.unbroken = words;
+        break;
+      }
       case 'spacing':
         activeBlock = 'spacing';
         break;

@@ -6137,7 +6137,7 @@ function parseStoryFile(content, fileName) {
       if (indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent in page (page keys use 2 spaces)`);
       if (readPlacedPhoto(line, lineNum, currentPage)) continue;
       if (/^when\s*:/.test(line)) throw new Error(`${fileName}:${lineNum}: when: is not a page key: a page about an occasion names its work with "work:" (an event is a work since v0.44); a window or season goes on the story`);
-      const read = readKey(line, lineNum, currentPage, ["purpose", "composition", "illustration", "photo", "video", "placeholder", "theme", "background", "place", "person", "group", "work", "repeat", "continues", "spread"], true);
+      const read = readKey(line, lineNum, currentPage, ["purpose", "composition", "illustration", "photo", "video", "placeholder", "theme", "background", "place", "person", "group", "work", "repeat", "continues", "spread", "section"], true);
       if (read && "multi" in read) {
         multiKey = read.multi;
         multiIndent = 4;
@@ -6168,6 +6168,9 @@ function parseStoryFile(content, fileName) {
       } else if (read?.key === "continues") {
         if (read.value !== "true" && read.value !== "false") throw new Error(`${fileName}:${lineNum}: invalid continues "${read.value}" (expected true or false)`);
         if (read.value === "true") currentPage.continues = true;
+      } else if (read?.key === "section") {
+        if (!/^[a-z0-9][a-z0-9-]*$/.test(read.value)) throw new Error(`${fileName}:${lineNum}: invalid section "${read.value}" (expected a name of lowercase letters, digits and hyphens)`);
+        currentPage.section = read.value;
       } else if (read?.key === "spread") {
         if (read.value !== "true" && read.value !== "false") throw new Error(`${fileName}:${lineNum}: invalid spread "${read.value}" (expected true or false)`);
         if (read.value === "true") currentPage.spread = true;
@@ -6255,9 +6258,8 @@ function parseStoryFile(content, fileName) {
     if (!before) throw new Error(`${fileName}:${p.line}: the first page continues none ("continues: true" takes what didn't fit on the page before)`);
     if (p.repeat || before.repeat) throw new Error(`${fileName}:${p.line}: a page list's page neither continues nor is continued`);
     if (p.purpose && p.purpose !== before.purpose) throw new Error(`${fileName}:${p.line}: the page continues page ${i} in purpose "${before.purpose}", not "${p.purpose}"`);
-    if (p.composition && p.composition !== before.composition) throw new Error(`${fileName}:${p.line}: the page continues page ${i} in composition "${before.composition ?? "(the purpose's)"}", not "${p.composition}"`);
     p.purpose = before.purpose;
-    if (before.composition) p.composition = before.composition;
+    if (!p.composition && before.composition) p.composition = before.composition;
   }
   for (const [i, p] of pages.entries()) {
     if (!p.spread) continue;
@@ -6449,10 +6451,12 @@ function isDocumentVariable(name) {
   return name === "folio" || name.startsWith("story ") || name.startsWith("contents ");
 }
 function storyContents(story, slot, except, example = 0) {
-  const folios = storyFolios(story);
+  const folios = storyFolios(story), sections = /* @__PURE__ */ new Set();
   return story.pages.flatMap((page, i) => {
     const text = page.texts[slot] ?? story.examples[example]?.pages.find((p) => p.page === i + 1)?.texts[slot];
-    return i === except || !text ? [] : [{ page: folios[i], title: unmarkedText(text).replace(/\s*\n\s*/g, " ") }];
+    const again = !!page.section && sections.has(page.section);
+    if (page.section && text) sections.add(page.section);
+    return i === except || !text || again ? [] : [{ page: folios[i], title: unmarkedText(text).replace(/\s*\n\s*/g, " ") }];
   });
 }
 function resolveDocumentVariables(text, story, index, opts = {}) {
