@@ -284,8 +284,10 @@ export interface ParsedFinishDef {
   src?: string;
   /** Image: repeated (`tile`) or stretched over the page (`cover`). */
   fit?: 'tile' | 'cover';
-  /** Image, tile: width of one tile, in cqmin. */
+  /** Image, tile: width of one tile, in cqmin. Absent where `scaleMm` is set. */
   scale?: number;
+  /** Image, tile: width of one tile in millimetres on the printed piece (`scale: 52mm`), instead of `scale`. */
+  scaleMm?: number;
 }
 
 export interface ParsedFramingDef {
@@ -2094,7 +2096,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     const cqmin = (key: string): number => {
       const p = props[key];
       const n = /^\d+(?:\.\d+)?$/.test(p.value) ? parseFloat(p.value) : NaN;
-      if (!(n > 0)) throw new Error(`${fileName}:${p.line}: finish "${id}" ${key}: must be a number above 0, in cqmin (% of the canvas's shorter side), got "${p.value}"`);
+      if (!(n > 0)) throw new Error(`${fileName}:${p.line}: finish "${id}" ${key}: must be a number above 0, in cqmin (% of the canvas's shorter side; scale: also takes millimetres, e.g. 52mm), got "${p.value}"`);
       return n;
     };
     const blend = props['blend']?.value ?? 'overlay';
@@ -2125,7 +2127,11 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       def.fit = fit;
       if (fit === 'tile') {
         if (!props['scale']) throw new Error(`${fileName}:${line}: finish "${id}" is tiled and needs "scale:", the width of one tile in cqmin`);
-        def.scale = cqmin('scale');
+        const mm = props['scale'].value.match(/^(\d+(?:\.\d+)?)mm$/);
+        if (mm) {
+          if (!(parseFloat(mm[1]) > 0)) throw new Error(`${fileName}:${props['scale'].line}: finish "${id}" scale: must be above 0 mm, got "${props['scale'].value}"`);
+          def.scaleMm = parseFloat(mm[1]);
+        } else def.scale = cqmin('scale');
       } else if (props['scale']) {
         throw new Error(`${fileName}:${props['scale'].line}: finish "${id}" has scale:, but only a tiled image takes one (fit: cover fills the page)`);
       }

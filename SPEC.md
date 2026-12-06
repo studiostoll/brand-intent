@@ -828,9 +828,11 @@ finish paper
 | `size:` | number, cqmin | grain | Yes | The size of one grain, in % of the canvas's shorter side |
 | `src:` | path | image | Yes | The texture as a `.png`, `.jpg` or `.webp` file inside the brand folder. `brand-intent check` reports a file that isn't there |
 | `fit:` | `tile` \| `cover` | image | Yes | `tile` repeats the image; `cover` stretches one image over the page |
-| `scale:` | number, cqmin | image, `tile` | Yes | The width of one tile, in % of the canvas's shorter side. `cover` takes none |
+| `scale:` | number (cqmin) or millimetres (`52mm`) | image, `tile` | Yes | The width of one tile: in % of the canvas's shorter side, or with `mm` its width on the printed piece. `cover` takes none |
 
 **Sizes.** `size:` and `scale:` are in cqmin, like type sizes, so a grain and a tile are the same share of the page on a square, a portrait and a story. They are numbers, not spacing tokens: spacing steps are distances between blocks (`xs` is 1.5 cqmin, 16 px on a 1080 px post), and a grain is a fraction of that.
+
+**Physical tile.** `scale: 52mm` fixes a tile's width in millimetres on the printed piece, so a grain is as fine on a 20 cm sign as on a 1 m one, where a cqmin tile grows with the page. An implementation without a physical size (a screen format) reads it as the share of a reference page it names itself. Since the lab branch.
 
 **Blend.** The modes are the sixteen a browser (`mix-blend-mode`) and a PDF (blend modes of the transparency model) both have, under the same names, so a finish looks the same on screen and in print: `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`. `normal` lays the finish over the page at its `opacity:`; `multiply`, `darken` and `color-burn` darken; `screen`, `lighten` and `color-dodge` lighten; `overlay`, `soft-light` and `hard-light` do both and keep the page's mid tones; `difference` and `exclusion` invert; `hue`, `saturation`, `color` and `luminosity` take one property of the finish's colour.
 
