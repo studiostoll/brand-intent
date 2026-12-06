@@ -103,7 +103,7 @@
       }
     },
     "reference": {
-      "match": "^\\s+(purpose|composition|illustration|photo|video|placeholder|theme|background|place|person|group|work|repeat|continues|spread|when)(:)\\s+([\\w:,# {}-]+)",
+      "match": "^\\s+(purpose|composition|illustration|photo|video|placeholder|theme|background|place|person|group|work|repeat|continues|spread|section|when)(:)\\s+([\\w:,# {}-]+)",
       "captures": {
         "1": { "name": "support.type.property-name.brand-intent-story" },
         "2": { "name": "punctuation.separator.brand-intent-story" },
