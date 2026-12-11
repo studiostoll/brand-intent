@@ -4289,6 +4289,10 @@ ${text}` : text;
         currentSlot.editable = false;
         continue;
       }
+      if (prop === "write-in: true") {
+        currentSlot.writeIn = true;
+        continue;
+      }
       if (prop.startsWith("font:")) {
         const value = prop.slice(5).trim();
         const lastSpace = value.lastIndexOf(" ");
@@ -4361,7 +4365,7 @@ ${text}` : text;
 function resolveExamples(examples, slots, legacySamplesLine, fileName, warnings, items = []) {
   const byId = new Map(slots.map((s) => [s.id, s]));
   const itemOf = (slotId) => items.find((it) => it.slots.includes(slotId));
-  const contentSlots = slots.filter((s) => !s.value && !s.iconOnly && s.id !== "credit");
+  const contentSlots = slots.filter((s) => !s.value && !s.iconOnly && !s.writeIn && s.id !== "credit");
   if (examples.length > 0) {
     if (legacySamplesLine) throw new Error(`${fileName}:${legacySamplesLine}: slot "samples:" next to "example" blocks \u2014 move the texts into the examples`);
     for (const ex of examples) {

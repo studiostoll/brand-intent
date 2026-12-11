@@ -160,6 +160,8 @@ export interface ParsedPurposeSlot {
   listDivider?: 'none' | 'hairline';
   /** When false, this slot is locked — users cannot edit it in any mode. Default: true (editable). */
   editable?: boolean;
+  /** `write-in: true`: a person fills this slot (a name, a number). It is empty until then: no example has to fill it. */
+  writeIn?: boolean;
   typography: {
     fontFamily: string;
     fontWeight: number;
@@ -941,6 +943,7 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
       }
       if (prop === 'editable' || prop === 'editable: true' || prop === 'editable:true') { currentSlot.editable = true; continue; }
       if (prop === 'editable: false' || prop === 'editable:false') { currentSlot.editable = false; continue; }
+      if (prop === 'write-in: true') { currentSlot.writeIn = true; continue; }
       if (prop.startsWith('font:')) {
         // "Die Grotesk 800" → family="Die Grotesk", weight=800  (legacy direct path)
         const value = prop.slice(5).trim();
@@ -1044,7 +1047,7 @@ function resolveExamples(
   const byId = new Map(slots.map(s => [s.id, s]));
   const itemOf = (slotId: SlotId) => items.find(it => it.slots.includes(slotId));
   // A credit is filled by the implementation (a data source, a photo credit), so no example has to.
-  const contentSlots = slots.filter(s => !s.value && !s.iconOnly && s.id !== 'credit');
+  const contentSlots = slots.filter(s => !s.value && !s.iconOnly && !s.writeIn && s.id !== 'credit');
 
   if (examples.length > 0) {
     if (legacySamplesLine) throw new Error(`${fileName}:${legacySamplesLine}: slot "samples:" next to "example" blocks — move the texts into the examples`);

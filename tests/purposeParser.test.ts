@@ -317,6 +317,11 @@ test('slot without examples, samples or value throws', () => {
   assertThrows(() => parsePurposeFile(`id: p\ncompositions: panel\n\nslot primary\n  label: Headline\n  typography: headline\n  maxLength: 40\n`, 'p.purpose'), /has no text/, 'no text');
 });
 
+test('a write-in slot needs no example', () => {
+  const p = parsePurposeFile(`id: p\ncompositions: panel\n\nslot primary\n  label: Headline\n  typography: headline\n  maxLength: 40\n\nslot member\n  label: Member\n  typography: headline\n  maxLength: 40\n  write-in: true\n\nexample\n  primary: Welcome\n`, 'p.purpose');
+  assertEq([p.slots[1].writeIn, p.examples[0].texts.member], [true, undefined], 'empty');
+});
+
 test('illustration takes one id or a list', () => {
   const i = (line: string) => parsePurposeFile(`id: p\ncompositions: panel\n${line}\n\nslot primary\n  label: Headline\n  typography: headline\n  maxLength: 40\n  samples: a\n`, 'p.purpose').illustrations;
   assertEq(i('illustration: one, two'), ['one', 'two'], 'list');

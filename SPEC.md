@@ -1505,6 +1505,7 @@ A purpose may also name slots of its own. A slot ID is any name of lowercase let
 | `sentences:` | range | No | Editorial sentence range, `N` or `MIN..MAX` |
 | `value:` | string | No | Fixed text, never AI-generated or shuffled. The slot takes no example text. A bare `value:` takes the text on the 4-space lines below it, one line each (since v0.62) |
 | `editable` | bool | No | When `false`, slot is locked (no user editing in any mode). Default: `true` |
+| `write-in: true` | bool | No | A person fills the slot (a name, a date, a number), usually in a [write-in field](#elements-on-cells). It is empty until then: no example has to fill it, and AI never writes it |
 | `type:` | enum | No | `text` (default) or `list` |
 | `override:` | block | No | Typography property overrides (4-space indent) |
 
@@ -1633,7 +1634,7 @@ example
 
 **Rules:**
 - Slot keys must be slots the purpose declares. A slot with `value:` takes no example text.
-- An example may leave a slot out (the slot stays empty on that page), but every slot without `value:` must be filled by at least one example.
+- An example may leave a slot out (the slot stays empty on that page), but every slot without `value:` or `write-in: true` must be filled by at least one example.
 - `maxLength`, `words:` and `sentences:` apply to example texts as they apply to any text in the slot.
 - An example text may contain [variables](#variables). They fill from the brand's only place, the `.time` and the example's `work:`; an example names no person and no group, so their variables have nothing to fill from. `checkFiles` reports a variable that cannot be filled.
 - AI writing produces whole pages in this shape, never independent variants per slot.
