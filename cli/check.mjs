@@ -4754,6 +4754,7 @@ function readElement(rest, at, before) {
         for (; ; ) {
           const key = words[f + n], value = words[f + n + 1];
           if (key === "color" && look.color === void 0) look.color = id(value, 'a brand colour after "color"');
+          else if (key === "ink" && look.ink === void 0) look.ink = id(value, 'a brand colour after "ink"');
           else if (key === "radius" && look.radiusMm === void 0) {
             if (!mm(value)) throw new Error(`${at}: invalid radius "${value ?? ""}" (expected millimetres, e.g. "1mm")`);
             look.radiusMm = Number(mm(value));
@@ -7138,7 +7139,7 @@ function checkFiles(files) {
             if (e.kind === "text") {
               for (const id of e.slots) slot(id, where);
               for (const x of e.inline ?? []) slot(x.slot, where);
-              for (const x of [e.field, ...e.inline ?? []]) if (x?.color && !brand.brandColors?.[x.color]) say(`${where}: "${x.color}" is no brand colour`);
+              for (const x of [e.field, ...e.inline ?? []]) for (const c of [x?.color, x?.ink]) if (c && !brand.brandColors?.[c]) say(`${where}: "${c}" is no brand colour`);
               for (const [i, of] of (e.set ?? []).entries()) {
                 if (of?.role && !(purpose.use && brand.roles?.[purpose.use]?.[of.role])) say(`${where}: "${of.role}" is no role of purpose "${purpose.id}"'s kind of use (${purpose.use ?? "it names none"})`);
                 if (of?.size?.kind === "caps" && of.size.unit === "lines" && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);

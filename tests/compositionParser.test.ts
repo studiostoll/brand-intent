@@ -497,6 +497,7 @@ test('write-in fields: the cells as one, or inside a sentence', () => {
   assertEq([name.slots, name.field, name.h], [['member'], { color: 'sand', radiusMm: 1 }, 'center'], 'block');
   assertEq([line.slots, line.inline, line.field], [['joined'], [{ slot: 'date', widthMm: 40, heightMm: 8, color: 'sand' }], undefined], 'inline');
   assertEq(number.field, {}, 'without a colour');
+  assertEq((ruled('on 1-3 / 9: text number field ink night\n').elements![0] as unknown as Record<string, unknown>).field, { ink: 'night' }, 'ink');
   assertThrows(() => ruled('on 1-12 / 3: text member detail field\n'), /field of one slot/, 'two slots');
   assertThrows(() => ruled('on 1-12 / 3: text joined field date 40mm\n'), /width and height/, 'no height');
   assertThrows(() => ruled('on 1-12 / 3: text joined field date 40mm 8mm\non 1-12 / 5: text date\n'), /placed twice/, 'placed twice');

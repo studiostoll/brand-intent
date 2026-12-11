@@ -51,7 +51,7 @@ export interface ParsedRegionPlace { slot: SlotId; edge: 'top' | 'bottom'; side:
 /** An element of a printed piece on a rectangle of cells (`on 1-8 / 3-4: ...`, `mode: regions`): columns by fields,
  *  both 1-based and inclusive. Elements lie over the regions, in the order written, and may overlap. */
 /** A write-in field: a box, in a brand colour where it names one, that holds a slot's text, or nothing to write in by hand. */
-export interface ElementField { color?: string; radiusMm?: number }
+export interface ElementField { color?: string; /** The brand colour the text in the field is written in. */ ink?: string; radiusMm?: number }
 /** A write-in field inside a sentence, of its own slot and size. */
 export interface InlineField extends ElementField { slot: SlotId; widthMm: number; heightMm: number }
 
@@ -499,6 +499,7 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
         for (;;) {
           const key = words[f + n], value = words[f + n + 1];
           if (key === 'color' && look.color === undefined) look.color = id(value, 'a brand colour after "color"');
+          else if (key === 'ink' && look.ink === undefined) look.ink = id(value, 'a brand colour after "ink"');
           else if (key === 'radius' && look.radiusMm === undefined) {
             if (!mm(value)) throw new Error(`${at}: invalid radius "${value ?? ''}" (expected millimetres, e.g. "1mm")`);
             look.radiusMm = Number(mm(value));
