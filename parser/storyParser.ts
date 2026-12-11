@@ -940,7 +940,7 @@ function spreadProblems(story: ParsedStory): string[] {
  *  `pages:`. */
 export function checkStory(
   story: ParsedStory,
-  brand: { purposes: ParsedPurpose[]; compositions: string[]; formats: string[]; formatPages?: Pick<ParsedFormat, 'id' | 'pages'>[]; illustrations?: string[]; photos?: string[]; videos?: string[]; themes?: string[]; backgrounds?: { id: string; themes?: string[] }[]; location?: boolean; places?: ParsedPlace[]; time?: ParsedTime | null; people?: ParsedPerson[]; groups?: ParsedGroup[]; works?: ParsedWork[]; name?: string },
+  brand: { purposes: ParsedPurpose[]; compositions: string[]; formats: string[]; formatPages?: Pick<ParsedFormat, 'id' | 'pages'>[]; illustrations?: string[]; photos?: string[]; videos?: string[]; themes?: string[]; combinations?: { ground: string; text: string }[]; backgrounds?: { id: string; themes?: string[] }[]; location?: boolean; places?: ParsedPlace[]; time?: ParsedTime | null; people?: ParsedPerson[]; groups?: ParsedGroup[]; works?: ParsedWork[]; name?: string },
   fileName: string,
 ): string[] {
   const problems: string[] = [];
@@ -1076,11 +1076,13 @@ export function checkStory(
     if (brand.videos) for (const id of page.videos ?? []) if (!brand.videos.includes(id)) say(`${where}: video "${id}" does not exist`);
     if (page.camera && purpose.camera === false) say(`${where}: photo: camera, but purpose "${purpose.id}" has camera: false`);
     if (page.placeholder && purpose.camera === false) say(`${where}: placeholder: true, but purpose "${purpose.id}" has camera: false, so nobody can replace it`);
-    if (page.theme && brand.themes && !brand.themes.includes(page.theme)) say(`${where}: theme "${page.theme}" does not exist`);
+    // `theme: A + B`: a combination the brand's `combine:` allows. Backgrounds go with its ground theme A.
+    const ground = brand.combinations?.find(c => `${c.ground} + ${c.text}` === page.theme)?.ground ?? page.theme;
+    if (ground && brand.themes && !brand.themes.includes(ground)) say(`${where}: theme "${ground}" does not exist`);
     if (page.backgroundName && brand.backgrounds) {
       const bg = brand.backgrounds.find(b => b.id === page.backgroundName);
       if (!bg) say(`${where}: background "${page.backgroundName}" does not exist`);
-      else if (page.theme && bg.themes && !bg.themes.includes(page.theme)) say(`${where}: background "${bg.id}" does not lie under theme "${page.theme}"`);
+      else if (ground && bg.themes && !bg.themes.includes(ground)) say(`${where}: background "${bg.id}" does not lie under theme "${page.theme}"`);
     }
     if (page.background === '{item}' && workMap) {
       if (!named.work) say(`${where}: background {item} needs a work: on the page or the story`);

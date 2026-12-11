@@ -739,7 +739,7 @@ A combination of the ground theme A with the text colors of theme B takes:
 
 Where one of B's slots has the value of B's own `background` (the ground showing through, as `label-fg` in a pair theme), it takes A's `background` instead.
 
-- A combination is not a theme. It has no name in the language, so `palette:`, a story page's `theme:` and a background's or finish's `themes:` can't name it.
+- A combination is not a theme, so `palette:` and a background's or finish's `themes:` can't name it. A story page may pick one by hand: `theme: Dusk + Dawn` is Dusk's ground with Dawn's text colors. Its `background:` must lie under the ground theme.
 - A combination is a person's choice: an implementation never takes one by itself (shuffle, `palette: rotate`, a story's turns stay with the themes). Who is offered the choice is the implementation's.
 - A page in a combination is checked as any page, its text against its ground.
 - The line lists two or more declared themes, each with a `background`. The key may repeat; a theme stands in at most one line. A name the brand doesn't declare is an error.

@@ -6754,11 +6754,12 @@ function checkStory(story, brand, fileName) {
     }
     if (page.camera && purpose.camera === false) say(`${where}: photo: camera, but purpose "${purpose.id}" has camera: false`);
     if (page.placeholder && purpose.camera === false) say(`${where}: placeholder: true, but purpose "${purpose.id}" has camera: false, so nobody can replace it`);
-    if (page.theme && brand.themes && !brand.themes.includes(page.theme)) say(`${where}: theme "${page.theme}" does not exist`);
+    const ground = brand.combinations?.find((c) => `${c.ground} + ${c.text}` === page.theme)?.ground ?? page.theme;
+    if (ground && brand.themes && !brand.themes.includes(ground)) say(`${where}: theme "${ground}" does not exist`);
     if (page.backgroundName && brand.backgrounds) {
       const bg = brand.backgrounds.find((b) => b.id === page.backgroundName);
       if (!bg) say(`${where}: background "${page.backgroundName}" does not exist`);
-      else if (page.theme && bg.themes && !bg.themes.includes(page.theme)) say(`${where}: background "${bg.id}" does not lie under theme "${page.theme}"`);
+      else if (ground && bg.themes && !bg.themes.includes(ground)) say(`${where}: background "${bg.id}" does not lie under theme "${page.theme}"`);
     }
     if (page.background === "{item}" && workMap) {
       if (!named.work) say(`${where}: background {item} needs a work: on the page or the story`);
@@ -6926,6 +6927,7 @@ function checkFiles(files) {
         formats: formats.map((f) => f.id),
         formatPages: formats,
         themes: Object.keys(brand.themes ?? {}),
+        combinations: combinations(brand).filter((c) => c.exists),
         backgrounds: (brand.backgrounds ?? []).map((b) => ({ id: b.id, themes: b.themes })),
         photos: files.photos ?? (brand.assets?.photos ?? []).map((p) => p.id),
         videos: files.videos ?? (brand.assets?.videos ?? []).map((v) => v.id),

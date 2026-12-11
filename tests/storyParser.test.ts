@@ -209,6 +209,14 @@ test('example texts are checked too', () => {
   assertEq(checkStory(s, BRAND, 's.story'), ['s.story: example 1, page 2: slot "primary" is 23 characters long, maxLength is 20'], 'problems');
 });
 
+test('a page may pick a theme combination the brand allows', () => {
+  const brand = { ...BRAND, themes: ['dusk', 'dawn'], combinations: [{ ground: 'dusk', text: 'dawn' }], backgrounds: [{ id: 'haze', themes: ['dusk'] }] };
+  const s = parse('page\n  purpose: notice\n  theme: dusk + dawn\n  background: haze\n  primary: Open\n');
+  assertEq(checkStory(s, brand, 's.story'), [], 'allowed pair, background of its ground');
+  const other = parse('page\n  purpose: notice\n  theme: dawn + dusk\n  primary: Open\n');
+  assertEq(checkStory(other, brand, 's.story'), ['s.story: page 1: theme "dawn + dusk" does not exist'], 'pair not allowed');
+});
+
 test('illustration takes one id or a list', () => {
   const s = parse('page\n  purpose: notice\n  illustration: one, two\n\npage\n  purpose: notice\n  illustration: three\n\npage\n  purpose: notice\n');
   assertEq(s.pages[0].illustrations, ['one', 'two'], 'list');

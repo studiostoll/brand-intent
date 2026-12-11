@@ -193,6 +193,7 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
         formats: formats.map(f => f.id),
         formatPages: formats,
         themes: Object.keys(brand.themes ?? {}),
+        combinations: combinations(brand).filter(c => c.exists),
         backgrounds: (brand.backgrounds ?? []).map(b => ({ id: b.id, themes: b.themes })),
         photos: files.photos ?? (brand.assets?.photos ?? []).map(p => p.id),
         videos: files.videos ?? (brand.assets?.videos ?? []).map(v => v.id),
