@@ -50,6 +50,11 @@ export interface ParsedRegionPlace { slot: SlotId; edge: 'top' | 'bottom'; side:
 
 /** An element of a printed piece on a rectangle of cells (`on 1-8 / 3-4: ...`, `mode: regions`): columns by fields,
  *  both 1-based and inclusive. Elements lie over the regions, in the order written, and may overlap. */
+/** A write-in field: a box, in a brand colour where it names one, that holds a slot's text, or nothing to write in by hand. */
+export interface ElementField { color?: string; radiusMm?: number }
+/** A write-in field inside a sentence, of its own slot and size. */
+export interface InlineField extends ElementField { slot: SlotId; widthMm: number; heightMm: number }
+
 export type ParsedElement = {
   /** What the element is known by: `as NAME`, else its photo key, colour, first slot, or `logo`. */
   name: string;
@@ -96,7 +101,12 @@ export type ParsedElement = {
   | { kind: 'text'; slots: SlotId[]; gaps: (number | null)[]; v: 'top' | 'bottom'; h: 'left' | 'center' | 'right'; inset?: number;
       /** What the line says of a slot beyond its name, by its place in `slots` (`null`: nothing); absent where it
        *  says so of none. */
-      set?: (ElementSlot | null)[] }
+      set?: (ElementSlot | null)[];
+      /** `field [color NAME] [radius Nmm]`: the element's cells are a write-in field of its one slot. */
+      field?: ElementField;
+      /** `field SLOT WIDTHmm HEIGHTmm [color NAME] [radius Nmm]`: where the element's text says `{field SLOT}`, a
+       *  write-in field of that slot stands in the line. */
+      inline?: InlineField[] }
   /** The brand's print logo, as large as fits the cells, in their corner `v h`. */
   | { kind: 'logo'; v: 'top' | 'bottom'; h: 'left' | 'center' | 'right'; color?: string }
   /** A drawing of the brand (an SVG: a frame, a stamp, an ornament), as large as fits the cells, centred in them
@@ -474,6 +484,38 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
         inset = Number(n[1]);
         words.splice(i, 2);
       }
+      let field: ElementField | undefined;
+      const inline: InlineField[] = [];
+      const mm = (w: string | undefined) => w?.match(/^(\d+(?:\.\d+)?)mm$/)?.[1];
+      // `size caps 2 field` counts fields of the grid: after a number the word is that unit
+      const nextField = () => words.findIndex((w, i) => w === 'field' && !/^\d/.test(words[i - 1] ?? ''));
+      for (let f = nextField(); f !== -1; f = nextField()) {
+        const own = mm(words[f + 2]) !== undefined, look: ElementField = {};
+        let n = 1;
+        if (own) {
+          if (!mm(words[f + 3])) throw new Error(`${at}: an inline field takes its width and height ("field date 40mm 10mm")`);
+          n = 4;
+        }
+        for (;;) {
+          const key = words[f + n], value = words[f + n + 1];
+          if (key === 'color' && look.color === undefined) look.color = id(value, 'a brand colour after "color"');
+          else if (key === 'radius' && look.radiusMm === undefined) {
+            if (!mm(value)) throw new Error(`${at}: invalid radius "${value ?? ''}" (expected millimetres, e.g. "1mm")`);
+            look.radiusMm = Number(mm(value));
+          } else break;
+          n += 2;
+        }
+        if (own) {
+          const slot = words[f + 1];
+          if (!checkSlotName(slot, at)) throw new Error(`${at}: "${slot}" is no slot name (expected lowercase letters, digits and hyphens)`);
+          if (inline.some(x => x.slot === slot)) throw new Error(`${at}: field "${slot}" twice`);
+          inline.push({ slot: slot as SlotId, widthMm: Number(mm(words[f + 2])), heightMm: Number(mm(words[f + 3])), ...look });
+        } else {
+          if (field) throw new Error(`${at}: "field" twice`);
+          field = look;
+        }
+        words.splice(f, n);
+      }
       const end = take('top', 'bottom');
       if (end) said('v');
       if (baseline && end) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${end}"`);
@@ -516,8 +558,10 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
         if (slots.length > 1) throw new Error(`${at}: "size fit" fills the element's columns, "${slots[i]}" stands alone in it`);
         if (h !== 'left') throw new Error(`${at}: "size fit" spans the columns, it takes no side`);
       });
+      if (field && (slots.length > 1 || set.some(x => x) || inline.length)) throw new Error(`${at}: "field" makes the cells a field of one slot, written as it is: no second slot, part, size or inline field`);
+      for (const x of inline) if (slots.includes(x.slot)) throw new Error(`${at}: slot "${x.slot}" is the element's text and a field in it`);
       const first = set[0]?.part ? `${slots[0]}-${set[0].part}` : slots[0];
-      return { ...named(first), kind, slots, gaps, v, h, ...(inset ? { inset } : {}), ...(set.some(x => x) ? { set } : {}) };
+      return { ...named(first), kind, slots, gaps, v, h, ...(inset ? { inset } : {}), ...(set.some(x => x) ? { set } : {}), ...(field ? { field } : {}), ...(inline.length ? { inline } : {}) };
     }
     case 'items': {
       const flow = readItems(words, at);
@@ -918,6 +962,10 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
         const taken = part ? [key, slot] : [slot, ...TEXT_PARTS.map(p => `${slot}.${p}`)];
         if (taken.some(k => placed.has(k))) throw new Error(`${at}: slot "${key}" is placed twice`);
         placed.add(key);
+      }
+      for (const { slot } of element.kind === 'text' ? element.inline ?? [] : []) {
+        if (placed.has(slot)) throw new Error(`${at}: slot "${slot}" is placed twice`);
+        placed.add(slot);
       }
       elements.push(element);
       elementLines.set(element, lineNum);

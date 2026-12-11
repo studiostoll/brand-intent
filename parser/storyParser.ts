@@ -234,7 +234,8 @@ const VARIABLE = /\{([a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)?)\}/g;
 /** Variable names in a text, in order of appearance, each with its second word: `{daily oven}` gives
  *  "daily oven", `{date short}` gives "date short". */
 export function storyTextVariables(text: string): string[] {
-  return [...text.matchAll(VARIABLE)].map(m => m[1]);
+  // `{field SLOT}` is no variable: it says where a composition's inline field stands in the sentence
+  return [...text.matchAll(VARIABLE)].map(m => m[1]).filter(v => !v.startsWith('field '));
 }
 
 /** The table key of a variable name: its first word, so "daily" for "daily oven" and "date" for "date short". */

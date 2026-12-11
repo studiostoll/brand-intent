@@ -355,6 +355,8 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
             }
             if (e.kind === 'text') {
               for (const id of e.slots) slot(id, where);
+              for (const x of e.inline ?? []) slot(x.slot, where);
+              for (const x of [e.field, ...e.inline ?? []]) if (x?.color && !brand.brandColors?.[x.color]) say(`${where}: "${x.color}" is no brand colour`);
               for (const [i, of] of (e.set ?? []).entries()) {
                 if (of?.role && !(purpose.use && brand.roles?.[purpose.use]?.[of.role])) say(`${where}: "${of.role}" is no role of purpose "${purpose.id}"'s kind of use (${purpose.use ?? 'it names none'})`);
                 if (of?.size?.kind === 'caps' && of.size.unit === 'lines' && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);

@@ -4736,6 +4736,37 @@ function readElement(rest, at, before) {
         inset = Number(n[1]);
         words.splice(i, 2);
       }
+      let field;
+      const inline = [];
+      const mm = (w) => w?.match(/^(\d+(?:\.\d+)?)mm$/)?.[1];
+      const nextField = () => words.findIndex((w, i2) => w === "field" && !/^\d/.test(words[i2 - 1] ?? ""));
+      for (let f = nextField(); f !== -1; f = nextField()) {
+        const own = mm(words[f + 2]) !== void 0, look = {};
+        let n = 1;
+        if (own) {
+          if (!mm(words[f + 3])) throw new Error(`${at}: an inline field takes its width and height ("field date 40mm 10mm")`);
+          n = 4;
+        }
+        for (; ; ) {
+          const key = words[f + n], value = words[f + n + 1];
+          if (key === "color" && look.color === void 0) look.color = id(value, 'a brand colour after "color"');
+          else if (key === "radius" && look.radiusMm === void 0) {
+            if (!mm(value)) throw new Error(`${at}: invalid radius "${value ?? ""}" (expected millimetres, e.g. "1mm")`);
+            look.radiusMm = Number(mm(value));
+          } else break;
+          n += 2;
+        }
+        if (own) {
+          const slot = words[f + 1];
+          if (!checkSlotName(slot, at)) throw new Error(`${at}: "${slot}" is no slot name (expected lowercase letters, digits and hyphens)`);
+          if (inline.some((x) => x.slot === slot)) throw new Error(`${at}: field "${slot}" twice`);
+          inline.push({ slot, widthMm: Number(mm(words[f + 2])), heightMm: Number(mm(words[f + 3])), ...look });
+        } else {
+          if (field) throw new Error(`${at}: "field" twice`);
+          field = look;
+        }
+        words.splice(f, n);
+      }
       const end = take("top", "bottom");
       if (end) said("v");
       if (baseline && end) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${end}"`);
@@ -4776,8 +4807,10 @@ function readElement(rest, at, before) {
         if (slots.length > 1) throw new Error(`${at}: "size fit" fills the element's columns, "${slots[i2]}" stands alone in it`);
         if (h !== "left") throw new Error(`${at}: "size fit" spans the columns, it takes no side`);
       });
+      if (field && (slots.length > 1 || set.some((x) => x) || inline.length)) throw new Error(`${at}: "field" makes the cells a field of one slot, written as it is: no second slot, part, size or inline field`);
+      for (const x of inline) if (slots.includes(x.slot)) throw new Error(`${at}: slot "${x.slot}" is the element's text and a field in it`);
       const first = set[0]?.part ? `${slots[0]}-${set[0].part}` : slots[0];
-      return { ...named(first), kind, slots, gaps, v, h, ...inset ? { inset } : {}, ...set.some((x) => x) ? { set } : {} };
+      return { ...named(first), kind, slots, gaps, v, h, ...inset ? { inset } : {}, ...set.some((x) => x) ? { set } : {}, ...field ? { field } : {}, ...inline.length ? { inline } : {} };
     }
     case "items": {
       const flow = readItems(words, at);
@@ -4926,6 +4959,10 @@ function parseCompositionFile(content, fileName) {
         const taken = part ? [key, slot] : [slot, ...TEXT_PARTS.map((p) => `${slot}.${p}`)];
         if (taken.some((k) => placed.has(k))) throw new Error(`${at}: slot "${key}" is placed twice`);
         placed.add(key);
+      }
+      for (const { slot } of element.kind === "text" ? element.inline ?? [] : []) {
+        if (placed.has(slot)) throw new Error(`${at}: slot "${slot}" is placed twice`);
+        placed.add(slot);
       }
       elements.push(element);
       elementLines.set(element, lineNum);
@@ -6062,7 +6099,7 @@ var BY_AND_LENGTH = 5;
 var ID = /^[a-z][a-z0-9-]*$/;
 var VARIABLE = /\{([a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)?)\}/g;
 function storyTextVariables(text) {
-  return [...text.matchAll(VARIABLE)].map((m) => m[1]);
+  return [...text.matchAll(VARIABLE)].map((m) => m[1]).filter((v) => !v.startsWith("field "));
 }
 function variableKey(name) {
   const key = name.split(" ")[0];
@@ -7096,6 +7133,8 @@ function checkFiles(files) {
             }
             if (e.kind === "text") {
               for (const id of e.slots) slot(id, where);
+              for (const x of e.inline ?? []) slot(x.slot, where);
+              for (const x of [e.field, ...e.inline ?? []]) if (x?.color && !brand.brandColors?.[x.color]) say(`${where}: "${x.color}" is no brand colour`);
               for (const [i, of] of (e.set ?? []).entries()) {
                 if (of?.role && !(purpose.use && brand.roles?.[purpose.use]?.[of.role])) say(`${where}: "${of.role}" is no role of purpose "${purpose.id}"'s kind of use (${purpose.use ?? "it names none"})`);
                 if (of?.size?.kind === "caps" && of.size.unit === "lines" && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);

@@ -492,6 +492,16 @@ test('a mark on cells, and centred text and logo', () => {
   assertEq([title.h, logo.h], ['center', 'center'], 'centred');
 });
 
+test('write-in fields: the cells as one, or inside a sentence', () => {
+  const [name, line, number] = ruled('on 1-12 / 3: text member center field color sand radius 1mm\non 1-12 / 5: text joined center field date 40mm 8mm color sand\non 1-3 / 9: text number field\n').elements! as unknown as Record<string, unknown>[];
+  assertEq([name.slots, name.field, name.h], [['member'], { color: 'sand', radiusMm: 1 }, 'center'], 'block');
+  assertEq([line.slots, line.inline, line.field], [['joined'], [{ slot: 'date', widthMm: 40, heightMm: 8, color: 'sand' }], undefined], 'inline');
+  assertEq(number.field, {}, 'without a colour');
+  assertThrows(() => ruled('on 1-12 / 3: text member detail field\n'), /field of one slot/, 'two slots');
+  assertThrows(() => ruled('on 1-12 / 3: text joined field date 40mm\n'), /width and height/, 'no height');
+  assertThrows(() => ruled('on 1-12 / 3: text joined field date 40mm 8mm\non 1-12 / 5: text date\n'), /placed twice/, 'placed twice');
+});
+
 test('facing: cells, sides and ends from the page before; baseline and rows name its elements', () => {
   const before = placedElements(ruled('on 1-12 / 1-7: photo view\non 1-4 / 12: text mark bottom\n'), 12);
   const c = ruled('on turn facing view: photo view\non turn facing mark: text mark\non mirror facing mark: text running right\non 1-6 / 6: text title baseline facing mark\non 1-12 / 8-12: items way across columns 1-6 7-12 rows facing list\n');

@@ -1881,7 +1881,15 @@ on 1-4 / 12: logo bottom left
 | `items NAME ... [down\|across] [...]` | The page's items of these kinds, flowing in the cells: see [items on cells](#items-on-cells) |
 | `text SLOT [Nl] SLOT ... [top\|bottom] [left\|center\|right] [inset Nl]` | The slots one below the other, the first one's capitals on the cells' top (default) or the last one's baseline on their foot; between two slots the distance named in lines, else the brand's spacers. `inset Nl`: N lines in from the cells' top and foot; in from a side is a column. After a slot's name: a [part](#a-marked-part-of-a-text) of its text (`SLOT.mark`), `role NAME`, a [`size`](#size-from-the-grid) |
 | `mark NAME [top\|bottom] [left\|center\|right] [color NAME]` | The brand's drawing `NAME`, an SVG (a frame, a stamp, an ornament), as large as fits the cells, centred in them unless a side or an end is named. Drawn in the page's text colour, or with `color NAME` in that brand colour. `borderless` runs its cells on the sheet's edge to the trim, so a drawing made at the page's size frames it |
+| `text SLOT field [color NAME] [radius Nmm]` | The cells are a **write-in field** of that one slot: a box in the brand colour (none: no box), its corners rounded by `radius`. The slot's text stands in it, on one line, in the middle of its height, on the side the element names; without text the field stays blank, to be written in by hand |
+| `text SLOT … field OTHER Wmm Hmm [color NAME] [radius Nmm]` | An **inline field**: where `SLOT`'s text says `{field OTHER}`, a field `W` wide and `H` high stands in the line, holding slot `OTHER` in the sentence's type. The line breaks around it as around one word |
 | `logo [top\|bottom] [left\|center\|right] [color NAME]` | The brand's print logo as large as fits the cells, in that corner of them (`center`: in the middle of that edge). `color NAME`: drawn in that brand colour instead of the one the brand's contrast rule gives it (on a colour block, the rule's choice). The logo stands once in a composition, in an element or a region |
+
+```yaml
+on 2-11 / 10-12: text member center field color sand radius 1mm
+on 2-11 / 14-15: text joined center field date 40mm 10mm color sand   # joined: Member since {field date}
+on 2-4 / 30: text number field
+```
 
 Elements lie over the regions, in the order written: a later one covers an earlier one. They avoid nothing, neither each other nor a region's content, and cells nobody takes stay empty. A slot is placed once, by an element or by a region, whole or each part of it once. An element is known by its name, which is unique in the composition: its photo key, its colour, its mark, its first slot, or `logo`; `as NAME` names it otherwise. Implementations expose where each element stands by that name. [Relations](#relations-between-elements) and [declared breaks](#rules-and-declared-breaks) are below.
 
