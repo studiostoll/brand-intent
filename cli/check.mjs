@@ -4543,7 +4543,7 @@ function readGridSize(words, at) {
 }
 var flipped = (side) => side === "left" ? "right" : side === "right" ? "left" : side === "top" ? "bottom" : side === "bottom" ? "top" : side;
 function readElement(rest, at, before) {
-  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | items NAME ... | logo" or "on mirror|turn [facing] NAME: ..."';
+  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | mark NAME | text SLOT ... | items NAME ... | logo" or "on mirror|turn [facing] NAME: ..."';
   const mirrored = rest.match(/^(mirror|turn)\s+(facing\s+)?([^\s:]+)\s*:\s*(.+)$/);
   const m = mirrored ? void 0 : rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
   if (!mirrored && !m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
@@ -4624,7 +4624,7 @@ function readElement(rest, at, before) {
     const h = of && "h" in of ? of.h : void 0;
     return h === void 0 ? void 0 : flipped(h);
   };
-  const reflectedEnd = () => of && "v" in of ? how === "turn" ? flipped(of.v) : of.v : void 0;
+  const reflectedEnd = () => of && "v" in of && of.v ? how === "turn" ? flipped(of.v) : of.v : void 0;
   const sided = [];
   const said = (side) => {
     sided.push(side);
@@ -4641,11 +4641,18 @@ function readElement(rest, at, before) {
     const i = words.findIndex((w) => allowed.includes(w));
     return i === -1 ? void 0 : words.splice(i, 1)[0];
   };
-  if (words.includes("borderless") && kind !== "photo" && kind !== "color") throw new Error(`${at}: "borderless" runs a photo or a color to the trim, a ${kind} stands on its cells`);
+  if (words.includes("borderless") && kind !== "photo" && kind !== "color" && kind !== "mark") throw new Error(`${at}: "borderless" runs a photo, a color or a mark to the trim, a ${kind} stands on its cells`);
   const edgeless = () => {
     if (!take("borderless")) return {};
     if (center.x || center.y) throw new Error(`${at}: "borderless" runs the element's cells on the sheet's edge to the trim; "center-x" and "center-y" move it off them`);
     return { borderless: true };
+  };
+  const ownColor = () => {
+    const i = words.indexOf("color");
+    if (i === -1) return void 0;
+    const color = id(words[i + 1], 'a brand colour after "color"');
+    words.splice(i, 2);
+    return color;
   };
   switch (kind) {
     case "photo": {
@@ -4669,18 +4676,23 @@ function readElement(rest, at, before) {
       return { ...named(color), kind, color, ...borderless };
     }
     case "logo": {
-      const colorAt = words.indexOf("color");
-      let color;
-      if (colorAt !== -1) {
-        color = id(words[colorAt + 1], 'a brand colour after "color"');
-        words.splice(colorAt, 2);
-      }
-      const ownV = take("top", "bottom"), ownH = take("left", "right");
+      const color = ownColor();
+      const ownV = take("top", "bottom"), ownH = take("left", "center", "right");
       if (ownV) said("v");
       if (ownH) said("h");
       const v = ownV ?? reflectedEnd() ?? "top", h = ownH ?? mirroredSide() ?? "left";
       done();
       return { ...named("logo"), kind, v, h, ...color ? { color } : {} };
+    }
+    case "mark": {
+      const mark = id(words.shift(), "a drawing of the brand");
+      const color = ownColor(), borderless = edgeless();
+      const ownV = take("top", "bottom"), ownH = take("left", "center", "right");
+      if (ownV) said("v");
+      if (ownH) said("h");
+      const v = ownV ?? reflectedEnd(), h = ownH ?? mirroredSide() ?? "center";
+      done();
+      return { ...named(mark), kind, mark, h, ...v ? { v } : {}, ...color ? { color } : {}, ...borderless };
     }
     case "text": {
       let inset;
@@ -4695,7 +4707,7 @@ function readElement(rest, at, before) {
       if (end) said("v");
       if (baseline && end) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${end}"`);
       const v = end ?? (baseline ? void 0 : reflectedEnd()) ?? "top";
-      const ownH = take("left", "right");
+      const ownH = take("left", "center", "right");
       if (ownH) said("h");
       const h = ownH ?? (words.includes("fit") ? void 0 : mirroredSide()) ?? "left";
       const slots = [], gaps = [], set = [];
@@ -7035,7 +7047,7 @@ function checkFiles(files) {
             if (cols !== void 0 && e.cols[1] > cols) say(`${where}: columns ${e.cols.join("-")} are outside the format's ${cols} columns`);
             if (rows !== void 0 && e.fields[1] > rows) say(`${where}: fields ${e.fields.join("-")} are outside the format's ${rows} fields`);
             if (e.kind === "color" && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
-            if (e.kind === "logo" && e.color && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
+            if ((e.kind === "logo" || e.kind === "mark") && e.color && !brand.brandColors?.[e.color]) say(`${where}: "${e.color}" is no brand colour`);
             if (e.center?.x === "fold" && !page.spread) say(`${where}: "center-x fold" needs a spread`);
             if (e.kind === "items") {
               for (const id of e.items) if (!purpose.items?.some((it) => it.id === id)) say(`${where}: items "${id}" is no item of purpose "${purpose.id}"`);

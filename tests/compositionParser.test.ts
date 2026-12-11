@@ -461,7 +461,7 @@ test('on: borderless runs a photo or color from the sheet\'s edge to the trim', 
   assertEq(at.small.left, edges.columns[5].left);
   assertEq((placedElements(ruled('on 1 / 1: photo a borderless\n'), 12)[0] as { borderless?: true }).borderless, true);
   assertThrows(() => elementEdges(ruled('on 2-5 / 2-5: photo a borderless\n'), edges), /none of its cells lies on the sheet's edge/, 'inside');
-  assertThrows(() => ruled('on 1 / 1: text title borderless\n'), /"borderless" runs a photo or a color/, 'text');
+  assertThrows(() => ruled('on 1 / 1: text title borderless\n'), /"borderless" runs a photo, a color or a mark/, 'text');
   assertThrows(() => ruled('on 1 / 1: color sand\non 1 / 1: photo a center-x sand left borderless\n'), /move it off them/, 'centred');
   const tabloid = formatEdges(parseFormatFile('id: t\nlabel: T\nsublabel: T\ncategory: print\nsize: 289mm 380mm\ngrid: 12 12\nbaseline: 12pt\nfields: 6l 1l\nedges: cap 2.346mm\nprint-area: 15mm\n', 't.format'));
   assertThrows(() => elementEdges(ruled('on 1-5 / 1-12: photo scene borderless\n'), tabloid), /has a print area/, 'print area');
@@ -483,6 +483,13 @@ test('on: a logo may name its colour', () => {
   assertEq([logo.color, logo.v, logo.h], ['sand', 'bottom', 'left']);
   assertEq((placedElements(ruled('on 1-4 / 12: logo bottom left\n'), 12)[0] as { color?: string }).color, undefined);
   assertThrows(() => ruled('on 1-4 / 12: logo color\n'), /brand colour/, 'no name');
+});
+
+test('a mark on cells, and centred text and logo', () => {
+  const [frame, seal, title, logo] = placedElements(ruled('on 1-12 / 1-12: mark frame borderless\non 1-4 / 9-12: mark seal bottom left color sand\non 1-12 / 3: text title center\non 1-12 / 1: logo top center\n'), 12) as unknown as Record<string, unknown>[];
+  assertEq([frame.kind, frame.mark, frame.h, frame.v, frame.borderless], ['mark', 'frame', 'center', undefined, true], 'frame');
+  assertEq([seal.name, seal.h, seal.v, seal.color], ['seal', 'left', 'bottom', 'sand'], 'seal');
+  assertEq([title.h, logo.h], ['center', 'center'], 'centred');
 });
 
 test('facing: cells, sides and ends from the page before; baseline and rows name its elements', () => {

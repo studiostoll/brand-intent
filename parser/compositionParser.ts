@@ -80,7 +80,7 @@ export type ParsedElement = {
   baseline?: string;
   /** `breaks RULE ...`: the grid rules this element breaks on purpose. */
   breaks?: GridRule[];
-  /** `borderless` (a photo or color): each side on the sheet's outermost column or field runs on to the trim
+  /** `borderless` (a photo, color or mark): each side on the sheet's outermost column or field runs on to the trim
    *  (`borderlessBox`). */
   borderless?: true;
 } & (
@@ -93,12 +93,15 @@ export type ParsedElement = {
   | { kind: 'color'; color: string }
   /** Slots of the page's purpose, one below the other on the cells' top or foot (`v`), `gaps` lines between two where
    *  named; `inset`: that many lines in from the cells' top and foot. */
-  | { kind: 'text'; slots: SlotId[]; gaps: (number | null)[]; v: 'top' | 'bottom'; h: 'left' | 'right'; inset?: number;
+  | { kind: 'text'; slots: SlotId[]; gaps: (number | null)[]; v: 'top' | 'bottom'; h: 'left' | 'center' | 'right'; inset?: number;
       /** What the line says of a slot beyond its name, by its place in `slots` (`null`: nothing); absent where it
        *  says so of none. */
       set?: (ElementSlot | null)[] }
   /** The brand's print logo, as large as fits the cells, in their corner `v h`. */
-  | { kind: 'logo'; v: 'top' | 'bottom'; h: 'left' | 'right'; color?: string }
+  | { kind: 'logo'; v: 'top' | 'bottom'; h: 'left' | 'center' | 'right'; color?: string }
+  /** A drawing of the brand (an SVG: a frame, a stamp, an ornament), as large as fits the cells, centred in them
+   *  unless a side (`h`) or an end (`v`) is named; in the page's text colour unless `color` names a brand colour. */
+  | { kind: 'mark'; mark: string; h: 'left' | 'center' | 'right'; v?: 'top' | 'bottom'; color?: string }
   /** The page's items of these kinds, flowing in the cells (`items NAME ...`). */
   | ({ kind: 'items' } & ElementItems)
 );
@@ -348,7 +351,7 @@ export function borderlessBox(e: Pick<ParsedElement, 'name' | 'cols' | 'fields'>
 
 /** `on COLS / FIELDS: KIND ...`, the line's part after `on`. */
 function readElement(rest: string, at: string, before: ParsedElement[]): ParsedElement {
-  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | text SLOT ... | items NAME ... | logo" or "on mirror|turn [facing] NAME: ..."';
+  const form = 'expected "on A-B / C-D: photo KEY | cutout KEY | color NAME | mark NAME | text SLOT ... | items NAME ... | logo" or "on mirror|turn [facing] NAME: ..."';
   const mirrored = rest.match(/^(mirror|turn)\s+(facing\s+)?([^\s:]+)\s*:\s*(.+)$/);
   const m = mirrored ? undefined : rest.match(/^(\d+(?:-\d+)?)\s*\/\s*(\d+(?:-\d+)?)\s*:\s*(.+)$/);
   if (!mirrored && !m) throw new Error(`${at}: invalid element "on ${rest}" (${form})`);
@@ -428,7 +431,7 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     return h === undefined ? undefined : flipped(h) as T;
   };
   // A mirrored one keeps the named element's end, a turned one takes the other
-  const reflectedEnd = (): 'top' | 'bottom' | undefined => of && 'v' in of ? (how === 'turn' ? flipped(of.v) : of.v) : undefined;
+  const reflectedEnd = (): 'top' | 'bottom' | undefined => of && 'v' in of && of.v ? (how === 'turn' ? flipped(of.v) : of.v) : undefined;
   const sided: ('h' | 'v')[] = [];
   const said = (side: 'h' | 'v') => { sided.push(side); };
   const id = (w: string | undefined, what: string): string => {
@@ -441,18 +444,27 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     const i = words.findIndex(w => (allowed as string[]).includes(w));
     return i === -1 ? undefined : words.splice(i, 1)[0] as T;
   };
-  // `borderless`: a photo or a block of colour runs on from the cells on the sheet's edge to the trim
-  if (words.includes('borderless') && kind !== 'photo' && kind !== 'color') throw new Error(`${at}: "borderless" runs a photo or a color to the trim, a ${kind} stands on its cells`);
+  // `borderless`: a photo, a block of colour or a mark runs on from the cells on the sheet's edge to the trim
+  if (words.includes('borderless') && kind !== 'photo' && kind !== 'color' && kind !== 'mark') throw new Error(`${at}: "borderless" runs a photo, a color or a mark to the trim, a ${kind} stands on its cells`);
   const edgeless = (): { borderless?: true } => {
     if (!take('borderless')) return {};
     if (center.x || center.y) throw new Error(`${at}: "borderless" runs the element's cells on the sheet's edge to the trim; "center-x" and "center-y" move it off them`);
     return { borderless: true };
   };
+  /** `color NAME`: the brand colour a logo or mark is drawn in. */
+  const ownColor = (): string | undefined => {
+    const i = words.indexOf('color');
+    if (i === -1) return undefined;
+    const color = id(words[i + 1], 'a brand colour after "color"');
+    words.splice(i, 2);
+    return color;
+  };
   switch (kind) {
     case 'photo': { const photo = id(words.shift(), 'a photo key'); const borderless = edgeless(); done(); return { ...named(photo), kind, photo, ...borderless }; }
     case 'cutout': { const photo = id(words.shift(), 'a photo key'); const own = take('left', 'center', 'right'); if (own) said('h'); const h = own ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'left'; done(); return { ...named(photo), kind, photo, h }; }
     case 'color': { const color = id(words.shift(), 'a brand colour'); const borderless = edgeless(); done(); return { ...named(color), kind, color, ...borderless }; }
-    case 'logo': { const colorAt = words.indexOf('color'); let color: string | undefined; if (colorAt !== -1) { color = id(words[colorAt + 1], 'a brand colour after "color"'); words.splice(colorAt, 2); } const ownV = take('top', 'bottom'), ownH = take('left', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? reflectedEnd() ?? 'top', h = ownH ?? mirroredSide<'left' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h, ...(color ? { color } : {}) }; }
+    case 'logo': { const color = ownColor(); const ownV = take('top', 'bottom'), ownH = take('left', 'center', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? reflectedEnd() ?? 'top', h = ownH ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h, ...(color ? { color } : {}) }; }
+    case 'mark': { const mark = id(words.shift(), 'a drawing of the brand'); const color = ownColor(), borderless = edgeless(); const ownV = take('top', 'bottom'), ownH = take('left', 'center', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? reflectedEnd(), h = ownH ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'center'; done(); return { ...named(mark), kind, mark, h, ...(v ? { v } : {}), ...(color ? { color } : {}), ...borderless }; }
     case 'text': {
       let inset: number | undefined;
       const i = words.indexOf('inset');
@@ -467,9 +479,9 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
       if (baseline && end) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${end}"`);
       const v = end ?? (baseline ? undefined : reflectedEnd()) ?? 'top';
       // A size that fits the columns has no side to mirror
-      const ownH = take('left', 'right');
+      const ownH = take('left', 'center', 'right');
       if (ownH) said('h');
-      const h = ownH ?? (words.includes('fit') ? undefined : mirroredSide<'left' | 'right'>()) ?? 'left';
+      const h = ownH ?? (words.includes('fit') ? undefined : mirroredSide<'left' | 'center' | 'right'>()) ?? 'left';
       const slots: SlotId[] = [], gaps: (number | null)[] = [], set: (ElementSlot | null)[] = [];
       let gap: number | null = null;
       while (words.length) {

@@ -95,7 +95,7 @@
     "element-kind": {
       "patterns": [
         {
-          "match": "\\G\\s*(photo|cutout|color)\\s+([a-z0-9-]+)",
+          "match": "\\G\\s*(photo|cutout|color|mark)\\s+([a-z0-9-]+)",
           "captures": {
             "1": {
               "name": "support.type.brand-intent-composition"
