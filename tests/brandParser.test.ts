@@ -946,14 +946,14 @@ test('an image finish: tiled with a scale, or cover; blend, opacity and themes',
   ], 'images');
 });
 
-test('an image finish: a tile in millimetres', () => {
-  const src = `${HEADER}${DUSK}${DAY}finish paper\n  kind:    image\n  src:     finishes/paper.png\n  fit:     tile\n  scale:   52mm\n  blend:   multiply\n  themes:  Day\n`;
+test('an image finish: a tile in output pixels', () => {
+  const src = `${HEADER}${DUSK}${DAY}finish paper\n  kind:    image\n  src:     finishes/paper.png\n  fit:     tile\n  scale:   475px\n  blend:   multiply\n  themes:  Day\n`;
   assertEq(parseBrandFile(src, 'test.brand').finishes, [
-    { id: 'paper', label: 'paper', kind: 'image', blend: 'multiply', opacity: 100, themes: ['Day'], src: 'finishes/paper.png', fit: 'tile', scaleMm: 52 },
-  ], 'mm');
+    { id: 'paper', label: 'paper', kind: 'image', blend: 'multiply', opacity: 100, themes: ['Day'], src: 'finishes/paper.png', fit: 'tile', scalePx: 475 },
+  ], 'px');
   let refused = '';
-  try { parseBrandFile(src.replace('52mm', '0mm'), 'test.brand'); } catch (e) { refused = (e as Error).message; }
-  assertEq(refused.includes('above 0 mm'), true, 'zero mm refused');
+  try { parseBrandFile(src.replace('475px', '0px'), 'test.brand'); } catch (e) { refused = (e as Error).message; }
+  assertEq(refused.includes('above 0 px'), true, 'zero px refused');
 });
 
 test('a brand without finishes has none', () => {
