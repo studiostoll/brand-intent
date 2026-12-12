@@ -21,6 +21,9 @@
     "Programming Languages"
   ],
   "main": "./extension.js",
+  "scripts": {
+    "vscode:prepublish": "cd .. && npm run build:ext"
+  },
   "activationEvents": [
     "onLanguage:brand-intent-identity",
     "onLanguage:brand-intent-brand",

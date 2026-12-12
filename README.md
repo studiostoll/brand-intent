@@ -28,7 +28,7 @@ Plus `.story`: ordered pages built from purposes and compositions, with fixed, v
 
 ### 1. Install the VS Code extension
 
-Syntax highlighting, autocomplete, and hover documentation for all file types. To check a brand's files, run `npx brand-intent check path/to/brand`.
+Syntax highlighting, autocomplete, hover documentation and error underlining for all file types. To check a brand's files, run `npx brand-intent check path/to/brand`.
 
 ```
 ext install studiostoll.brand-intent-lang
@@ -51,7 +51,7 @@ Two skills are now installed in your AI agent.
 
 Edit your Brand Intent files whenever strategy or expression evolves. Regenerate briefs after any change.
 
-Check a brand folder after every change: every file parses, and every id a file names is there.
+Check a brand folder after every change: every file parses, and every id a file names is there. It lists every problem, with its file and line.
 
 ```bash
 npx brand-intent check path/to/brand

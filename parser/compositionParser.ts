@@ -9,6 +9,7 @@
  */
 
 import { SLOT_IDS, type SlotId } from './types';
+import { attempt, failedKey, readLines, report } from './recover';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -259,7 +260,7 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
   let icon: ParsedComposition['icon'] | undefined = undefined;
   const slots: ParsedSlot[] = [];
   const sticky: ParsedStickyRegion[] = [];
-  let flow: ParsedFlowRegion | null = null;
+  let flow = null as ParsedFlowRegion | null;
   const anchoredFlows: ParsedFlowRegion[] = [];
   let illustration: ParsedIllustration | undefined = undefined;
 
@@ -284,7 +285,8 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
   // For backward compat: track first # line text for fallback id
   let firstHashText = '';
 
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0;
+  readLines(lines, () => i, n => { i = n; }, () => { for (; i < lines.length; i++) {
     const lineNum = i + 1;
     const raw = lines[i];
     const fullLine = raw.trim();
@@ -444,7 +446,7 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
       }
       const stickyItems: ParsedStickyItem[] = [];
       // Read indented items (| prefix) — skip blank lines within the block
-      while (i + 1 < lines.length) {
+      readLines(lines, () => i, n => { i = n - 1; }, () => { while (i + 1 < lines.length) {
         const nextLine = lines[i + 1].trim();
         if (nextLine === '') { i++; continue; }
         if (!nextLine.startsWith('|')) break;
@@ -481,7 +483,7 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
         } else {
           throw new Error(`${fileName}:${i + 1}: unknown sticky item "${parts[0]}"`);
         }
-      }
+      } });
       sticky.push({ position, size: stickySize, items: stickyItems });
       continue;
     }
@@ -536,7 +538,7 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
 
       const flowItems: ParsedFlowItem[] = [];
       // Read indented items (| prefix or "direction:" property) — skip blank lines within the block
-      while (i + 1 < lines.length) {
+      readLines(lines, () => i, n => { i = n - 1; }, () => { while (i + 1 < lines.length) {
         const nextLine = lines[i + 1].trim();
         if (nextLine === '') { i++; continue; }
         const onWidth = nextLine.match(/^on\s+(\S+?):\s+width(?:\s+(.*))?$/);
@@ -636,7 +638,7 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
           }
           flowItems.push({ type: 'slot', id: slotId as SlotId, textAlign: align, verticalAlign: vAlign, columns: slotCols, columnGap: slotGap });
         }
-      }
+      } });
 
       const widthFields = flowWidth ? { width: flowWidth.width, ...(flowWidth.side ? { widthSide: flowWidth.side } : {}) } : {};
       if (anchor) {
@@ -679,7 +681,7 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
 
     // Unknown line
     throw new Error(`${fileName}:${lineNum}: unexpected "${line}"`);
-  }
+  } });
 
   // Backward compat: if no id: line but we have a first # line, use it as id
   if (!id) {
@@ -687,7 +689,7 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
       console.warn(`${fileName}: deprecated — add "id: ${firstHashText}" line (first # line used as fallback id)`);
       id = firstHashText;
     } else {
-      throw new Error(`${fileName}: missing composition id (add "id:" line)`);
+      if (!failedKey('id')) report(`${fileName}: missing composition id (add "id:" line)`);
     }
   }
 
@@ -699,11 +701,11 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
   // Validate required fields
   if (flow?.items.some(it => it.type === 'photo')) {
     // The flow photo is the page's image: there is no background photo
-    if (imageExplicit) throw new Error(`${fileName}: "image:" and a "| photo" flow item can't be combined (the flow photo is the page's image)`);
-    if (flow.panel || flow.split) throw new Error(`${fileName}: "| photo" is only allowed in a plain "flow:" (not in a panel or split)`);
+    if (imageExplicit) report(`${fileName}: "image:" and a "| photo" flow item can't be combined (the flow photo is the page's image)`);
+    if (flow.panel || flow.split) report(`${fileName}: "| photo" is only allowed in a plain "flow:" (not in a panel or split)`);
   }
-  if (flow && anchoredFlows.length) throw new Error(`${fileName}: a plain "flow:" and anchored flows (flow: top|center|bottom) can't be combined`);
+  if (flow && anchoredFlows.length) report(`${fileName}: a plain "flow:" and anchored flows (flow: top|center|bottom) can't be combined`);
   if (!image) image = 'full'; // default to full-bleed image
-  if (!logo && !logoNone && !sticky.length) throw new Error(`${fileName}: missing "logo:" line (or use sticky: block)`);
+  if (!logo && !logoNone && !sticky.length && !failedKey('logo') && !failedKey('sticky')) report(`${fileName}: missing "logo:" line (or use sticky: block)`);
   return { id, name, description, mode, image, imageExplicit, logo, logoNone: logoNone || undefined, icon, slots, sticky, flow, anchoredFlows, illustration };
 }

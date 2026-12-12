@@ -8,6 +8,8 @@
  * Throws on parse errors with file name and line number.
  */
 
+import { attempt, eachLine, failedKey, failedWithin, report } from './recover';
+
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
 export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
@@ -119,7 +121,9 @@ export function parseDays(spec: string): Weekday[] | null {
 /** A real calendar date written YYYY-MM-DD. */
 function isDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  return new Date(`${value}T12:00:00Z`).toISOString().slice(0, 10) === value;
+  const date = new Date(`${value}T12:00:00Z`);
+  // A month or day out of range has no date at all, and `toISOString` would throw on it
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 // ── Main parser ───────────────────────────────────────────────────────────────
@@ -147,7 +151,7 @@ export function parsePlaceFile(content: string, fileName: string): ParsedPlace {
     });
   };
 
-  content.split('\n').forEach((rawLine, i) => {
+  eachLine(content, (rawLine, i) => {
     const lineNum = i + 1;
     const indent = rawLine.length - rawLine.trimStart().length;
     const line = rawLine.trim();
@@ -243,11 +247,12 @@ export function parsePlaceFile(content: string, fileName: string): ParsedPlace {
     }
   });
 
-  if (capacity && capacity.indoor === undefined && capacity.outdoor === undefined) throw new Error(`${fileName}: empty capacity block (add "indoor:" or "outdoor:")`);
-  if (!raw['id']) throw new Error(`${fileName}: missing place id (add "id:" line)`);
-  if (!raw['name']) throw new Error(`${fileName}: place needs name:`);
-  if (!raw['latitude'] !== !raw['longitude']) throw new Error(`${fileName}: place needs both latitude: and longitude:, or neither`);
+  if (capacity && capacity.indoor === undefined && capacity.outdoor === undefined && !failedKey('indoor') && !failedKey('outdoor')) report(`${fileName}: empty capacity block (add "indoor:" or "outdoor:")`);
+  if (!raw['id'] && !failedKey('id')) report(`${fileName}: missing place id (add "id:" line)`);
+  if (!raw['name'] && !failedKey('name')) report(`${fileName}: place needs name:`);
+  if (!raw['latitude'] !== !raw['longitude'] && !failedKey('latitude') && !failedKey('longitude')) report(`${fileName}: place needs both latitude: and longitude:, or neither`);
   const degrees = (key: 'latitude' | 'longitude', limit: number) => {
+    if (!raw[key]) return 0;
     const { value, line } = raw[key];
     const n = Number(value);
     if (!/^-?\d+(\.\d+)?$/.test(value) || Math.abs(n) > limit) {
@@ -255,11 +260,14 @@ export function parsePlaceFile(content: string, fileName: string): ParsedPlace {
     }
     return n;
   };
-  if (raw['maps'] && !/^https:\/\/\S+$/.test(raw['maps'].value)) throw new Error(`${fileName}:${raw['maps'].line}: maps must be an https link`);
-  if (raw['opening'] && !isDate(raw['opening'].value)) throw new Error(`${fileName}:${raw['opening'].line}: opening must be a date YYYY-MM-DD, got "${raw['opening'].value}"`);
-  if (hoursFrom.length && !hours) throw new Error(`${fileName}: "hours from ${hoursFrom[0].from}" needs the regular hours block it replaces`);
-  const empty = specialHours.find(s => !s.days.length);
-  if (empty) throw new Error(`${fileName}: empty "hours ${empty.name}" block (add a line "YYYY-MM-DD: RANGES")`);
+  if (raw['latitude']) attempt(() => degrees('latitude', 90));
+  if (raw['longitude']) attempt(() => degrees('longitude', 180));
+  if (raw['maps'] && !/^https:\/\/\S+$/.test(raw['maps'].value)) report(`${fileName}:${raw['maps'].line}: maps must be an https link`);
+  if (raw['opening'] && !isDate(raw['opening'].value)) report(`${fileName}:${raw['opening'].line}: opening must be a date YYYY-MM-DD, got "${raw['opening'].value}"`);
+  if (hoursFrom.length && !hours && !failedKey('hours')) report(`${fileName}: "hours from ${hoursFrom[0].from}" needs the regular hours block it replaces`);
+  for (const empty of specialHours.filter(s => !s.days.length)) {
+    if (!failedWithin(1)) report(`${fileName}: empty "hours ${empty.name}" block (add a line "YYYY-MM-DD: RANGES")`);
+  }
   // Monday first; closed days stay out: a day that isn't named is closed
   const week = (w: WeekHours) => Object.fromEntries(WEEKDAYS.filter(d => w[d]?.length).map(d => [d, w[d]!])) as WeekHours;
   const days = hours && week(hours);

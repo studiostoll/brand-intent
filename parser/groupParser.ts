@@ -12,6 +12,7 @@
  */
 
 import { isDateOrYear } from './timeParser';
+import { attempt, eachLine, failedKey, failedWithin, report } from './recover';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -53,7 +54,7 @@ export function parseGroupFile(content: string, fileName: string): ParsedGroup {
   const quotes: Array<{ lines: string[]; line: number }> = [];
   let quote: (typeof quotes)[number] | null = null;
 
-  content.split('\n').forEach((rawLine, i) => {
+  eachLine(content, (rawLine, i) => {
     const lineNum = i + 1;
     const indent = rawLine.length - rawLine.trimStart().length;
     const line = rawLine.trim();
@@ -88,18 +89,18 @@ export function parseGroupFile(content: string, fileName: string): ParsedGroup {
     quote.lines.push(line);
   });
 
-  if (!raw['id']) throw new Error(`${fileName}: missing group id (add "id:" line)`);
-  if (!NAME.test(raw['id'].value)) throw new Error(`${fileName}:${raw['id'].line}: group id must be lowercase kebab-case, got "${raw['id'].value}"`);
-  if (!raw['name']) throw new Error(`${fileName}: group needs name: (the name as posts write it)`);
-  if (!raw['role']) throw new Error(`${fileName}: group needs role: (what the group is to the brand, as a post would say it)`);
-  if (raw['since'] && !isDateOrYear(raw['since'].value)) throw new Error(`${fileName}:${raw['since'].line}: since must be a date YYYY-MM-DD or a year YYYY, got "${raw['since'].value}"`);
+  if (!raw['id'] && !failedKey('id')) report(`${fileName}: missing group id (add "id:" line)`);
+  if (raw['id'] && !NAME.test(raw['id'].value)) report(`${fileName}:${raw['id'].line}: group id must be lowercase kebab-case, got "${raw['id'].value}"`);
+  if (!raw['name'] && !failedKey('name')) report(`${fileName}: group needs name: (the name as posts write it)`);
+  if (!raw['role'] && !failedKey('role')) report(`${fileName}: group needs role: (what the group is to the brand, as a post would say it)`);
+  if (raw['since'] && !isDateOrYear(raw['since'].value)) report(`${fileName}:${raw['since'].line}: since must be a date YYYY-MM-DD or a year YYYY, got "${raw['since'].value}"`);
 
   const idList = (key: 'members' | 'photos', what: string): string[] | undefined => {
     if (!raw[key]) return undefined;
     const ids = raw[key].value.split(',').map(p => p.trim()).filter(Boolean);
     for (const id of ids) {
-      if (!NAME.test(id)) throw new Error(`${fileName}:${raw[key].line}: ${key} must be ${what} ids, got "${id}"`);
-      if (ids.indexOf(id) !== ids.lastIndexOf(id)) throw new Error(`${fileName}:${raw[key].line}: ${what} "${id}" is listed twice`);
+      if (!NAME.test(id)) report(`${fileName}:${raw[key].line}: ${key} must be ${what} ids, got "${id}"`);
+      if (ids.indexOf(id) !== ids.lastIndexOf(id)) report(`${fileName}:${raw[key].line}: ${what} "${id}" is listed twice`);
     }
     return ids;
   };
@@ -109,11 +110,11 @@ export function parseGroupFile(content: string, fileName: string): ParsedGroup {
   if (raw['links']) {
     links = raw['links'].value.split(',').map(l => l.trim()).filter(Boolean);
     for (const l of links) {
-      if (!LINK.test(l)) throw new Error(`${fileName}:${raw['links'].line}: links must be https links, got "${l}"`);
+      if (!LINK.test(l)) report(`${fileName}:${raw['links'].line}: links must be https links, got "${l}"`);
     }
   }
   for (const q of quotes) {
-    if (q.lines.length === 0) throw new Error(`${fileName}:${q.line}: empty quote (the group's words go on the following 2-space lines)`);
+    if (q.lines.length === 0 && !failedWithin(q.line)) report(`${fileName}:${q.line}: empty quote (the group's words go on the following 2-space lines)`);
   }
 
   return {

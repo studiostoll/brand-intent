@@ -13,6 +13,7 @@
 
 import { parseDateWindowRanges, isInDateWindow, type DateWindowRange } from './dateWindows';
 import { parseDays, type Weekday } from './placeParser';
+import { attempt, eachLine, failedKey, failedWithin, report } from './recover';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -77,7 +78,9 @@ export function isMonthDay(value: string): boolean {
 /** A real calendar date written YYYY-MM-DD. */
 export function isDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  return new Date(`${value}T12:00:00Z`).toISOString().slice(0, 10) === value;
+  const date = new Date(`${value}T12:00:00Z`);
+  // A month or day out of range has no date at all, and `toISOString` would throw on it
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 /** `YYYY-MM-DD` or `YYYY`, as `founded:` and a person's `since:` take it. */
@@ -127,7 +130,7 @@ export function parseTimeFile(content: string, fileName: string): ParsedTime {
     names.set(name, lineNum);
   };
 
-  content.split('\n').forEach((rawLine, i) => {
+  eachLine(content, (rawLine, i) => {
     const lineNum = i + 1;
     const indent = rawLine.length - rawLine.trimStart().length;
     const line = rawLine.trim();
@@ -195,32 +198,37 @@ export function parseTimeFile(content: string, fileName: string): ParsedTime {
   const seasons: ParsedSeason[] = [];
   for (const b of blocks) {
     if (b.kind !== 'season') continue;
+    attempt(() => {
     const at = (key?: string) => `${fileName}:${key && b.props[key] ? b.props[key].line : b.line}`;
     const need = (key: string) => {
-      if (!b.props[key]) throw new Error(`${at()}: season "${b.name}" needs ${key}:`);
-      return b.props[key].value;
+      if (!b.props[key] && !failedKey(key)) throw new Error(`${at()}: season "${b.name}" needs ${key}:`);
+      return b.props[key]?.value ?? '';
     };
     const from = need('from');
+    if (!from) return;
     if (!isMonthDay(from)) throw new Error(`${at('from')}: season "${b.name}" from must be "MM-DD" (e.g. 03-01), got "${from}"`);
     const twin = seasons.find(s => s.from === from);
     if (twin) throw new Error(`${at('from')}: seasons "${twin.name}" and "${b.name}" both start on ${from}`);
     seasons.push({ name: b.name, label: need('label'), from });
+    }, b.line);
   }
-  if (seasons.length === 1) throw new Error(`${fileName}: one season is no season (declare at least two, or none)`);
+  if (seasons.length === 1 && !failedWithin(1)) report(`${fileName}: one season is no season (declare at least two, or none)`);
 
   const windows: Record<string, DateWindowRange[]> = {};
   for (const w of windowsRaw) {
     try { windows[w.name] = parseDateWindowRanges(w.value); }
-    catch (e) { throw new Error(`${fileName}:${w.line}: window "${w.name}": ${(e as Error).message}`); }
+    catch (e) { report(`${fileName}:${w.line}: window "${w.name}": ${(e as Error).message}`); }
   }
 
   const daily: ParsedDailyMoment[] = [];
   for (const d of dailyRaw) {
+    attempt(() => {
     const m = /^(\d{2}:\d{2})(?:\s+(.+))?$/.exec(d.value);
     if (!m || !TIME.test(m[1])) throw new Error(`${fileName}:${d.line}: daily "${d.name}" must be "HH:MM" followed by an optional label, got "${d.value}"`);
     const prev = daily[daily.length - 1];
     if (prev && m[1] < prev.time) throw new Error(`${fileName}:${d.line}: daily "${d.name}" at ${m[1]} comes before "${prev.name}" at ${prev.time} (moments are in order of the day)`);
     daily.push({ name: d.name, time: m[1], ...(m[2] ? { label: m[2].trim() } : {}) });
+    }, d.line);
   }
 
   return {

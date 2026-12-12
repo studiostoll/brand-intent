@@ -12,6 +12,7 @@ import { SAMPLE_WINDOW_MARKER } from './dateWindows';
 import { timeEntryNames, type ParsedTime } from './timeParser';
 import type { ParsedWork } from './workParser';
 import { parseBalanceShrink, parseTextTrim, type TextTrim, type TextWrap } from './brandParser';
+import { attempt, failedKey, failedWithin, readLines, report } from './recover';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -234,7 +235,9 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
   let firstHashText = '';
 
   // Current slot being built (null when not inside a slot block)
-  let currentSlot: Partial<ParsedPurposeSlot> & { id?: SlotId } | null = null;
+  let currentSlot = null as Partial<ParsedPurposeSlot> & { id?: SlotId } | null;
+  let slotLine = 0;
+  const slotLines = new Map<string, number>();
   // Whether we're currently inside an override: block (4-space indent)
   let inOverrideBlock = false;
   // Whether we're currently inside a type: list sub-block (4-space indent)
@@ -247,6 +250,17 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
   function finalizeSlot(lineNum: number) {
     if (!currentSlot) return;
     const s = currentSlot;
+    // A slot with a line that did not parse is not judged: what it lacks, that line may have held
+    if (!failedWithin(slotLine, lineNum - 1)) attempt(() => checkSlot(s, slotLine), slotLine);
+    inOverrideBlock = false;
+    inListBlock = false;
+    inMultiLineSamples = false;
+    inMultiLineValue = false;
+    slots.push(s as ParsedPurposeSlot);
+    currentSlot = null;
+  }
+
+  function checkSlot(s: NonNullable<typeof currentSlot>, lineNum: number) {
     if (s.value === '') throw new Error(`${fileName}:${lineNum}: slot "${s.id}": empty value`);
     if (!s.id) throw new Error(`${fileName}:${lineNum}: slot missing id`);
     if (!s.label) throw new Error(`${fileName}:${lineNum}: slot "${s.id}" missing label`);
@@ -286,12 +300,6 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
       if (!t.fontSizeBase) throw new Error(`${fileName}:${lineNum}: slot "${s.id}" missing size`);
       if (!t.lineHeight) throw new Error(`${fileName}:${lineNum}: slot "${s.id}" missing lineHeight`);
     }
-    inOverrideBlock = false;
-    inListBlock = false;
-    inMultiLineSamples = false;
-    inMultiLineValue = false;
-    slots.push(s as ParsedPurposeSlot);
-    currentSlot = null;
   }
 
   function finalizeExample() {
@@ -305,7 +313,8 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
     finalizeExample();
   }
 
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0;
+  readLines(lines, () => i, n => { i = n; }, () => { for (; i < lines.length; i++) {
     const lineNum = i + 1;
     const raw = lines[i];
     // `text` keeps the line as written, for free text (context, example and sample texts, bg-prompt).
@@ -558,6 +567,8 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
       const slotId = line.slice(5).trim();
       if (!VALID_SLOTS.has(slotId)) throw new Error(`${fileName}:${lineNum}: unknown slot "${slotId}"`);
       currentSlot = { id: slotId as SlotId, samples: [], typography: {} as ParsedPurposeSlot['typography'] };
+      slotLine = lineNum;
+      slotLines.set(slotId, lineNum);
       continue;
     }
 
@@ -906,7 +917,7 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
 
     // Unknown line
     throw new Error(`${fileName}:${lineNum}: unexpected "${line}"`);
-  }
+  } });
 
   // Finalize last block
   closeBlocks(lines.length);
@@ -917,12 +928,12 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
       warnings.push(`${fileName}: deprecated — add "id: ${firstHashText}" line (first # line used as fallback id)`);
       id = firstHashText;
     } else {
-      throw new Error(`${fileName}: missing purpose id (add "id:" line)`);
+      if (!failedKey('id')) report(`${fileName}: missing purpose id (add "id:" line)`);
     }
   }
 
   // Validate required fields
-  if (!compositions) throw new Error(`${fileName}: missing "compositions:" line`);
+  if (!compositions && !failedKey('compositions')) report(`${fileName}: missing "compositions:" line`);
   // No slots: a page that carries no text, only its picture or video and what the composition places besides
   // (the logo). It needs no example, and takes none: an example fills slots.
 
@@ -936,9 +947,9 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
     context = contextLines.join('\n').trim();
   }
 
-  const parsedExamples = resolveExamples(examples, slots, legacySamplesLine, fileName, warnings);
+  const parsedExamples = resolveExamples(examples, slots, slotLines, legacySamplesLine, fileName, warnings);
 
-  return { id, name, description, preferredCompositions: compositions, slots, density, palette, scope, context, voice, defaultLogo, photos, defaultVideo, illustrations, camera, cameraFacing, ...(scrim ? { scrim } : {}), framing, goal, ...(person ? { person } : {}), ...(group ? { group } : {}), ...(work ? { work } : {}), analyze, defaultIcon, bgPrompt, examples: parsedExamples, warnings };
+  return { id, name, description, preferredCompositions: compositions!, slots, density, palette, scope, context, voice, defaultLogo, photos, defaultVideo, illustrations, camera, cameraFacing, ...(scrim ? { scrim } : {}), framing, goal, ...(person ? { person } : {}), ...(group ? { group } : {}), ...(work ? { work } : {}), analyze, defaultIcon, bgPrompt, examples: parsedExamples, warnings };
 }
 
 /** Validate `example` blocks against the declared slots, or build examples from deprecated slot
@@ -946,6 +957,7 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
 function resolveExamples(
   examples: (ParsedExample & { line: number; keyLines: Partial<Record<string, number>> })[],
   slots: ParsedPurposeSlot[],
+  slotLines: Map<string, number>,
   legacySamplesLine: number,
   fileName: string,
   warnings: string[],
@@ -955,11 +967,11 @@ function resolveExamples(
   const contentSlots = slots.filter(s => !s.value && !s.iconOnly && s.id !== 'credit');
 
   if (examples.length > 0) {
-    if (legacySamplesLine) throw new Error(`${fileName}:${legacySamplesLine}: slot "samples:" next to "example" blocks — move the texts into the examples`);
-    for (const ex of examples) {
+    if (legacySamplesLine) report(`${fileName}:${legacySamplesLine}: slot "samples:" next to "example" blocks — move the texts into the examples`);
+    for (const ex of examples) attempt(() => {
       const at = (key: string) => `${fileName}:${ex.keyLines[key] ?? ex.line}`;
       const filled = Object.keys(ex.texts) as SlotId[];
-      if (filled.length === 0) throw new Error(`${fileName}:${ex.line}: example without slot texts`);
+      if (filled.length === 0 && !failedWithin(ex.line, ex.line + Object.keys(ex.keyLines).length + 1)) throw new Error(`${fileName}:${ex.line}: example without slot texts`);
       for (const slotId of filled) {
         const slot = byId.get(slotId);
         if (!slot) throw new Error(`${at(slotId)}: example fills slot "${slotId}", which the purpose does not declare`);
@@ -978,15 +990,15 @@ function resolveExamples(
           });
         }
       }
-    }
+    }, ex.line);
     for (const slot of contentSlots) {
-      if (!examples.some(ex => ex.texts[slot.id])) throw new Error(`${fileName}: slot "${slot.id}" is filled by no example`);
+      if (!examples.some(ex => ex.texts[slot.id]) && !failedKey(slot.id)) report(`${fileName}: slot "${slot.id}" is filled by no example`, slotLines.get(slot.id));
     }
     return examples.map(({ line: _line, keyLines: _keyLines, ...ex }) => ex);
   }
 
   for (const slot of contentSlots) {
-    if (slot.samples.length === 0) throw new Error(`${fileName}: slot "${slot.id}" has no text — add "example" blocks or a "value:"`);
+    if (slot.samples.length === 0 && !failedKey('value') && !failedKey('example')) report(`${fileName}: slot "${slot.id}" has no text — add "example" blocks or a "value:"`, slotLines.get(slot.id));
   }
   if (!legacySamplesLine) return [];
   warnings.push(`${fileName}:${legacySamplesLine}: deprecated slot "samples:" — write whole pages as "example" blocks`);

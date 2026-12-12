@@ -2,6 +2,113 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
+// parser/recover.ts
+var collector = null;
+var messageOf = (err) => err instanceof Error ? err.message : String(err);
+function lineIn(message) {
+  const m = /^[^:\n]*:(\d+): /.exec(message);
+  return m ? Number(m[1]) : void 0;
+}
+function record(message, line) {
+  if (collector.muted.some((m) => m.test(message))) return;
+  const at = lineIn(message) ?? line;
+  if (collector.problems.some((p) => p.message === message && p.line === at)) return;
+  collector.problems.push({ message, ...at !== void 0 ? { line: at } : {} });
+}
+function report(message, line) {
+  if (!collector) throw new Error(message);
+  record(message, line);
+}
+function attempt(step, line) {
+  if (!collector) {
+    step();
+    return true;
+  }
+  try {
+    step();
+    return true;
+  } catch (err) {
+    record(messageOf(err), line);
+    return false;
+  }
+}
+var indentOf = (line) => line.length - line.trimStart().length;
+var orphan = (message) => /^[^:\n]*:\d+: unexpected (indent|")/.test(message);
+function skipFrom(lines, index, err) {
+  const message = messageOf(err);
+  const failed = lines[index] ?? "";
+  const blankOrComment = (line) => line.trim() === "" || line.trim().startsWith("#");
+  let before = index - 1;
+  while (before >= 0 && blankOrComment(lines[before])) before--;
+  const inRun = orphan(message) && collector.failed.some((f) => f.orphan && f.until >= before + 1);
+  if (!inRun) record(message, index + 1);
+  let next = index + 1;
+  while (next < lines.length && (blankOrComment(lines[next]) || indentOf(lines[next]) > indentOf(failed))) next++;
+  collector.failed.push({ line: index + 1, text: failed.trim(), until: next, orphan: orphan(message) });
+  return next;
+}
+function readLines(lines, at, resume, loop) {
+  if (!collector) {
+    loop();
+    return;
+  }
+  for (; ; ) {
+    try {
+      loop();
+      return;
+    } catch (err) {
+      resume(skipFrom(lines, at(), err));
+    }
+  }
+}
+function eachLine(content, read) {
+  const lines = content.split("\n");
+  if (!collector) {
+    lines.forEach(read);
+    return;
+  }
+  for (let i = 0; i < lines.length; ) {
+    try {
+      read(lines[i], i);
+      i++;
+    } catch (err) {
+      i = skipFrom(lines, i, err);
+    }
+  }
+}
+function failedWithin(from, to = Infinity) {
+  return !!collector?.failed.some((f) => f.line >= from && f.line <= to);
+}
+function failedKey(word) {
+  return !!collector?.failed.some((f) => f.text === word || f.text.startsWith(`${word}:`) || f.text.startsWith(`${word} `));
+}
+function failedUnder(lines, header) {
+  return !!collector?.failed.some(({ line }) => {
+    let i = line - 1;
+    while (i > 0 && !/^[^\s#]/.test(lines[i])) i--;
+    return header.test(lines[i]);
+  });
+}
+function problemCount() {
+  return collector?.problems.length ?? 0;
+}
+function mute(pattern) {
+  collector?.muted.push(pattern);
+}
+function collect(parse) {
+  const outer = collector;
+  const mine = { problems: [], failed: [], muted: [] };
+  collector = mine;
+  try {
+    parse();
+  } catch (err) {
+    if (!(err instanceof TypeError) || mine.problems.length === 0) record(messageOf(err));
+  } finally {
+    collector = outer;
+  }
+  return mine.problems;
+}
+
 // parser/identityParser.ts
 function parseIdentityFile(content, fileName) {
   const lines = content.split("\n");
@@ -28,7 +135,8 @@ function parseIdentityFile(content, fileName) {
   let currentGoal = "";
   const review = {};
   let reviewDeclared = false;
-  let block = "top";
+  const blockLines = /* @__PURE__ */ new Map();
+  let block2 = "top";
   let currentAudience = "";
   let currentAntiAudience = "";
   let currentValueName = "";
@@ -66,405 +174,412 @@ function parseIdentityFile(content, fileName) {
     currentImageTheme = null;
   }
   function flushBlock() {
-    if (block === "values") flushValue();
-    if (block === "narrative") flushNarrative();
-    if (block === "image-theme") flushImageTheme();
+    if (block2 === "values") flushValue();
+    if (block2 === "narrative") flushNarrative();
+    if (block2 === "image-theme") flushImageTheme();
   }
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i];
-    const lineNum = i + 1;
-    const line = raw.replace(/\s+#.*$/, "");
-    if (line.trim() === "" || line.trim().startsWith("#")) {
-      if (line.trim() === "") continuationKey = null;
-      continue;
-    }
-    if (block === "values" && /^\s{2,}/.test(raw) && !raw.trim().startsWith("#")) {
-      const indent = raw.match(/^(\s*)/)?.[1].length ?? 0;
-      const text = raw.trim();
-      const example = text.match(/^(say|not):\s*(.+)$/);
-      if (indent <= 2 && !text.includes(":")) {
-        flushValue();
-        currentValueName = text;
-      } else if (currentValueName && example) {
-        (example[1] === "say" ? currentValueSay : currentValueNot).push(example[2].trim());
-      } else if (currentValueName) {
-        currentValueBehavior += (currentValueBehavior ? " " : "") + text;
+  let i = 0;
+  readLines(lines, () => i, (n) => {
+    i = n;
+  }, () => {
+    for (; i < lines.length; i++) {
+      const raw = lines[i];
+      const lineNum = i + 1;
+      const line = raw.replace(/\s+#.*$/, "");
+      if (line.trim() === "" || line.trim().startsWith("#")) {
+        if (line.trim() === "") continuationKey = null;
+        continue;
       }
-      continue;
-    }
-    if (block === "narrative" && currentNarrative && /^\s{2,}/.test(raw) && !raw.trim().startsWith("#")) {
-      const trimmed = raw.trim();
-      if (trimmed === "primary") {
-        currentNarrative.primary = true;
-      } else {
-        currentNarrative.text += (currentNarrative.text ? "\n" : "") + trimmed;
+      if (block2 === "values" && /^\s{2,}/.test(raw) && !raw.trim().startsWith("#")) {
+        const indent = raw.match(/^(\s*)/)?.[1].length ?? 0;
+        const text = raw.trim();
+        const example = text.match(/^(say|not):\s*(.+)$/);
+        if (indent <= 2 && !text.includes(":")) {
+          flushValue();
+          currentValueName = text;
+        } else if (currentValueName && example) {
+          (example[1] === "say" ? currentValueSay : currentValueNot).push(example[2].trim());
+        } else if (currentValueName) {
+          currentValueBehavior += (currentValueBehavior ? " " : "") + text;
+        }
+        continue;
       }
-      continue;
-    }
-    if (block === "image-theme" && currentImageTheme && /^\s{2,}/.test(raw) && !raw.trim().startsWith("#")) {
-      const trimmed = raw.trim();
-      const ref = trimmed.match(/^narrative:\s*(.+)$/);
-      if (ref) currentImageTheme.narrative = ref[1].trim();
-      else currentImageTheme.text += (currentImageTheme.text ? "\n" : "") + trimmed;
-      continue;
-    }
-    if (/^\s{2,}/.test(raw) && !raw.trim().startsWith("-") && !raw.trim().includes(":")) {
-      const continuation = raw.trim();
-      if (continuationKey) {
-        if (continuationKey === "essence") essence += " " + continuation;
-        else if (continuationKey === "promise") promise += " " + continuation;
-        else if (continuationKey === "positioning") positioning += " " + continuation;
-        else if (continuationKey === "purpose") purpose += " " + continuation;
-        else if (continuationKey === "mission") mission += " " + continuation;
-        else if (continuationKey === "vision") vision += " " + continuation;
+      if (block2 === "narrative" && currentNarrative && /^\s{2,}/.test(raw) && !raw.trim().startsWith("#")) {
+        const trimmed = raw.trim();
+        if (trimmed === "primary") {
+          currentNarrative.primary = true;
+        } else {
+          currentNarrative.text += (currentNarrative.text ? "\n" : "") + trimmed;
+        }
+        continue;
+      }
+      if (block2 === "image-theme" && currentImageTheme && /^\s{2,}/.test(raw) && !raw.trim().startsWith("#")) {
+        const trimmed = raw.trim();
+        const ref = trimmed.match(/^narrative:\s*(.+)$/);
+        if (ref) currentImageTheme.narrative = ref[1].trim();
+        else currentImageTheme.text += (currentImageTheme.text ? "\n" : "") + trimmed;
+        continue;
+      }
+      if (/^\s{2,}/.test(raw) && !raw.trim().startsWith("-") && !raw.trim().includes(":")) {
+        const continuation = raw.trim();
+        if (continuationKey) {
+          if (continuationKey === "essence") essence += " " + continuation;
+          else if (continuationKey === "promise") promise += " " + continuation;
+          else if (continuationKey === "positioning") positioning += " " + continuation;
+          else if (continuationKey === "purpose") purpose += " " + continuation;
+          else if (continuationKey === "mission") mission += " " + continuation;
+          else if (continuationKey === "vision") vision += " " + continuation;
+          continue;
+        }
+      }
+      const listMatch = raw.match(/^\s{4,}-\s+(.+)/);
+      if (listMatch && listTarget) {
+        const value = listMatch[1].trim();
+        switch (listTarget) {
+          case "always":
+            voice.always.push(value);
+            break;
+          case "never":
+            voice.never.push(value);
+            break;
+          case "primary":
+            pillars.primary.push(value);
+            break;
+          case "secondary":
+            (pillars.secondary ??= []).push(value);
+            break;
+          case "avoid":
+            pillars.avoid.push(value);
+            break;
+          case "instead": {
+            const arrow = value.indexOf("->");
+            if (arrow === -1) throw new Error(`${fileName}:${lineNum}: voice.instead item must be "PHRASE -> REPLACEMENT", got "${value}"`);
+            const unquote = (s) => s.trim().replace(/^["„“](.*)["“”]$/, "$1");
+            (voice.instead ??= []).push({ avoid: unquote(value.slice(0, arrow)), use: unquote(value.slice(arrow + 2)) });
+            break;
+          }
+          case "imagery-always":
+            imagery.always.push(value);
+            break;
+          case "imagery-never":
+            imagery.never.push(value);
+            break;
+          case "goal-always":
+            (goals[currentGoal].always ??= []).push(value);
+            break;
+          case "goal-never":
+            (goals[currentGoal].never ??= []).push(value);
+            break;
+          case "review-copy":
+            (review.copy ??= []).push(value);
+            break;
+          case "review-image":
+            (review.image ??= []).push(value);
+            break;
+        }
+        continuationKey = null;
+        continue;
+      }
+      const propMatch = raw.match(/^\s{2,}([\w-]+):\s*(.*)/);
+      if (propMatch) {
+        const [, key, value] = propMatch;
+        const val = value.trim();
+        listTarget = null;
+        continuationKey = null;
+        if (block2 === "voice") {
+          switch (key) {
+            case "register":
+              voice.register = val;
+              break;
+            case "persona":
+              voice.persona = val;
+              break;
+            case "rhythm":
+              voice.rhythm = val;
+              break;
+            case "always":
+              listTarget = "always";
+              break;
+            case "never":
+              listTarget = "never";
+              break;
+            case "instead":
+              listTarget = "instead";
+              break;
+            default:
+              throw new Error(`${fileName}:${lineNum}: unknown voice key "${key}"`);
+          }
+        } else if (block2 === "pillars") {
+          switch (key) {
+            case "primary":
+              if (val) pillars.primary = val.split(",").map((s) => s.trim());
+              else listTarget = "primary";
+              break;
+            case "secondary":
+              if (val) pillars.secondary = val.split(",").map((s) => s.trim());
+              else listTarget = "secondary";
+              break;
+            case "avoid":
+              if (val) pillars.avoid = val.split(",").map((s) => s.trim());
+              else listTarget = "avoid";
+              break;
+            default:
+              throw new Error(`${fileName}:${lineNum}: unknown pillars key "${key}"`);
+          }
+        } else if (block2 === "audience" && currentAudience) {
+          const aud = audiences[currentAudience] ??= {};
+          switch (key) {
+            case "label":
+              aud.label = val;
+              break;
+            case "profile":
+              aud.profile = val;
+              break;
+            case "motivation":
+              aud.motivation = val;
+              break;
+            case "language":
+              aud.language = val;
+              break;
+            default:
+              throw new Error(`${fileName}:${lineNum}: unknown audience key "${key}"`);
+          }
+        } else if (block2 === "anti-audience" && currentAntiAudience) {
+          const aa = antiAudiences[currentAntiAudience] ??= {};
+          switch (key) {
+            case "label":
+              aa.label = val;
+              break;
+            case "description":
+              aa.description = val;
+              break;
+            default:
+              throw new Error(`${fileName}:${lineNum}: unknown anti-audience key "${key}"`);
+          }
+        } else if (block2 === "imagery") {
+          switch (key) {
+            case "always":
+              listTarget = "imagery-always";
+              break;
+            case "never":
+              listTarget = "imagery-never";
+              break;
+            default:
+              throw new Error(`${fileName}:${lineNum}: unknown imagery key "${key}"`);
+          }
+        } else if (block2 === "goal" && currentGoal) {
+          const goal = goals[currentGoal];
+          switch (key) {
+            case "label":
+              goal.label = val;
+              break;
+            case "question":
+              goal.question = val;
+              break;
+            case "share": {
+              const m = val.match(/^(\d+(?:\.\d+)?)%$/);
+              const n = m ? parseFloat(m[1]) : NaN;
+              if (!(n >= 0 && n <= 100)) throw new Error(`${fileName}:${lineNum}: goal share must be a percentage between 0% and 100%, got "${val}"`);
+              goal.share = n;
+              break;
+            }
+            case "narratives":
+              goal.narratives = val.split(",").map((s) => s.trim()).filter(Boolean);
+              break;
+            case "always":
+              listTarget = "goal-always";
+              break;
+            case "never":
+              listTarget = "goal-never";
+              break;
+            default:
+              throw new Error(`${fileName}:${lineNum}: unknown goal key "${key}"`);
+          }
+        } else if (block2 === "review") {
+          switch (key) {
+            case "copy":
+              listTarget = "review-copy";
+              break;
+            case "image":
+              listTarget = "review-image";
+              break;
+            default:
+              throw new Error(`${fileName}:${lineNum}: unknown review key "${key}"`);
+          }
+        }
+        continue;
+      }
+      const topMatch = line.match(/^([\w-]+):\s*(.*)/);
+      if (topMatch) {
+        const [, key, value] = topMatch;
+        const val = value.trim();
+        flushBlock();
+        block2 = "top";
+        listTarget = null;
+        continuationKey = null;
+        switch (key) {
+          case "essence":
+            essence = val;
+            continuationKey = "essence";
+            break;
+          case "promise":
+            promise = val;
+            continuationKey = "promise";
+            break;
+          case "tagline":
+            tagline = val;
+            break;
+          case "positioning":
+            positioning = val;
+            continuationKey = "positioning";
+            break;
+          case "purpose":
+            purpose = val;
+            continuationKey = "purpose";
+            break;
+          case "mission":
+            mission = val;
+            continuationKey = "mission";
+            break;
+          case "vision":
+            vision = val;
+            continuationKey = "vision";
+            break;
+          case "archetype":
+            archetype = val;
+            break;
+          default:
+            throw new Error(`${fileName}:${lineNum}: unknown top-level key "${key}"`);
+        }
+        continue;
+      }
+      const header = /^(voice|pillars|audience|anti-audience|image-theme)(?:\s+(.+?))?\s*$/.exec(raw);
+      if (header) blockLines.set(header[2] ? `${header[1]} ${header[2]}` : header[1], lineNum);
+      if (raw.match(/^voice\s*$/)) {
+        flushBlock();
+        block2 = "voice";
+        listTarget = null;
+        continuationKey = null;
+        continue;
+      }
+      if (raw.match(/^pillars\s*$/)) {
+        flushBlock();
+        block2 = "pillars";
+        listTarget = null;
+        continuationKey = null;
+        continue;
+      }
+      if (raw.match(/^values\s*$/)) {
+        flushBlock();
+        block2 = "values";
+        listTarget = null;
+        continuationKey = null;
+        continue;
+      }
+      const narrativeMatch = raw.match(/^narrative\s+(.+?)\s*$/);
+      if (narrativeMatch) {
+        flushBlock();
+        block2 = "narrative";
+        currentNarrative = { name: narrativeMatch[1].trim(), primary: false, text: "" };
+        listTarget = null;
+        continuationKey = null;
+        continue;
+      }
+      if (raw.match(/^imagery\s*$/)) {
+        flushBlock();
+        block2 = "imagery";
+        imageryDeclared = true;
+        listTarget = null;
+        continuationKey = null;
+        continue;
+      }
+      if (raw.match(/^review\s*$/)) {
+        flushBlock();
+        block2 = "review";
+        reviewDeclared = true;
+        listTarget = null;
+        continuationKey = null;
+        continue;
+      }
+      const imageThemeMatch = raw.match(/^image-theme\s+(.+?)\s*$/);
+      if (imageThemeMatch) {
+        flushBlock();
+        block2 = "image-theme";
+        currentImageTheme = { name: imageThemeMatch[1].trim(), text: "" };
+        listTarget = null;
+        continuationKey = null;
+        continue;
+      }
+      const goalMatch = raw.match(/^goal\s+(\S+)\s*$/);
+      if (goalMatch) {
+        flushBlock();
+        block2 = "goal";
+        currentGoal = goalMatch[1];
+        if (goals[currentGoal]) throw new Error(`${fileName}:${lineNum}: duplicate goal "${currentGoal}"`);
+        goals[currentGoal] = { line: lineNum };
+        listTarget = null;
+        continuationKey = null;
+        continue;
+      }
+      const audienceMatch = raw.match(/^audience\s+(\S+)\s*$/);
+      if (audienceMatch) {
+        flushBlock();
+        block2 = "audience";
+        currentAudience = audienceMatch[1];
+        audiences[currentAudience] ??= {};
+        listTarget = null;
+        continuationKey = null;
+        continue;
+      }
+      const antiAudienceMatch = raw.match(/^anti-audience\s+(\S+)\s*$/);
+      if (antiAudienceMatch) {
+        flushBlock();
+        block2 = "anti-audience";
+        currentAntiAudience = antiAudienceMatch[1];
+        antiAudiences[currentAntiAudience] ??= {};
+        listTarget = null;
+        continuationKey = null;
         continue;
       }
     }
-    const listMatch = raw.match(/^\s{4,}-\s+(.+)/);
-    if (listMatch && listTarget) {
-      const value = listMatch[1].trim();
-      switch (listTarget) {
-        case "always":
-          voice.always.push(value);
-          break;
-        case "never":
-          voice.never.push(value);
-          break;
-        case "primary":
-          pillars.primary.push(value);
-          break;
-        case "secondary":
-          (pillars.secondary ??= []).push(value);
-          break;
-        case "avoid":
-          pillars.avoid.push(value);
-          break;
-        case "instead": {
-          const arrow = value.indexOf("->");
-          if (arrow === -1) throw new Error(`${fileName}:${lineNum}: voice.instead item must be "PHRASE -> REPLACEMENT", got "${value}"`);
-          const unquote = (s) => s.trim().replace(/^["„“](.*)["“”]$/, "$1");
-          (voice.instead ??= []).push({ avoid: unquote(value.slice(0, arrow)), use: unquote(value.slice(arrow + 2)) });
-          break;
-        }
-        case "imagery-always":
-          imagery.always.push(value);
-          break;
-        case "imagery-never":
-          imagery.never.push(value);
-          break;
-        case "goal-always":
-          (goals[currentGoal].always ??= []).push(value);
-          break;
-        case "goal-never":
-          (goals[currentGoal].never ??= []).push(value);
-          break;
-        case "review-copy":
-          (review.copy ??= []).push(value);
-          break;
-        case "review-image":
-          (review.image ??= []).push(value);
-          break;
-      }
-      continuationKey = null;
-      continue;
-    }
-    const propMatch = raw.match(/^\s{2,}([\w-]+):\s*(.*)/);
-    if (propMatch) {
-      const [, key, value] = propMatch;
-      const val = value.trim();
-      listTarget = null;
-      continuationKey = null;
-      if (block === "voice") {
-        switch (key) {
-          case "register":
-            voice.register = val;
-            break;
-          case "persona":
-            voice.persona = val;
-            break;
-          case "rhythm":
-            voice.rhythm = val;
-            break;
-          case "always":
-            listTarget = "always";
-            break;
-          case "never":
-            listTarget = "never";
-            break;
-          case "instead":
-            listTarget = "instead";
-            break;
-          default:
-            throw new Error(`${fileName}:${lineNum}: unknown voice key "${key}"`);
-        }
-      } else if (block === "pillars") {
-        switch (key) {
-          case "primary":
-            if (val) pillars.primary = val.split(",").map((s) => s.trim());
-            else listTarget = "primary";
-            break;
-          case "secondary":
-            if (val) pillars.secondary = val.split(",").map((s) => s.trim());
-            else listTarget = "secondary";
-            break;
-          case "avoid":
-            if (val) pillars.avoid = val.split(",").map((s) => s.trim());
-            else listTarget = "avoid";
-            break;
-          default:
-            throw new Error(`${fileName}:${lineNum}: unknown pillars key "${key}"`);
-        }
-      } else if (block === "audience" && currentAudience) {
-        const aud = audiences[currentAudience] ??= {};
-        switch (key) {
-          case "label":
-            aud.label = val;
-            break;
-          case "profile":
-            aud.profile = val;
-            break;
-          case "motivation":
-            aud.motivation = val;
-            break;
-          case "language":
-            aud.language = val;
-            break;
-          default:
-            throw new Error(`${fileName}:${lineNum}: unknown audience key "${key}"`);
-        }
-      } else if (block === "anti-audience" && currentAntiAudience) {
-        const aa = antiAudiences[currentAntiAudience] ??= {};
-        switch (key) {
-          case "label":
-            aa.label = val;
-            break;
-          case "description":
-            aa.description = val;
-            break;
-          default:
-            throw new Error(`${fileName}:${lineNum}: unknown anti-audience key "${key}"`);
-        }
-      } else if (block === "imagery") {
-        switch (key) {
-          case "always":
-            listTarget = "imagery-always";
-            break;
-          case "never":
-            listTarget = "imagery-never";
-            break;
-          default:
-            throw new Error(`${fileName}:${lineNum}: unknown imagery key "${key}"`);
-        }
-      } else if (block === "goal" && currentGoal) {
-        const goal = goals[currentGoal];
-        switch (key) {
-          case "label":
-            goal.label = val;
-            break;
-          case "question":
-            goal.question = val;
-            break;
-          case "share": {
-            const m = val.match(/^(\d+(?:\.\d+)?)%$/);
-            const n = m ? parseFloat(m[1]) : NaN;
-            if (!(n >= 0 && n <= 100)) throw new Error(`${fileName}:${lineNum}: goal share must be a percentage between 0% and 100%, got "${val}"`);
-            goal.share = n;
-            break;
-          }
-          case "narratives":
-            goal.narratives = val.split(",").map((s) => s.trim()).filter(Boolean);
-            break;
-          case "always":
-            listTarget = "goal-always";
-            break;
-          case "never":
-            listTarget = "goal-never";
-            break;
-          default:
-            throw new Error(`${fileName}:${lineNum}: unknown goal key "${key}"`);
-        }
-      } else if (block === "review") {
-        switch (key) {
-          case "copy":
-            listTarget = "review-copy";
-            break;
-          case "image":
-            listTarget = "review-image";
-            break;
-          default:
-            throw new Error(`${fileName}:${lineNum}: unknown review key "${key}"`);
-        }
-      }
-      continue;
-    }
-    const topMatch = line.match(/^([\w-]+):\s*(.*)/);
-    if (topMatch) {
-      const [, key, value] = topMatch;
-      const val = value.trim();
-      flushBlock();
-      block = "top";
-      listTarget = null;
-      continuationKey = null;
-      switch (key) {
-        case "essence":
-          essence = val;
-          continuationKey = "essence";
-          break;
-        case "promise":
-          promise = val;
-          continuationKey = "promise";
-          break;
-        case "tagline":
-          tagline = val;
-          break;
-        case "positioning":
-          positioning = val;
-          continuationKey = "positioning";
-          break;
-        case "purpose":
-          purpose = val;
-          continuationKey = "purpose";
-          break;
-        case "mission":
-          mission = val;
-          continuationKey = "mission";
-          break;
-        case "vision":
-          vision = val;
-          continuationKey = "vision";
-          break;
-        case "archetype":
-          archetype = val;
-          break;
-        default:
-          throw new Error(`${fileName}:${lineNum}: unknown top-level key "${key}"`);
-      }
-      continue;
-    }
-    if (raw.match(/^voice\s*$/)) {
-      flushBlock();
-      block = "voice";
-      listTarget = null;
-      continuationKey = null;
-      continue;
-    }
-    if (raw.match(/^pillars\s*$/)) {
-      flushBlock();
-      block = "pillars";
-      listTarget = null;
-      continuationKey = null;
-      continue;
-    }
-    if (raw.match(/^values\s*$/)) {
-      flushBlock();
-      block = "values";
-      listTarget = null;
-      continuationKey = null;
-      continue;
-    }
-    const narrativeMatch = raw.match(/^narrative\s+(.+?)\s*$/);
-    if (narrativeMatch) {
-      flushBlock();
-      block = "narrative";
-      currentNarrative = { name: narrativeMatch[1].trim(), primary: false, text: "" };
-      listTarget = null;
-      continuationKey = null;
-      continue;
-    }
-    if (raw.match(/^imagery\s*$/)) {
-      flushBlock();
-      block = "imagery";
-      imageryDeclared = true;
-      listTarget = null;
-      continuationKey = null;
-      continue;
-    }
-    if (raw.match(/^review\s*$/)) {
-      flushBlock();
-      block = "review";
-      reviewDeclared = true;
-      listTarget = null;
-      continuationKey = null;
-      continue;
-    }
-    const imageThemeMatch = raw.match(/^image-theme\s+(.+?)\s*$/);
-    if (imageThemeMatch) {
-      flushBlock();
-      block = "image-theme";
-      currentImageTheme = { name: imageThemeMatch[1].trim(), text: "" };
-      listTarget = null;
-      continuationKey = null;
-      continue;
-    }
-    const goalMatch = raw.match(/^goal\s+(\S+)\s*$/);
-    if (goalMatch) {
-      flushBlock();
-      block = "goal";
-      currentGoal = goalMatch[1];
-      if (goals[currentGoal]) throw new Error(`${fileName}:${lineNum}: duplicate goal "${currentGoal}"`);
-      goals[currentGoal] = { line: lineNum };
-      listTarget = null;
-      continuationKey = null;
-      continue;
-    }
-    const audienceMatch = raw.match(/^audience\s+(\S+)\s*$/);
-    if (audienceMatch) {
-      flushBlock();
-      block = "audience";
-      currentAudience = audienceMatch[1];
-      audiences[currentAudience] ??= {};
-      listTarget = null;
-      continuationKey = null;
-      continue;
-    }
-    const antiAudienceMatch = raw.match(/^anti-audience\s+(\S+)\s*$/);
-    if (antiAudienceMatch) {
-      flushBlock();
-      block = "anti-audience";
-      currentAntiAudience = antiAudienceMatch[1];
-      antiAudiences[currentAntiAudience] ??= {};
-      listTarget = null;
-      continuationKey = null;
-      continue;
-    }
-  }
+  });
   flushBlock();
-  if (!essence) throw new Error(`${fileName}: missing required field "essence:"`);
-  if (!promise) throw new Error(`${fileName}: missing required field "promise:"`);
-  if (!voice.register) throw new Error(`${fileName}: missing required field "voice.register:"`);
-  if (!voice.persona) throw new Error(`${fileName}: missing required field "voice.persona:"`);
-  if (!voice.always?.length) throw new Error(`${fileName}: voice.always must have at least one rule`);
-  if (!voice.never?.length) throw new Error(`${fileName}: voice.never must have at least one rule`);
-  if (!pillars.primary?.length) throw new Error(`${fileName}: pillars.primary must have at least one topic`);
-  if (!pillars.avoid?.length) throw new Error(`${fileName}: pillars.avoid must have at least one topic`);
-  if (Object.keys(audiences).length === 0) throw new Error(`${fileName}: at least one audience block is required`);
+  if (!essence && !failedKey("essence")) report(`${fileName}: missing required field "essence:"`);
+  if (!promise && !failedKey("promise")) report(`${fileName}: missing required field "promise:"`);
+  if (!voice.register && !failedKey("register")) report(`${fileName}: missing required field "voice.register:"`);
+  if (!voice.persona && !failedKey("persona")) report(`${fileName}: missing required field "voice.persona:"`);
+  if (!voice.always?.length && !failedKey("always")) report(`${fileName}: voice.always must have at least one rule`, blockLines.get("voice"));
+  if (!voice.never?.length && !failedKey("never")) report(`${fileName}: voice.never must have at least one rule`, blockLines.get("voice"));
+  if (!pillars.primary?.length && !failedKey("primary")) report(`${fileName}: pillars.primary must have at least one topic`, blockLines.get("pillars"));
+  if (!pillars.avoid?.length && !failedKey("avoid")) report(`${fileName}: pillars.avoid must have at least one topic`, blockLines.get("pillars"));
+  if (Object.keys(audiences).length === 0 && !failedKey("audience")) report(`${fileName}: at least one audience block is required`);
   for (const [id, aud] of Object.entries(audiences)) {
-    if (!aud.label) throw new Error(`${fileName}: audience "${id}" missing required field "label:"`);
-    if (!aud.motivation) throw new Error(`${fileName}: audience "${id}" missing required field "motivation:"`);
-    if (!aud.language) throw new Error(`${fileName}: audience "${id}" missing required field "language:"`);
+    if (!aud.label && !failedKey("label")) report(`${fileName}: audience "${id}" missing required field "label:"`, blockLines.get(`audience ${id}`));
+    if (!aud.motivation && !failedKey("motivation")) report(`${fileName}: audience "${id}" missing required field "motivation:"`, blockLines.get(`audience ${id}`));
+    if (!aud.language && !failedKey("language")) report(`${fileName}: audience "${id}" missing required field "language:"`, blockLines.get(`audience ${id}`));
   }
   for (const [id, aa] of Object.entries(antiAudiences)) {
-    if (!aa.label) throw new Error(`${fileName}: anti-audience "${id}" missing required field "label:"`);
-    if (!aa.description) throw new Error(`${fileName}: anti-audience "${id}" missing required field "description:"`);
+    if (!aa.label && !failedKey("label")) report(`${fileName}: anti-audience "${id}" missing required field "label:"`, blockLines.get(`anti-audience ${id}`));
+    if (!aa.description && !failedKey("description")) report(`${fileName}: anti-audience "${id}" missing required field "description:"`, blockLines.get(`anti-audience ${id}`));
   }
   const narrativeNames = new Set(narratives.map((n) => n.name));
   for (const theme of imageThemes) {
     if (theme.narrative && !narrativeNames.has(theme.narrative)) {
-      throw new Error(`${fileName}: image-theme "${theme.name}" references unknown narrative "${theme.narrative}"`);
+      report(`${fileName}: image-theme "${theme.name}" references unknown narrative "${theme.narrative}"`, blockLines.get(`image-theme ${theme.name}`));
     }
   }
   let shareTotal = 0;
   for (const [id, goal] of Object.entries(goals)) {
-    if (!goal.label) throw new Error(`${fileName}:${goal.line}: goal "${id}" missing required field "label:"`);
+    if (!goal.label && !failedKey("label")) report(`${fileName}:${goal.line}: goal "${id}" missing required field "label:"`);
     for (const name of goal.narratives ?? []) {
-      if (!narrativeNames.has(name)) throw new Error(`${fileName}:${goal.line}: goal "${id}" references unknown narrative "${name}"`);
+      if (!narrativeNames.has(name)) report(`${fileName}:${goal.line}: goal "${id}" references unknown narrative "${name}"`);
     }
     shareTotal += goal.share ?? 0;
   }
-  if (shareTotal > 100) throw new Error(`${fileName}: goal shares add up to ${shareTotal}%, more than 100%`);
+  if (shareTotal > 100) report(`${fileName}: goal shares add up to ${shareTotal}%, more than 100%`, goals[Object.keys(goals).filter((id) => goals[id].share).pop()]?.line);
   const hexPattern = /#[0-9A-Fa-f]{3,8}\b/;
   if (hexPattern.test(content.replace(/#.*$/gm, ""))) {
-    throw new Error(`${fileName}: identity files must not contain hex color values`);
+    report(`${fileName}: identity files must not contain hex color values`);
   }
   const result = {
     essence,
@@ -534,7 +649,8 @@ function parseDays(spec) {
 }
 function isDate(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  return (/* @__PURE__ */ new Date(`${value}T12:00:00Z`)).toISOString().slice(0, 10) === value;
+  const date = /* @__PURE__ */ new Date(`${value}T12:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 function parsePlaceFile(content, fileName) {
   const raw = {};
@@ -543,7 +659,7 @@ function parsePlaceFile(content, fileName) {
   const hoursFrom = [];
   const specialHours = [];
   let capacity;
-  let block = null;
+  let block2 = null;
   const parseRanges = (value, lineNum) => {
     if (value === "closed") return [];
     return value.split(",").map((part) => {
@@ -555,7 +671,7 @@ function parsePlaceFile(content, fileName) {
       return { ...m[1] ? { label: m[1] } : {}, from: m[2], to: m[3] };
     });
   };
-  content.split("\n").forEach((rawLine, i) => {
+  eachLine(content, (rawLine, i) => {
     const lineNum = i + 1;
     const indent = rawLine.length - rawLine.trimStart().length;
     const line = rawLine.trim();
@@ -565,11 +681,11 @@ function parsePlaceFile(content, fileName) {
       return;
     }
     if (indent === 0) {
-      block = null;
+      block2 = null;
       if (line === "hours") {
         if (hours) throw new Error(`${fileName}:${lineNum}: duplicate hours block`);
         hours = {};
-        block = { week: hours };
+        block2 = { week: hours };
         return;
       }
       const head = /^hours\s+(.+)$/.exec(line.replace(/\s+#.*$/, ""));
@@ -580,7 +696,7 @@ function parsePlaceFile(content, fileName) {
           if (hoursFrom.some((h) => h.from === from[1])) throw new Error(`${fileName}:${lineNum}: duplicate "hours from ${from[1]}"`);
           const week2 = {};
           hoursFrom.push({ from: from[1], hours: week2 });
-          block = { week: week2 };
+          block2 = { week: week2 };
           return;
         }
         if (head[1] === "from" || !SET_NAME.test(head[1])) {
@@ -589,13 +705,13 @@ function parsePlaceFile(content, fileName) {
         if (specialHours.some((s) => s.name === head[1])) throw new Error(`${fileName}:${lineNum}: duplicate "hours ${head[1]}"`);
         const set = { name: head[1], days: [] };
         specialHours.push(set);
-        block = { set };
+        block2 = { set };
         return;
       }
       if (line === "capacity") {
         if (capacity) throw new Error(`${fileName}:${lineNum}: duplicate capacity block`);
         capacity = {};
-        block = "capacity";
+        block2 = "capacity";
         return;
       }
       const colonIdx2 = line.indexOf(":");
@@ -609,9 +725,9 @@ function parsePlaceFile(content, fileName) {
       raw[key] = { value, line: lineNum };
       return;
     }
-    if (!block || indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent (entries use 2 spaces under "hours" or "capacity")`);
+    if (!block2 || indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent (entries use 2 spaces under "hours" or "capacity")`);
     const entry = line.replace(/\s+#.*$/, "");
-    if (block === "capacity") {
+    if (block2 === "capacity") {
       const m = /^([a-z]+):\s*(.*)$/.exec(entry);
       if (!m || !CAPACITY_KEYS.has(m[1])) throw new Error(`${fileName}:${lineNum}: capacity entry must be "indoor: N" or "outdoor: N", got "${line}"`);
       const side = m[1];
@@ -621,19 +737,19 @@ function parsePlaceFile(content, fileName) {
       return;
     }
     const colonIdx = entry.indexOf(":");
-    if ("set" in block) {
+    if ("set" in block2) {
       const m = colonIdx === -1 ? null : /^(\S+?)(?:\.\.(\S+))?$/.exec(entry.slice(0, colonIdx).trim());
-      if (!m) throw new Error(`${fileName}:${lineNum}: entry of "hours ${block.set.name}" must be "DATE: RANGES" or "DATE..DATE: RANGES", got "${line}"`);
+      if (!m) throw new Error(`${fileName}:${lineNum}: entry of "hours ${block2.set.name}" must be "DATE: RANGES" or "DATE..DATE: RANGES", got "${line}"`);
       const [from, to] = [m[1], m[2] ?? m[1]];
       for (const date of [from, to]) {
-        if (!isDate(date)) throw new Error(`${fileName}:${lineNum}: "hours ${block.set.name}" lists dates YYYY-MM-DD, got "${date}"`);
+        if (!isDate(date)) throw new Error(`${fileName}:${lineNum}: "hours ${block2.set.name}" lists dates YYYY-MM-DD, got "${date}"`);
       }
       if (to < from) throw new Error(`${fileName}:${lineNum}: ${from}..${to} ends before it starts`);
       for (const set of specialHours) {
         const taken = set.days.find((d) => from <= d.to && d.from <= to);
-        if (taken) throw new Error(`${fileName}:${lineNum}: ${taken.from > from ? taken.from : from} already has hours${set === block.set ? "" : ` in "hours ${set.name}"`}`);
+        if (taken) throw new Error(`${fileName}:${lineNum}: ${taken.from > from ? taken.from : from} already has hours${set === block2.set ? "" : ` in "hours ${set.name}"`}`);
       }
-      block.set.days.push({ from, to, ranges: parseRanges(entry.slice(colonIdx + 1).trim(), lineNum) });
+      block2.set.days.push({ from, to, ranges: parseRanges(entry.slice(colonIdx + 1).trim(), lineNum) });
       return;
     }
     if (colonIdx === -1) throw new Error(`${fileName}:${lineNum}: hours entry must be "DAYS: RANGES", got "${line}"`);
@@ -642,15 +758,16 @@ function parsePlaceFile(content, fileName) {
     if (!days2) throw new Error(`${fileName}:${lineNum}: invalid days "${daySpec}" (expected a day like mon or a range like mon-fri)`);
     const ranges = parseRanges(entry.slice(colonIdx + 1).trim(), lineNum);
     for (const day of days2) {
-      if (block.week[day]) throw new Error(`${fileName}:${lineNum}: ${day} already has hours`);
-      block.week[day] = ranges;
+      if (block2.week[day]) throw new Error(`${fileName}:${lineNum}: ${day} already has hours`);
+      block2.week[day] = ranges;
     }
   });
-  if (capacity && capacity.indoor === void 0 && capacity.outdoor === void 0) throw new Error(`${fileName}: empty capacity block (add "indoor:" or "outdoor:")`);
-  if (!raw["id"]) throw new Error(`${fileName}: missing place id (add "id:" line)`);
-  if (!raw["name"]) throw new Error(`${fileName}: place needs name:`);
-  if (!raw["latitude"] !== !raw["longitude"]) throw new Error(`${fileName}: place needs both latitude: and longitude:, or neither`);
+  if (capacity && capacity.indoor === void 0 && capacity.outdoor === void 0 && !failedKey("indoor") && !failedKey("outdoor")) report(`${fileName}: empty capacity block (add "indoor:" or "outdoor:")`);
+  if (!raw["id"] && !failedKey("id")) report(`${fileName}: missing place id (add "id:" line)`);
+  if (!raw["name"] && !failedKey("name")) report(`${fileName}: place needs name:`);
+  if (!raw["latitude"] !== !raw["longitude"] && !failedKey("latitude") && !failedKey("longitude")) report(`${fileName}: place needs both latitude: and longitude:, or neither`);
   const degrees = (key, limit) => {
+    if (!raw[key]) return 0;
     const { value, line } = raw[key];
     const n = Number(value);
     if (!/^-?\d+(\.\d+)?$/.test(value) || Math.abs(n) > limit) {
@@ -658,11 +775,14 @@ function parsePlaceFile(content, fileName) {
     }
     return n;
   };
-  if (raw["maps"] && !/^https:\/\/\S+$/.test(raw["maps"].value)) throw new Error(`${fileName}:${raw["maps"].line}: maps must be an https link`);
-  if (raw["opening"] && !isDate(raw["opening"].value)) throw new Error(`${fileName}:${raw["opening"].line}: opening must be a date YYYY-MM-DD, got "${raw["opening"].value}"`);
-  if (hoursFrom.length && !hours) throw new Error(`${fileName}: "hours from ${hoursFrom[0].from}" needs the regular hours block it replaces`);
-  const empty = specialHours.find((s) => !s.days.length);
-  if (empty) throw new Error(`${fileName}: empty "hours ${empty.name}" block (add a line "YYYY-MM-DD: RANGES")`);
+  if (raw["latitude"]) attempt(() => degrees("latitude", 90));
+  if (raw["longitude"]) attempt(() => degrees("longitude", 180));
+  if (raw["maps"] && !/^https:\/\/\S+$/.test(raw["maps"].value)) report(`${fileName}:${raw["maps"].line}: maps must be an https link`);
+  if (raw["opening"] && !isDate(raw["opening"].value)) report(`${fileName}:${raw["opening"].line}: opening must be a date YYYY-MM-DD, got "${raw["opening"].value}"`);
+  if (hoursFrom.length && !hours && !failedKey("hours")) report(`${fileName}: "hours from ${hoursFrom[0].from}" needs the regular hours block it replaces`);
+  for (const empty of specialHours.filter((s) => !s.days.length)) {
+    if (!failedWithin(1)) report(`${fileName}: empty "hours ${empty.name}" block (add a line "YYYY-MM-DD: RANGES")`);
+  }
   const week = (w) => Object.fromEntries(WEEKDAYS.filter((d) => w[d]?.length).map((d) => [d, w[d]]));
   const days = hours && week(hours);
   const byDate = (list) => [...list].sort((a, b) => a.from.localeCompare(b.from));
@@ -715,7 +835,8 @@ function isMonthDay(value) {
 }
 function isDate2(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  return (/* @__PURE__ */ new Date(`${value}T12:00:00Z`)).toISOString().slice(0, 10) === value;
+  const date = /* @__PURE__ */ new Date(`${value}T12:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 function isDateOrYear(value) {
   return /^\d{4}$/.test(value) || isDate2(value);
@@ -741,7 +862,7 @@ function parseTimeFile(content, fileName) {
   const blocks = [];
   const windowsRaw = [];
   const dailyRaw = [];
-  let block = null;
+  let block2 = null;
   const names = /* @__PURE__ */ new Map();
   const declare = (name, lineNum, what) => {
     if (!NAME.test(name)) throw new Error(`${fileName}:${lineNum}: ${what} name must be lowercase kebab-case, got "${name}"`);
@@ -749,7 +870,7 @@ function parseTimeFile(content, fileName) {
     if (prev !== void 0) throw new Error(`${fileName}:${lineNum}: "${name}" is already declared on line ${prev} (names are unique across the file)`);
     names.set(name, lineNum);
   };
-  content.split("\n").forEach((rawLine, i) => {
+  eachLine(content, (rawLine, i) => {
     const lineNum = i + 1;
     const indent = rawLine.length - rawLine.trimStart().length;
     const line = rawLine.trim();
@@ -759,7 +880,7 @@ function parseTimeFile(content, fileName) {
       return;
     }
     if (indent === 0) {
-      block = null;
+      block2 = null;
       const header = /^(season|weekly|date)\s+(\S+)\s*$/.exec(line);
       if (header && header[1] !== "season") {
         const key3 = header[1] === "weekly" ? "days:" : "on:";
@@ -768,14 +889,14 @@ function parseTimeFile(content, fileName) {
       if (header) {
         declare(header[2], lineNum, "season");
         const named = { kind: "season", name: header[2], line: lineNum, props: {} };
-        block = named;
+        block2 = named;
         blocks.push(named);
         return;
       }
       if (line === "windows" || line === "daily") {
         if (blocks.some((b) => b.kind === line)) throw new Error(`${fileName}:${lineNum}: duplicate ${line} block`);
         const plain = { kind: line, line: lineNum };
-        block = plain;
+        block2 = plain;
         blocks.push(plain);
         return;
       }
@@ -789,57 +910,62 @@ function parseTimeFile(content, fileName) {
       founded = { value: value2, line: lineNum };
       return;
     }
-    if (!block || indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent (entries use 2 spaces under their block)`);
+    if (!block2 || indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent (entries use 2 spaces under their block)`);
     const entry = line.replace(/\s+#.*$/, "");
     const colonIdx = entry.indexOf(":");
     if (colonIdx === -1) throw new Error(`${fileName}:${lineNum}: expected "key: value", got "${line}"`);
     const key = entry.slice(0, colonIdx).trim();
     const value = entry.slice(colonIdx + 1).trim();
-    if (block.kind === "windows") {
+    if (block2.kind === "windows") {
       declare(key, lineNum, "window");
       windowsRaw.push({ name: key, value, line: lineNum });
       return;
     }
-    if (block.kind === "daily") {
+    if (block2.kind === "daily") {
       declare(key, lineNum, "daily");
       dailyRaw.push({ name: key, value, line: lineNum });
       return;
     }
-    if (!SEASON_KEYS.has(key)) throw new Error(`${fileName}:${lineNum}: unknown key "${key}" in season "${block.name}" (expected ${[...SEASON_KEYS].join(", ")})`);
-    if (block.props[key]) throw new Error(`${fileName}:${lineNum}: duplicate "${key}" in season "${block.name}"`);
+    if (!SEASON_KEYS.has(key)) throw new Error(`${fileName}:${lineNum}: unknown key "${key}" in season "${block2.name}" (expected ${[...SEASON_KEYS].join(", ")})`);
+    if (block2.props[key]) throw new Error(`${fileName}:${lineNum}: duplicate "${key}" in season "${block2.name}"`);
     if (!value) throw new Error(`${fileName}:${lineNum}: empty ${key}`);
-    block.props[key] = { value, line: lineNum };
+    block2.props[key] = { value, line: lineNum };
   });
   const seasons = [];
   for (const b of blocks) {
     if (b.kind !== "season") continue;
-    const at = (key) => `${fileName}:${key && b.props[key] ? b.props[key].line : b.line}`;
-    const need = (key) => {
-      if (!b.props[key]) throw new Error(`${at()}: season "${b.name}" needs ${key}:`);
-      return b.props[key].value;
-    };
-    const from = need("from");
-    if (!isMonthDay(from)) throw new Error(`${at("from")}: season "${b.name}" from must be "MM-DD" (e.g. 03-01), got "${from}"`);
-    const twin = seasons.find((s) => s.from === from);
-    if (twin) throw new Error(`${at("from")}: seasons "${twin.name}" and "${b.name}" both start on ${from}`);
-    seasons.push({ name: b.name, label: need("label"), from });
+    attempt(() => {
+      const at = (key) => `${fileName}:${key && b.props[key] ? b.props[key].line : b.line}`;
+      const need = (key) => {
+        if (!b.props[key] && !failedKey(key)) throw new Error(`${at()}: season "${b.name}" needs ${key}:`);
+        return b.props[key]?.value ?? "";
+      };
+      const from = need("from");
+      if (!from) return;
+      if (!isMonthDay(from)) throw new Error(`${at("from")}: season "${b.name}" from must be "MM-DD" (e.g. 03-01), got "${from}"`);
+      const twin = seasons.find((s) => s.from === from);
+      if (twin) throw new Error(`${at("from")}: seasons "${twin.name}" and "${b.name}" both start on ${from}`);
+      seasons.push({ name: b.name, label: need("label"), from });
+    }, b.line);
   }
-  if (seasons.length === 1) throw new Error(`${fileName}: one season is no season (declare at least two, or none)`);
+  if (seasons.length === 1 && !failedWithin(1)) report(`${fileName}: one season is no season (declare at least two, or none)`);
   const windows = {};
   for (const w of windowsRaw) {
     try {
       windows[w.name] = parseDateWindowRanges(w.value);
     } catch (e) {
-      throw new Error(`${fileName}:${w.line}: window "${w.name}": ${e.message}`);
+      report(`${fileName}:${w.line}: window "${w.name}": ${e.message}`);
     }
   }
   const daily = [];
   for (const d of dailyRaw) {
-    const m = /^(\d{2}:\d{2})(?:\s+(.+))?$/.exec(d.value);
-    if (!m || !TIME2.test(m[1])) throw new Error(`${fileName}:${d.line}: daily "${d.name}" must be "HH:MM" followed by an optional label, got "${d.value}"`);
-    const prev = daily[daily.length - 1];
-    if (prev && m[1] < prev.time) throw new Error(`${fileName}:${d.line}: daily "${d.name}" at ${m[1]} comes before "${prev.name}" at ${prev.time} (moments are in order of the day)`);
-    daily.push({ name: d.name, time: m[1], ...m[2] ? { label: m[2].trim() } : {} });
+    attempt(() => {
+      const m = /^(\d{2}:\d{2})(?:\s+(.+))?$/.exec(d.value);
+      if (!m || !TIME2.test(m[1])) throw new Error(`${fileName}:${d.line}: daily "${d.name}" must be "HH:MM" followed by an optional label, got "${d.value}"`);
+      const prev = daily[daily.length - 1];
+      if (prev && m[1] < prev.time) throw new Error(`${fileName}:${d.line}: daily "${d.name}" at ${m[1]} comes before "${prev.name}" at ${prev.time} (moments are in order of the day)`);
+      daily.push({ name: d.name, time: m[1], ...m[2] ? { label: m[2].trim() } : {} });
+    }, d.line);
   }
   return {
     description,
@@ -1281,6 +1407,14 @@ function resolveThemeSlotValue(raw, brandColors, fileName, slot, tones) {
   const a = Number((alpha / 100).toFixed(4)).toString();
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
+function each(line, parse) {
+  let out = [];
+  attempt(() => {
+    out = [parse()];
+  }, line);
+  return out;
+}
+var muteUnknownColors = () => mute(/unknown brand color|unknown color|unknown theme|not a known|is not a brand color|is not set \(level|requires at least one theme|is not one of the family/);
 function parseBrandFile(content, fileName) {
   const lines = content.split("\n");
   const parseSlotLine = (trimmed, lineNum, where) => {
@@ -1327,6 +1461,9 @@ function parseBrandFile(content, fileName) {
   const themes = {};
   const combineRaw = [];
   const themeDescriptions = {};
+  const themeLines = /* @__PURE__ */ new Map();
+  const slotLines = /* @__PURE__ */ new Map();
+  const assetLines = /* @__PURE__ */ new Map();
   const spacingRaw = {};
   const dividersRaw = {};
   const typographiesRaw = {};
@@ -1353,696 +1490,706 @@ function parseBrandFile(content, fileName) {
   const framingsRaw = [];
   const finishesRaw = [];
   const backgroundsRaw = [];
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i];
-    const lineNum = i + 1;
-    const isIndented = raw.startsWith("  ") || raw.startsWith("	");
-    if (raw.startsWith("#")) {
-      activeBlock = "none";
-      continue;
-    }
-    if (isIndented) {
-      if (activeBlock === "brand-colors") {
-        const trimmed = raw.trimStart();
-        if (trimmed === "") continue;
-        if (/^#(\s|$)/.test(trimmed)) continue;
-        const indentLen = raw.length - trimmed.length;
-        if (brandColorsShape === "unknown") {
-          if (GROUP_KEYWORDS.has(trimmed) && indentLen <= 2) {
-            brandColorsShape = "grouped";
-          } else {
-            brandColorsShape = "flat";
-          }
-        }
-        if (brandColorsShape === "grouped") {
-          const groupKwMatch = GROUP_KEYWORDS.has(trimmed) && indentLen <= 2;
-          if (groupKwMatch) {
-            const key3 = trimmed;
-            if (colorGroups.some((g) => g.key === key3)) {
-              throw new Error(`${fileName}:${lineNum}: duplicate color group "${key3}"`);
-            }
-            currentGroup = { key: key3, entries: [] };
-            colorGroups.push(currentGroup);
-            currentGroupedEntry = null;
-            continue;
-          }
-          if (!currentGroup) {
-            throw new Error(
-              `${fileName}:${lineNum}: grouped brand-colors entries must appear inside a group block (primary/secondary/accent/neutral)`
-            );
-          }
-          if (trimmed.startsWith("#") || trimmed.startsWith("$")) {
-            if (trimmed.startsWith("#")) {
-              const headerMatch = trimmed.match(/^(#[0-9a-fA-F]{3,8})(?:\s+(.+))?$/);
-              if (!headerMatch) {
-                throw new Error(
-                  `${fileName}:${lineNum}: expected "#HEX  Name" entry header, got "${trimmed}"`
-                );
-              }
-              const hex = normalizeHex(headerMatch[1]);
-              if (!hex) {
-                throw new Error(
-                  `${fileName}:${lineNum}: invalid hex "${headerMatch[1]}"`
-                );
-              }
-              const name = (headerMatch[2] ?? "").trim();
-              if (!name) {
-                throw new Error(
-                  `${fileName}:${lineNum}: color entry needs a display name after the hex`
-                );
-              }
-              currentGroupedEntry = { hex, name };
-              currentGroup.entries.push(currentGroupedEntry);
+  let i = 0;
+  readLines(lines, () => i, (n) => {
+    i = n;
+  }, () => {
+    for (; i < lines.length; i++) {
+      const raw = lines[i];
+      const lineNum = i + 1;
+      const isIndented = raw.startsWith("  ") || raw.startsWith("	");
+      if (raw.startsWith("#")) {
+        activeBlock = "none";
+        continue;
+      }
+      if (isIndented) {
+        if (activeBlock === "brand-colors") {
+          const trimmed = raw.trimStart();
+          if (trimmed === "") continue;
+          if (/^#(\s|$)/.test(trimmed)) continue;
+          const indentLen = raw.length - trimmed.length;
+          if (brandColorsShape === "unknown") {
+            if (GROUP_KEYWORDS.has(trimmed) && indentLen <= 2) {
+              brandColorsShape = "grouped";
             } else {
-              const refMatch = trimmed.match(/^\$([a-z]+)\.([a-z-]+)$/i);
-              if (!refMatch) {
-                throw new Error(
-                  `${fileName}:${lineNum}: expected "$group.role" reference, got "${trimmed}"`
-                );
-              }
-              currentGroupedEntry = {
-                hex: "",
-                name: "",
-                referencedFrom: `${refMatch[1]}.${refMatch[2]}`
-              };
-              currentGroup.entries.push(currentGroupedEntry);
+              brandColorsShape = "flat";
             }
-            continue;
           }
-          const colonIdx3 = trimmed.indexOf(":");
-          if (colonIdx3 === -1) continue;
-          const key2 = trimmed.slice(0, colonIdx3).trim();
-          const value2 = trimmed.slice(colonIdx3 + 1).trim();
-          if (indentLen <= 4 && !currentGroupedEntry) {
-            if (key2 === "meaning") {
-              currentGroup.meaning = value2;
-            } else if (key2 === "distribution") {
-              if (currentGroup.key === "neutral") {
-                throw new Error(
-                  `${fileName}:${lineNum}: neutral group cannot declare distribution \u2014 it's the scale, not a selection target`
-                );
+          if (brandColorsShape === "grouped") {
+            const groupKwMatch = GROUP_KEYWORDS.has(trimmed) && indentLen <= 2;
+            if (groupKwMatch) {
+              const key3 = trimmed;
+              if (colorGroups.some((g) => g.key === key3)) {
+                throw new Error(`${fileName}:${lineNum}: duplicate color group "${key3}"`);
               }
-              const pct = parseFloat(value2.replace(/%$/, ""));
-              if (isNaN(pct)) {
-                throw new Error(
-                  `${fileName}:${lineNum}: distribution "${value2}" is not a number`
-                );
-              }
-              currentGroup.distribution = pct;
+              currentGroup = { key: key3, entries: [] };
+              colorGroups.push(currentGroup);
+              currentGroupedEntry = null;
+              continue;
             }
-            continue;
-          }
-          if (!currentGroupedEntry) continue;
-          if (key2 === "role") {
-            currentGroupedEntry.role = value2;
-            if (value2 === "default") currentGroupedEntry.isDefault = true;
-          } else if (key2 === "meaning") {
-            currentGroupedEntry.meaning = value2;
-          } else if (key2 === "pantone" || key2 === "hks" || key2 === "cmyk") {
-            if (!currentGroupedEntry.print) currentGroupedEntry.print = {};
-            currentGroupedEntry.print[key2] = value2;
-          }
-          continue;
-        }
-        const colonIdx2 = trimmed.indexOf(":");
-        if (colonIdx2 !== -1) {
-          const key2 = trimmed.slice(0, colonIdx2).trim();
-          const value2 = trimmed.slice(colonIdx2 + 1).trim().replace(/\s+#.*$/, "");
-          if (indentLen <= 2) {
-            if (/%/.test(value2) || /rgba\s*\(/i.test(value2)) {
+            if (!currentGroup) {
               throw new Error(
-                `${fileName}:${lineNum}: brand color "${key2}" must be a solid hex \u2014 alpha syntax (e.g. "$ref 75%" or rgba()) is only allowed in theme slots`
+                `${fileName}:${lineNum}: grouped brand-colors entries must appear inside a group block (primary/secondary/accent/neutral)`
               );
             }
-            brandColors[key2] = value2;
-            currentBrandColorName = key2;
-          } else if (currentBrandColorName) {
-            if (!brandColorPrint[currentBrandColorName]) brandColorPrint[currentBrandColorName] = {};
-            const spec = brandColorPrint[currentBrandColorName];
-            if (key2 === "pantone") spec.pantone = value2;
-            else if (key2 === "hks") spec.hks = value2;
-            else if (key2 === "cmyk") spec.cmyk = value2;
+            if (trimmed.startsWith("#") || trimmed.startsWith("$")) {
+              if (trimmed.startsWith("#")) {
+                const headerMatch = trimmed.match(/^(#[0-9a-fA-F]{3,8})(?:\s+(.+))?$/);
+                if (!headerMatch) {
+                  throw new Error(
+                    `${fileName}:${lineNum}: expected "#HEX  Name" entry header, got "${trimmed}"`
+                  );
+                }
+                const hex = normalizeHex(headerMatch[1]);
+                if (!hex) {
+                  throw new Error(
+                    `${fileName}:${lineNum}: invalid hex "${headerMatch[1]}"`
+                  );
+                }
+                const name = (headerMatch[2] ?? "").trim();
+                if (!name) {
+                  throw new Error(
+                    `${fileName}:${lineNum}: color entry needs a display name after the hex`
+                  );
+                }
+                currentGroupedEntry = { hex, name };
+                currentGroup.entries.push(currentGroupedEntry);
+              } else {
+                const refMatch = trimmed.match(/^\$([a-z]+)\.([a-z-]+)$/i);
+                if (!refMatch) {
+                  throw new Error(
+                    `${fileName}:${lineNum}: expected "$group.role" reference, got "${trimmed}"`
+                  );
+                }
+                currentGroupedEntry = {
+                  hex: "",
+                  name: "",
+                  referencedFrom: `${refMatch[1]}.${refMatch[2]}`
+                };
+                currentGroup.entries.push(currentGroupedEntry);
+              }
+              continue;
+            }
+            const colonIdx3 = trimmed.indexOf(":");
+            if (colonIdx3 === -1) continue;
+            const key2 = trimmed.slice(0, colonIdx3).trim();
+            const value2 = trimmed.slice(colonIdx3 + 1).trim();
+            if (indentLen <= 4 && !currentGroupedEntry) {
+              if (key2 === "meaning") {
+                currentGroup.meaning = value2;
+              } else if (key2 === "distribution") {
+                if (currentGroup.key === "neutral") {
+                  throw new Error(
+                    `${fileName}:${lineNum}: neutral group cannot declare distribution \u2014 it's the scale, not a selection target`
+                  );
+                }
+                const pct = parseFloat(value2.replace(/%$/, ""));
+                if (isNaN(pct)) {
+                  throw new Error(
+                    `${fileName}:${lineNum}: distribution "${value2}" is not a number`
+                  );
+                }
+                currentGroup.distribution = pct;
+              }
+              continue;
+            }
+            if (!currentGroupedEntry) continue;
+            if (key2 === "role") {
+              currentGroupedEntry.role = value2;
+              if (value2 === "default") currentGroupedEntry.isDefault = true;
+            } else if (key2 === "meaning") {
+              currentGroupedEntry.meaning = value2;
+            } else if (key2 === "pantone" || key2 === "hks" || key2 === "cmyk") {
+              if (!currentGroupedEntry.print) currentGroupedEntry.print = {};
+              currentGroupedEntry.print[key2] = value2;
+            }
+            continue;
           }
-        }
-        continue;
-      }
-      if (activeBlock === "state-colors") {
-        const trimmed = raw.trimStart();
-        const colonIdx2 = trimmed.indexOf(":");
-        if (colonIdx2 !== -1) {
-          const key2 = trimmed.slice(0, colonIdx2).trim();
-          const value2 = trimmed.slice(colonIdx2 + 1).trim();
-          stateColorsRaw[key2] = value2;
-        }
-        continue;
-      }
-      if (activeBlock === "color-bounds") {
-        const trimmed = raw.trimStart();
-        const colonIdx2 = trimmed.indexOf(":");
-        if (colonIdx2 !== -1) {
-          const key2 = trimmed.slice(0, colonIdx2).trim();
-          const value2 = trimmed.slice(colonIdx2 + 1).trim();
-          colorBoundsRaw[key2] = value2;
-        }
-        continue;
-      }
-      if (activeBlock === "color-adherence") {
-        const trimmed = raw.trimStart();
-        const colonIdx2 = trimmed.indexOf(":");
-        if (colonIdx2 !== -1) {
-          const key2 = trimmed.slice(0, colonIdx2).trim();
-          const value2 = trimmed.slice(colonIdx2 + 1).trim();
-          adherenceOverridesRaw[key2] = value2;
-        }
-        continue;
-      }
-      if (activeBlock === "color-rules") {
-        const trimmed = raw.trim();
-        const colonIdx2 = trimmed.indexOf(":");
-        if (colonIdx2 !== -1) {
-          colorRulesRaw[trimmed.slice(0, colonIdx2).trim()] = trimmed.slice(colonIdx2 + 1).trim();
-        }
-        continue;
-      }
-      if (activeBlock === "tones") {
-        const trimmed = raw.trim().replace(/\s+#\s.*$/, "");
-        if (trimmed === "" || trimmed.startsWith("# ")) continue;
-        const colonIdx2 = trimmed.indexOf(":");
-        const key2 = colonIdx2 !== -1 ? trimmed.slice(0, colonIdx2).trim() : "";
-        const value2 = trimmed.slice(colonIdx2 + 1).trim();
-        if (key2 === "steps") {
-          if (tonesStepsRaw) throw new Error(`${fileName}:${lineNum}: tones declares steps: twice`);
-          tonesStepsRaw = { value: value2, line: lineNum };
-        } else if (key2.startsWith("$") && key2.length > 1) {
-          const name = key2.slice(1);
-          if (tonesRaw.some((t) => t.name === name)) throw new Error(`${fileName}:${lineNum}: tones declares "${key2}" twice`);
-          tonesRaw.push({ name, values: value2.split(/\s+/).filter(Boolean), line: lineNum });
-        } else {
-          throw new Error(`${fileName}:${lineNum}: expected "steps: \u2026" or "$color: #HEX \u2026" in tones, got "${trimmed}"`);
-        }
-        continue;
-      }
-      if (activeBlock === "levels") {
-        const trimmed = raw.trim();
-        if (trimmed === "" || trimmed.startsWith("#")) continue;
-        const levelMatch = trimmed.match(/^level\s+(\S+)$/);
-        if (levelMatch) {
-          if (levelsRaw.some((l) => l.name === levelMatch[1])) throw new Error(`${fileName}:${lineNum}: duplicate level "${levelMatch[1]}"`);
-          currentLevel = { name: levelMatch[1], line: lineNum, slots: [] };
-          levelsRaw.push(currentLevel);
-          continue;
-        }
-        if (!currentLevel) throw new Error(`${fileName}:${lineNum}: expected "level NAME" in levels, got "${trimmed}"`);
-        currentLevel.slots.push(parseSlotLine(trimmed, lineNum, `level ${currentLevel.name}`));
-        continue;
-      }
-      if (activeBlock === "color-families") {
-        const trimmed = raw.trim();
-        if (trimmed === "") continue;
-        const familyMatch = trimmed.match(/^family\s+(\S+)$/);
-        if (familyMatch) {
-          if (familiesRaw.some((f) => f.name === familyMatch[1])) {
-            throw new Error(`${fileName}:${lineNum}: duplicate family "${familyMatch[1]}"`);
-          }
-          currentFamily = { name: familyMatch[1], line: lineNum, colors: [], pairs: [], levels: [] };
-          currentFamilyLevel = null;
-          familiesRaw.push(currentFamily);
-          inPairs = false;
-          continue;
-        }
-        if (!currentFamily) {
-          const colonIdx3 = trimmed.indexOf(":");
-          if (colonIdx3 === -1) {
-            throw new Error(`${fileName}:${lineNum}: expected "key: value" or "family NAME" in color-families, got "${trimmed}"`);
-          }
-          familiesProps[trimmed.slice(0, colonIdx3).trim()] = trimmed.slice(colonIdx3 + 1).trim();
-          continue;
-        }
-        const indent = raw.length - raw.trimStart().length;
-        if (currentFamilyLevel && indent > familyLevelIndent) {
-          currentFamilyLevel.slots.push(parseSlotLine(trimmed, lineNum, `family "${currentFamily.name}" level ${currentFamilyLevel.name}`));
-          continue;
-        }
-        currentFamilyLevel = null;
-        const familyLevelMatch = trimmed.match(/^level\s+(\S+)$/);
-        if (familyLevelMatch) {
-          if (currentFamily.levels.some((l) => l.name === familyLevelMatch[1])) {
-            throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" declares level ${familyLevelMatch[1]} twice`);
-          }
-          currentFamilyLevel = { name: familyLevelMatch[1], line: lineNum, slots: [] };
-          familyLevelIndent = indent;
-          currentFamily.levels.push(currentFamilyLevel);
-          inPairs = false;
-          continue;
-        }
-        if (trimmed === "pairs") {
-          inPairs = true;
-          continue;
-        }
-        if (inPairs && trimmed.includes("/")) {
-          const parts = trimmed.split("/").map((p) => p.trim());
-          if (parts.length !== 2 || !parts[0] || !parts[1]) {
-            throw new Error(`${fileName}:${lineNum}: pair must be "ground / figure", got "${trimmed}"`);
-          }
-          currentFamily.pairs.push({ ground: parts[0], figure: parts[1], line: lineNum });
-          continue;
-        }
-        const colonIdx2 = trimmed.indexOf(":");
-        const key2 = colonIdx2 !== -1 ? trimmed.slice(0, colonIdx2).trim() : trimmed;
-        if (key2 === "season" && colonIdx2 !== -1) {
-          const value2 = trimmed.slice(colonIdx2 + 1).trim();
-          if (currentFamily.season !== void 0) throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" declares season: twice`);
-          if (!/^[a-z][a-z0-9-]*$/.test(value2)) throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" season: must name a .time season (lowercase kebab-case), got "${value2}"`);
-          inPairs = false;
-          currentFamily.season = value2;
-          continue;
-        }
-        if (key2 === "from" && colonIdx2 !== -1) {
-          warnings.push(`${fileName}:${lineNum}: family "${currentFamily.name}" from: is ignored \u2014 seasons live in the .time; name the family's season with "season: NAME"`);
-          inPairs = false;
-          continue;
-        }
-        if (key2 === "signal" && colonIdx2 !== -1) {
-          if (currentFamily.signal) throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" declares signal: twice`);
-          currentFamily.signal = { value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum };
-          inPairs = false;
-          continue;
-        }
-        if (key2 === "strong") {
-          if (currentFamily.strong) throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" declares strong: twice`);
-          currentFamily.strong = { value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum };
-          inPairs = false;
-          continue;
-        }
-        if (colonIdx2 === -1 || !FAMILY_ROLES.has(key2)) {
-          throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}": expected season / core / accent / contrast / strong / signal / level / pairs, got "${trimmed}"`);
-        }
-        inPairs = false;
-        currentFamily.colors.push({ role: key2, value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum });
-        continue;
-      }
-      if (activeBlock === "theme" && currentThemeName) {
-        const colonIdx2 = raw.indexOf(":");
-        if (colonIdx2 !== -1) {
-          const slot = raw.slice(0, colonIdx2).trim();
-          const rest = raw.slice(colonIdx2 + 1).trim();
-          const commentIdx = rest.search(/\s+#/);
-          const value2 = commentIdx !== -1 ? rest.slice(0, commentIdx).trim() : rest.trim();
-          const comment = commentIdx !== -1 ? rest.slice(commentIdx).replace(/^\s+#\s*/, "") : "";
-          if (!themes[currentThemeName]) themes[currentThemeName] = {};
-          themes[currentThemeName][slot] = value2;
-          if (comment && !themeDescriptions[slot]) {
-            themeDescriptions[slot] = comment;
-          }
-        }
-        continue;
-      }
-      if (activeBlock === "spacing") {
-        const colonIdx2 = raw.indexOf(":");
-        if (colonIdx2 !== -1) {
-          const key2 = raw.slice(0, colonIdx2).trim();
-          const value2 = raw.slice(colonIdx2 + 1).trim();
-          spacingRaw[key2] = value2;
-        }
-        continue;
-      }
-      if (activeBlock === "divider" && currentDividerName) {
-        const colonIdx2 = raw.indexOf(":");
-        if (colonIdx2 !== -1) {
-          const key2 = raw.slice(0, colonIdx2).trim();
-          const value2 = raw.slice(colonIdx2 + 1).trim();
-          if (key2 === "color") {
-            throw new Error(
-              `${fileName}:${lineNum}: divider "${currentDividerName}": color is no longer configurable. Remove the "color:" line \u2014 divider color is sourced from the theme's "divider" slot.`
-            );
-          }
-          if (!dividersRaw[currentDividerName]) dividersRaw[currentDividerName] = {};
-          dividersRaw[currentDividerName][key2] = value2;
-        }
-        continue;
-      }
-      if (activeBlock === "typography" && currentTypographyName) {
-        const trimmed = raw.trim();
-        if (!typographiesRaw[currentTypographyName]) typographiesRaw[currentTypographyName] = {};
-        const colonIdx2 = trimmed.indexOf(":");
-        if (colonIdx2 !== -1) {
-          const key2 = trimmed.slice(0, colonIdx2).trim();
-          const value2 = trimmed.slice(colonIdx2 + 1).trim();
-          if (key2 === "trim" && !parseTextTrim(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap, side, cap side or none, got "${value2}"`);
-          if (key2 === "wrap" && !TEXT_WRAPS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value2}"`);
-          if (key2 === "balance-shrink" && parseBalanceShrink(value2) === void 0) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" balance-shrink: must be a percentage from 0% to 15%, got "${value2}"`);
-          typographiesRaw[currentTypographyName][key2] = value2;
-        } else if (trimmed === "italic" || trimmed === "uppercase") {
-          typographiesRaw[currentTypographyName][trimmed] = "true";
-        }
-        continue;
-      }
-      if (activeBlock === "font" && currentFontName) {
-        const colonIdx2 = raw.indexOf(":");
-        if (colonIdx2 !== -1) {
-          const key2 = raw.slice(0, colonIdx2).trim();
-          const value2 = raw.slice(colonIdx2 + 1).trim();
-          const last = fontsRaw[fontsRaw.length - 1];
-          if (last && last.name === currentFontName) last.props[key2] = value2;
-        }
-        continue;
-      }
-      if ((activeBlock === "logo" || activeBlock === "photo" || activeBlock === "video" || activeBlock === "illustration") && currentAssetId) {
-        const indent = raw.match(/^(\s*)/)?.[1].length ?? 0;
-        const colonIdx2 = raw.indexOf(":");
-        if (colonIdx2 !== -1) {
-          const key2 = raw.slice(0, colonIdx2).trim();
-          const value2 = raw.slice(colonIdx2 + 1).trim();
-          const arr = activeBlock === "logo" ? logosRaw : activeBlock === "photo" ? photosRaw : activeBlock === "video" ? videosRaw : illustrationsRaw;
-          const last = arr[arr.length - 1];
-          if (last && last.id === currentAssetId) {
-            if (indent >= 4 && currentSubBlock) {
-              last.props[`${currentSubBlock}.${key2}`] = value2;
-            } else {
-              last.props[key2] = value2;
-              currentSubBlock = null;
+          const colonIdx2 = trimmed.indexOf(":");
+          if (colonIdx2 !== -1) {
+            const key2 = trimmed.slice(0, colonIdx2).trim();
+            const value2 = trimmed.slice(colonIdx2 + 1).trim().replace(/\s+#.*$/, "");
+            if (indentLen <= 2) {
+              if (/%/.test(value2) || /rgba\s*\(/i.test(value2)) {
+                throw new Error(
+                  `${fileName}:${lineNum}: brand color "${key2}" must be a solid hex \u2014 alpha syntax (e.g. "$ref 75%" or rgba()) is only allowed in theme slots`
+                );
+              }
+              brandColors[key2] = value2;
+              currentBrandColorName = key2;
+            } else if (currentBrandColorName) {
+              if (!brandColorPrint[currentBrandColorName]) brandColorPrint[currentBrandColorName] = {};
+              const spec = brandColorPrint[currentBrandColorName];
+              if (key2 === "pantone") spec.pantone = value2;
+              else if (key2 === "hks") spec.hks = value2;
+              else if (key2 === "cmyk") spec.cmyk = value2;
             }
           }
-        } else {
+          continue;
+        }
+        if (activeBlock === "state-colors") {
+          const trimmed = raw.trimStart();
+          const colonIdx2 = trimmed.indexOf(":");
+          if (colonIdx2 !== -1) {
+            const key2 = trimmed.slice(0, colonIdx2).trim();
+            const value2 = trimmed.slice(colonIdx2 + 1).trim();
+            stateColorsRaw[key2] = value2;
+          }
+          continue;
+        }
+        if (activeBlock === "color-bounds") {
+          const trimmed = raw.trimStart();
+          const colonIdx2 = trimmed.indexOf(":");
+          if (colonIdx2 !== -1) {
+            const key2 = trimmed.slice(0, colonIdx2).trim();
+            const value2 = trimmed.slice(colonIdx2 + 1).trim();
+            colorBoundsRaw[key2] = value2;
+          }
+          continue;
+        }
+        if (activeBlock === "color-adherence") {
+          const trimmed = raw.trimStart();
+          const colonIdx2 = trimmed.indexOf(":");
+          if (colonIdx2 !== -1) {
+            const key2 = trimmed.slice(0, colonIdx2).trim();
+            const value2 = trimmed.slice(colonIdx2 + 1).trim();
+            adherenceOverridesRaw[key2] = value2;
+          }
+          continue;
+        }
+        if (activeBlock === "color-rules") {
           const trimmed = raw.trim();
-          if (trimmed === "animated" || trimmed === "loop") {
+          const colonIdx2 = trimmed.indexOf(":");
+          if (colonIdx2 !== -1) {
+            colorRulesRaw[trimmed.slice(0, colonIdx2).trim()] = trimmed.slice(colonIdx2 + 1).trim();
+          }
+          continue;
+        }
+        if (activeBlock === "tones") {
+          const trimmed = raw.trim().replace(/\s+#\s.*$/, "");
+          if (trimmed === "" || trimmed.startsWith("# ")) continue;
+          const colonIdx2 = trimmed.indexOf(":");
+          const key2 = colonIdx2 !== -1 ? trimmed.slice(0, colonIdx2).trim() : "";
+          const value2 = trimmed.slice(colonIdx2 + 1).trim();
+          if (key2 === "steps") {
+            if (tonesStepsRaw) throw new Error(`${fileName}:${lineNum}: tones declares steps: twice`);
+            tonesStepsRaw = { value: value2, line: lineNum };
+          } else if (key2.startsWith("$") && key2.length > 1) {
+            const name = key2.slice(1);
+            if (tonesRaw.some((t) => t.name === name)) throw new Error(`${fileName}:${lineNum}: tones declares "${key2}" twice`);
+            tonesRaw.push({ name, values: value2.split(/\s+/).filter(Boolean), line: lineNum });
+          } else {
+            throw new Error(`${fileName}:${lineNum}: expected "steps: \u2026" or "$color: #HEX \u2026" in tones, got "${trimmed}"`);
+          }
+          continue;
+        }
+        if (activeBlock === "levels") {
+          const trimmed = raw.trim();
+          if (trimmed === "" || trimmed.startsWith("#")) continue;
+          const levelMatch = trimmed.match(/^level\s+(\S+)$/);
+          if (levelMatch) {
+            if (levelsRaw.some((l) => l.name === levelMatch[1])) throw new Error(`${fileName}:${lineNum}: duplicate level "${levelMatch[1]}"`);
+            currentLevel = { name: levelMatch[1], line: lineNum, slots: [] };
+            levelsRaw.push(currentLevel);
+            continue;
+          }
+          if (!currentLevel) throw new Error(`${fileName}:${lineNum}: expected "level NAME" in levels, got "${trimmed}"`);
+          currentLevel.slots.push(parseSlotLine(trimmed, lineNum, `level ${currentLevel.name}`));
+          continue;
+        }
+        if (activeBlock === "color-families") {
+          const trimmed = raw.trim();
+          if (trimmed === "") continue;
+          const familyMatch = trimmed.match(/^family\s+(\S+)$/);
+          if (familyMatch) {
+            if (familiesRaw.some((f) => f.name === familyMatch[1])) {
+              throw new Error(`${fileName}:${lineNum}: duplicate family "${familyMatch[1]}"`);
+            }
+            currentFamily = { name: familyMatch[1], line: lineNum, colors: [], pairs: [], levels: [] };
+            currentFamilyLevel = null;
+            familiesRaw.push(currentFamily);
+            inPairs = false;
+            continue;
+          }
+          if (!currentFamily) {
+            const colonIdx3 = trimmed.indexOf(":");
+            if (colonIdx3 === -1) {
+              throw new Error(`${fileName}:${lineNum}: expected "key: value" or "family NAME" in color-families, got "${trimmed}"`);
+            }
+            familiesProps[trimmed.slice(0, colonIdx3).trim()] = trimmed.slice(colonIdx3 + 1).trim();
+            continue;
+          }
+          const indent = raw.length - raw.trimStart().length;
+          if (currentFamilyLevel && indent > familyLevelIndent) {
+            currentFamilyLevel.slots.push(parseSlotLine(trimmed, lineNum, `family "${currentFamily.name}" level ${currentFamilyLevel.name}`));
+            continue;
+          }
+          currentFamilyLevel = null;
+          const familyLevelMatch = trimmed.match(/^level\s+(\S+)$/);
+          if (familyLevelMatch) {
+            if (currentFamily.levels.some((l) => l.name === familyLevelMatch[1])) {
+              throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" declares level ${familyLevelMatch[1]} twice`);
+            }
+            currentFamilyLevel = { name: familyLevelMatch[1], line: lineNum, slots: [] };
+            familyLevelIndent = indent;
+            currentFamily.levels.push(currentFamilyLevel);
+            inPairs = false;
+            continue;
+          }
+          if (trimmed === "pairs") {
+            inPairs = true;
+            continue;
+          }
+          if (inPairs && trimmed.includes("/")) {
+            const parts = trimmed.split("/").map((p) => p.trim());
+            if (parts.length !== 2 || !parts[0] || !parts[1]) {
+              throw new Error(`${fileName}:${lineNum}: pair must be "ground / figure", got "${trimmed}"`);
+            }
+            currentFamily.pairs.push({ ground: parts[0], figure: parts[1], line: lineNum });
+            continue;
+          }
+          const colonIdx2 = trimmed.indexOf(":");
+          const key2 = colonIdx2 !== -1 ? trimmed.slice(0, colonIdx2).trim() : trimmed;
+          if (key2 === "season" && colonIdx2 !== -1) {
+            const value2 = trimmed.slice(colonIdx2 + 1).trim();
+            if (currentFamily.season !== void 0) throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" declares season: twice`);
+            if (!/^[a-z][a-z0-9-]*$/.test(value2)) throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" season: must name a .time season (lowercase kebab-case), got "${value2}"`);
+            inPairs = false;
+            currentFamily.season = value2;
+            continue;
+          }
+          if (key2 === "from" && colonIdx2 !== -1) {
+            warnings.push(`${fileName}:${lineNum}: family "${currentFamily.name}" from: is ignored \u2014 seasons live in the .time; name the family's season with "season: NAME"`);
+            inPairs = false;
+            continue;
+          }
+          if (key2 === "signal" && colonIdx2 !== -1) {
+            if (currentFamily.signal) throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" declares signal: twice`);
+            currentFamily.signal = { value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum };
+            inPairs = false;
+            continue;
+          }
+          if (key2 === "strong") {
+            if (currentFamily.strong) throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}" declares strong: twice`);
+            currentFamily.strong = { value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum };
+            inPairs = false;
+            continue;
+          }
+          if (colonIdx2 === -1 || !FAMILY_ROLES.has(key2)) {
+            throw new Error(`${fileName}:${lineNum}: family "${currentFamily.name}": expected season / core / accent / contrast / strong / signal / level / pairs, got "${trimmed}"`);
+          }
+          inPairs = false;
+          currentFamily.colors.push({ role: key2, value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum });
+          continue;
+        }
+        if (activeBlock === "theme" && currentThemeName) {
+          const colonIdx2 = raw.indexOf(":");
+          if (colonIdx2 !== -1) {
+            const slot = raw.slice(0, colonIdx2).trim();
+            const rest = raw.slice(colonIdx2 + 1).trim();
+            const commentIdx = rest.search(/\s+#/);
+            const value2 = commentIdx !== -1 ? rest.slice(0, commentIdx).trim() : rest.trim();
+            const comment = commentIdx !== -1 ? rest.slice(commentIdx).replace(/^\s+#\s*/, "") : "";
+            if (!themes[currentThemeName]) themes[currentThemeName] = {};
+            themes[currentThemeName][slot] = value2;
+            slotLines.set(`${currentThemeName} ${slot}`, lineNum);
+            if (comment && !themeDescriptions[slot]) {
+              themeDescriptions[slot] = comment;
+            }
+          }
+          continue;
+        }
+        if (activeBlock === "spacing") {
+          const colonIdx2 = raw.indexOf(":");
+          if (colonIdx2 !== -1) {
+            const key2 = raw.slice(0, colonIdx2).trim();
+            const value2 = raw.slice(colonIdx2 + 1).trim();
+            spacingRaw[key2] = value2;
+          }
+          continue;
+        }
+        if (activeBlock === "divider" && currentDividerName) {
+          const colonIdx2 = raw.indexOf(":");
+          if (colonIdx2 !== -1) {
+            const key2 = raw.slice(0, colonIdx2).trim();
+            const value2 = raw.slice(colonIdx2 + 1).trim();
+            if (key2 === "color") {
+              throw new Error(
+                `${fileName}:${lineNum}: divider "${currentDividerName}": color is no longer configurable. Remove the "color:" line \u2014 divider color is sourced from the theme's "divider" slot.`
+              );
+            }
+            if (!dividersRaw[currentDividerName]) dividersRaw[currentDividerName] = {};
+            dividersRaw[currentDividerName][key2] = value2;
+          }
+          continue;
+        }
+        if (activeBlock === "typography" && currentTypographyName) {
+          const trimmed = raw.trim();
+          if (!typographiesRaw[currentTypographyName]) typographiesRaw[currentTypographyName] = {};
+          const colonIdx2 = trimmed.indexOf(":");
+          if (colonIdx2 !== -1) {
+            const key2 = trimmed.slice(0, colonIdx2).trim();
+            const value2 = trimmed.slice(colonIdx2 + 1).trim();
+            if (key2 === "trim" && !parseTextTrim(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap, side, cap side or none, got "${value2}"`);
+            if (key2 === "wrap" && !TEXT_WRAPS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value2}"`);
+            if (key2 === "balance-shrink" && parseBalanceShrink(value2) === void 0) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" balance-shrink: must be a percentage from 0% to 15%, got "${value2}"`);
+            typographiesRaw[currentTypographyName][key2] = value2;
+          } else if (trimmed === "italic" || trimmed === "uppercase") {
+            typographiesRaw[currentTypographyName][trimmed] = "true";
+          }
+          continue;
+        }
+        if (activeBlock === "font" && currentFontName) {
+          const colonIdx2 = raw.indexOf(":");
+          if (colonIdx2 !== -1) {
+            const key2 = raw.slice(0, colonIdx2).trim();
+            const value2 = raw.slice(colonIdx2 + 1).trim();
+            const last = fontsRaw[fontsRaw.length - 1];
+            if (last && last.name === currentFontName) last.props[key2] = value2;
+          }
+          continue;
+        }
+        if ((activeBlock === "logo" || activeBlock === "photo" || activeBlock === "video" || activeBlock === "illustration") && currentAssetId) {
+          const indent = raw.match(/^(\s*)/)?.[1].length ?? 0;
+          const colonIdx2 = raw.indexOf(":");
+          if (colonIdx2 !== -1) {
+            const key2 = raw.slice(0, colonIdx2).trim();
+            const value2 = raw.slice(colonIdx2 + 1).trim();
             const arr = activeBlock === "logo" ? logosRaw : activeBlock === "photo" ? photosRaw : activeBlock === "video" ? videosRaw : illustrationsRaw;
             const last = arr[arr.length - 1];
-            if (last && last.id === currentAssetId) last.props[trimmed] = "true";
-            currentSubBlock = null;
-          } else if (trimmed === "generator-params" || activeBlock === "logo" && /^align-(left|center|right)$/.test(trimmed)) {
-            currentSubBlock = trimmed;
+            if (last && last.id === currentAssetId) {
+              if (indent >= 4 && currentSubBlock) {
+                last.props[`${currentSubBlock}.${key2}`] = value2;
+              } else {
+                last.props[key2] = value2;
+                currentSubBlock = null;
+              }
+            }
+          } else {
+            const trimmed = raw.trim();
+            if (trimmed === "animated" || trimmed === "loop") {
+              const arr = activeBlock === "logo" ? logosRaw : activeBlock === "photo" ? photosRaw : activeBlock === "video" ? videosRaw : illustrationsRaw;
+              const last = arr[arr.length - 1];
+              if (last && last.id === currentAssetId) last.props[trimmed] = "true";
+              currentSubBlock = null;
+            } else if (trimmed === "generator-params" || activeBlock === "logo" && /^align-(left|center|right)$/.test(trimmed)) {
+              currentSubBlock = trimmed;
+            }
           }
-        }
-        continue;
-      }
-      if (activeBlock === "label" || activeBlock === "cta") {
-        const colonIdx2 = raw.indexOf(":");
-        if (colonIdx2 !== -1) {
-          const key2 = raw.slice(0, colonIdx2).trim();
-          const value2 = raw.slice(colonIdx2 + 1).trim();
-          const target = activeBlock === "label" ? labelRaw : ctaRaw;
-          target[key2] = value2;
-        }
-        continue;
-      }
-      if (activeBlock === "icons") {
-        const trimmed = raw.trim();
-        if (trimmed.startsWith("#")) continue;
-        const commentIdx = trimmed.search(/\s+#/);
-        const entry = commentIdx !== -1 ? trimmed.slice(0, commentIdx) : trimmed;
-        const colonIdx2 = entry.indexOf(":");
-        if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: icons entry must be "ID: SOURCE", got "${trimmed}"`);
-        const id = entry.slice(0, colonIdx2).trim();
-        if (!isIconId(id)) throw new Error(`${fileName}:${lineNum}: invalid icon id "${id}" \u2014 use lowercase kebab-case`);
-        if (icons.some((ic) => ic.id === id)) throw new Error(`${fileName}:${lineNum}: duplicate icon "${id}"`);
-        icons.push({ id, source: parseIconSource(entry.slice(colonIdx2 + 1), `${fileName}:${lineNum}`) });
-        continue;
-      }
-      if (activeBlock === "counter") {
-        const trimmed = raw.trim();
-        if (trimmed.startsWith("#")) continue;
-        const commentIdx = trimmed.search(/\s+#/);
-        const entry = commentIdx !== -1 ? trimmed.slice(0, commentIdx) : trimmed;
-        const colonIdx2 = entry.indexOf(":");
-        if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: counter property must be "KEY: VALUE", got "${trimmed}"`);
-        counterRaw[entry.slice(0, colonIdx2).trim()] = { value: entry.slice(colonIdx2 + 1).trim(), line: lineNum };
-        continue;
-      }
-      if (activeBlock === "camera") {
-        const trimmed = raw.trim();
-        if (trimmed.startsWith("#")) continue;
-        const commentIdx = trimmed.search(/\s+#/);
-        const entry = commentIdx !== -1 ? trimmed.slice(0, commentIdx) : trimmed;
-        const colonIdx2 = entry.indexOf(":");
-        if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: camera property must be "KEY: VALUE", got "${trimmed}"`);
-        cameraRaw[entry.slice(0, colonIdx2).trim()] = { value: entry.slice(colonIdx2 + 1).trim(), line: lineNum };
-        continue;
-      }
-      if (activeBlock === "location") {
-        const trimmed = raw.trim();
-        if (trimmed.startsWith("#")) continue;
-        const entry = trimmed.replace(/\s+#.*$/, "");
-        const colonIdx2 = entry.indexOf(":");
-        if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: location property must be "KEY: VALUE", got "${trimmed}"`);
-        locationRaw[entry.slice(0, colonIdx2).trim()] = { value: entry.slice(colonIdx2 + 1).trim(), line: lineNum };
-        continue;
-      }
-      if (activeBlock === "photo-look") {
-        const trimmed = raw.trim();
-        if (trimmed.startsWith("#")) continue;
-        const commentIdx = trimmed.search(/\s+#(?![0-9a-f]{3}(?:[0-9a-f]{3}(?:[0-9a-f]{2})?)?(?:\s|$))/i);
-        const entry = commentIdx !== -1 ? trimmed.slice(0, commentIdx) : trimmed;
-        const colonIdx2 = entry.indexOf(":");
-        if (colonIdx2 === -1) photoLookRaw[entry.trim()] = { value: "", line: lineNum };
-        else photoLookRaw[entry.slice(0, colonIdx2).trim()] = { value: entry.slice(colonIdx2 + 1).trim(), line: lineNum };
-        continue;
-      }
-      if (activeBlock === "windows") continue;
-      if (activeBlock === "framing") {
-        const trimmed = raw.trim();
-        if (trimmed.startsWith("#")) continue;
-        const colonIdx2 = trimmed.indexOf(":");
-        if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: framing property must be "KEY: VALUE", got "${trimmed}"`);
-        framingsRaw[framingsRaw.length - 1].props[trimmed.slice(0, colonIdx2).trim()] = { value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum };
-        continue;
-      }
-      if (activeBlock === "background") {
-        const trimmed = raw.trim();
-        if (trimmed === "" || trimmed.startsWith("# ")) continue;
-        const bg = backgroundsRaw[backgroundsRaw.length - 1];
-        const indent = raw.length - raw.trimStart().length;
-        if (trimmed === "points" || trimmed === "mesh") {
-          if (bg[trimmed]) throw new Error(`${fileName}:${lineNum}: background "${bg.id}" has ${trimmed} twice`);
-          bg[trimmed] = [];
-          bg.sub = trimmed;
           continue;
         }
-        if (bg.sub && indent >= 4) {
-          bg[bg.sub].push({ value: trimmed.replace(/\s+#\s.*$/, ""), line: lineNum });
+        if (activeBlock === "label" || activeBlock === "cta") {
+          const colonIdx2 = raw.indexOf(":");
+          if (colonIdx2 !== -1) {
+            const key2 = raw.slice(0, colonIdx2).trim();
+            const value2 = raw.slice(colonIdx2 + 1).trim();
+            const target = activeBlock === "label" ? labelRaw : ctaRaw;
+            target[key2] = value2;
+          }
           continue;
         }
-        bg.sub = void 0;
-        const colonIdx2 = trimmed.indexOf(":");
-        if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: background property must be "KEY: VALUE", got "${trimmed}"`);
-        const key2 = trimmed.slice(0, colonIdx2).trim();
-        if (bg.props[key2]) throw new Error(`${fileName}:${lineNum}: background "${bg.id}" has ${key2}: twice`);
-        bg.props[key2] = { value: trimmed.slice(colonIdx2 + 1).replace(/\s+#\s.*$/, "").trim(), line: lineNum };
+        if (activeBlock === "icons") {
+          const trimmed = raw.trim();
+          if (trimmed.startsWith("#")) continue;
+          const commentIdx = trimmed.search(/\s+#/);
+          const entry = commentIdx !== -1 ? trimmed.slice(0, commentIdx) : trimmed;
+          const colonIdx2 = entry.indexOf(":");
+          if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: icons entry must be "ID: SOURCE", got "${trimmed}"`);
+          const id = entry.slice(0, colonIdx2).trim();
+          if (!isIconId(id)) throw new Error(`${fileName}:${lineNum}: invalid icon id "${id}" \u2014 use lowercase kebab-case`);
+          if (icons.some((ic) => ic.id === id)) throw new Error(`${fileName}:${lineNum}: duplicate icon "${id}"`);
+          icons.push({ id, source: parseIconSource(entry.slice(colonIdx2 + 1), `${fileName}:${lineNum}`) });
+          continue;
+        }
+        if (activeBlock === "counter") {
+          const trimmed = raw.trim();
+          if (trimmed.startsWith("#")) continue;
+          const commentIdx = trimmed.search(/\s+#/);
+          const entry = commentIdx !== -1 ? trimmed.slice(0, commentIdx) : trimmed;
+          const colonIdx2 = entry.indexOf(":");
+          if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: counter property must be "KEY: VALUE", got "${trimmed}"`);
+          counterRaw[entry.slice(0, colonIdx2).trim()] = { value: entry.slice(colonIdx2 + 1).trim(), line: lineNum };
+          continue;
+        }
+        if (activeBlock === "camera") {
+          const trimmed = raw.trim();
+          if (trimmed.startsWith("#")) continue;
+          const commentIdx = trimmed.search(/\s+#/);
+          const entry = commentIdx !== -1 ? trimmed.slice(0, commentIdx) : trimmed;
+          const colonIdx2 = entry.indexOf(":");
+          if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: camera property must be "KEY: VALUE", got "${trimmed}"`);
+          cameraRaw[entry.slice(0, colonIdx2).trim()] = { value: entry.slice(colonIdx2 + 1).trim(), line: lineNum };
+          continue;
+        }
+        if (activeBlock === "location") {
+          const trimmed = raw.trim();
+          if (trimmed.startsWith("#")) continue;
+          const entry = trimmed.replace(/\s+#.*$/, "");
+          const colonIdx2 = entry.indexOf(":");
+          if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: location property must be "KEY: VALUE", got "${trimmed}"`);
+          locationRaw[entry.slice(0, colonIdx2).trim()] = { value: entry.slice(colonIdx2 + 1).trim(), line: lineNum };
+          continue;
+        }
+        if (activeBlock === "photo-look") {
+          const trimmed = raw.trim();
+          if (trimmed.startsWith("#")) continue;
+          const commentIdx = trimmed.search(/\s+#(?![0-9a-f]{3}(?:[0-9a-f]{3}(?:[0-9a-f]{2})?)?(?:\s|$))/i);
+          const entry = commentIdx !== -1 ? trimmed.slice(0, commentIdx) : trimmed;
+          const colonIdx2 = entry.indexOf(":");
+          if (colonIdx2 === -1) photoLookRaw[entry.trim()] = { value: "", line: lineNum };
+          else photoLookRaw[entry.slice(0, colonIdx2).trim()] = { value: entry.slice(colonIdx2 + 1).trim(), line: lineNum };
+          continue;
+        }
+        if (activeBlock === "windows") continue;
+        if (activeBlock === "framing") {
+          const trimmed = raw.trim();
+          if (trimmed.startsWith("#")) continue;
+          const colonIdx2 = trimmed.indexOf(":");
+          if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: framing property must be "KEY: VALUE", got "${trimmed}"`);
+          framingsRaw[framingsRaw.length - 1].props[trimmed.slice(0, colonIdx2).trim()] = { value: trimmed.slice(colonIdx2 + 1).trim(), line: lineNum };
+          continue;
+        }
+        if (activeBlock === "background") {
+          const trimmed = raw.trim();
+          if (trimmed === "" || trimmed.startsWith("# ")) continue;
+          const bg = backgroundsRaw[backgroundsRaw.length - 1];
+          const indent = raw.length - raw.trimStart().length;
+          if (trimmed === "points" || trimmed === "mesh") {
+            if (bg[trimmed]) throw new Error(`${fileName}:${lineNum}: background "${bg.id}" has ${trimmed} twice`);
+            bg[trimmed] = [];
+            bg.sub = trimmed;
+            continue;
+          }
+          if (bg.sub && indent >= 4) {
+            bg[bg.sub].push({ value: trimmed.replace(/\s+#\s.*$/, ""), line: lineNum });
+            continue;
+          }
+          bg.sub = void 0;
+          const colonIdx2 = trimmed.indexOf(":");
+          if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: background property must be "KEY: VALUE", got "${trimmed}"`);
+          const key2 = trimmed.slice(0, colonIdx2).trim();
+          if (bg.props[key2]) throw new Error(`${fileName}:${lineNum}: background "${bg.id}" has ${key2}: twice`);
+          bg.props[key2] = { value: trimmed.slice(colonIdx2 + 1).replace(/\s+#\s.*$/, "").trim(), line: lineNum };
+          continue;
+        }
+        if (activeBlock === "finish") {
+          const trimmed = raw.trim();
+          if (trimmed === "" || trimmed.startsWith("# ")) continue;
+          const colonIdx2 = trimmed.indexOf(":");
+          if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: finish property must be "KEY: VALUE", got "${trimmed}"`);
+          const key2 = trimmed.slice(0, colonIdx2).trim();
+          const fin = finishesRaw[finishesRaw.length - 1];
+          if (fin.props[key2]) throw new Error(`${fileName}:${lineNum}: finish "${fin.id}" has ${key2}: twice`);
+          fin.props[key2] = { value: trimmed.slice(colonIdx2 + 1).replace(/\s+#\s.*$/, "").trim(), line: lineNum };
+          continue;
+        }
         continue;
       }
-      if (activeBlock === "finish") {
-        const trimmed = raw.trim();
-        if (trimmed === "" || trimmed.startsWith("# ")) continue;
-        const colonIdx2 = trimmed.indexOf(":");
-        if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: finish property must be "KEY: VALUE", got "${trimmed}"`);
-        const key2 = trimmed.slice(0, colonIdx2).trim();
-        const fin = finishesRaw[finishesRaw.length - 1];
-        if (fin.props[key2]) throw new Error(`${fileName}:${lineNum}: finish "${fin.id}" has ${key2}: twice`);
-        fin.props[key2] = { value: trimmed.slice(colonIdx2 + 1).replace(/\s+#\s.*$/, "").trim(), line: lineNum };
+      if (raw.trim() === "") continue;
+      activeBlock = "none";
+      if (raw.trim() === "brand-colors") {
+        activeBlock = "brand-colors";
+        currentGroup = null;
+        currentGroupedEntry = null;
         continue;
       }
-      continue;
+      if (raw.trim() === "state-colors") {
+        activeBlock = "state-colors";
+        continue;
+      }
+      if (raw.trim() === "color-bounds") {
+        activeBlock = "color-bounds";
+        continue;
+      }
+      if (raw.trim() === "color-rules") {
+        activeBlock = "color-rules";
+        colorRulesDeclared = true;
+        continue;
+      }
+      if (/^tones(\s+#.*)?$/.test(raw.trim())) {
+        if (tonesDeclared) throw new Error(`${fileName}:${lineNum}: duplicate tones block`);
+        activeBlock = "tones";
+        tonesDeclared = true;
+        continue;
+      }
+      if (raw.trim() === "levels") {
+        if (levelsDeclared) throw new Error(`${fileName}:${lineNum}: duplicate levels block`);
+        activeBlock = "levels";
+        levelsDeclared = true;
+        currentLevel = null;
+        continue;
+      }
+      if (raw.trim() === "color-families") {
+        if (familiesDeclared) throw new Error(`${fileName}:${lineNum}: duplicate color-families block`);
+        activeBlock = "color-families";
+        familiesDeclared = true;
+        currentFamily = null;
+        inPairs = false;
+        continue;
+      }
+      if (raw.trim() === "icons") {
+        if (iconsDeclared) throw new Error(`${fileName}:${lineNum}: duplicate icons block`);
+        iconsDeclared = true;
+        activeBlock = "icons";
+        continue;
+      }
+      if (raw.trim() === "counter") {
+        if (counterDeclared) throw new Error(`${fileName}:${lineNum}: duplicate counter block`);
+        counterDeclared = true;
+        activeBlock = "counter";
+        continue;
+      }
+      if (raw.trim() === "camera") {
+        if (cameraDeclared) throw new Error(`${fileName}:${lineNum}: duplicate camera block`);
+        cameraDeclared = true;
+        activeBlock = "camera";
+        continue;
+      }
+      if (raw.trim() === "location") {
+        if (locationDeclared) throw new Error(`${fileName}:${lineNum}: duplicate location block`);
+        locationDeclared = true;
+        activeBlock = "location";
+        continue;
+      }
+      if (raw.trim() === "photo-look") {
+        if (photoLookDeclared) throw new Error(`${fileName}:${lineNum}: duplicate photo-look block`);
+        photoLookDeclared = true;
+        activeBlock = "photo-look";
+        continue;
+      }
+      if (raw.trim() === "windows") {
+        warnings.push(`${fileName}:${lineNum}: windows block is ignored \u2014 windows live in the .time now; move it to "${result.id || "brand"}.time"`);
+        activeBlock = "windows";
+        continue;
+      }
+      const framingMatch = raw.match(/^framing\s+(\S+)\s*$/);
+      if (framingMatch) {
+        const id = framingMatch[1];
+        if (framingsRaw.some((f) => f.id === id)) throw new Error(`${fileName}:${lineNum}: duplicate framing "${id}"`);
+        framingsRaw.push({ id, line: lineNum, props: {} });
+        activeBlock = "framing";
+        continue;
+      }
+      const backgroundMatch = raw.match(/^background\s+(\S+)\s*(?:#\s.*)?$/);
+      if (backgroundMatch) {
+        const id = backgroundMatch[1];
+        if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`${fileName}:${lineNum}: background name must be lowercase kebab-case, got "${id}"`);
+        if (backgroundsRaw.some((b) => b.id === id)) throw new Error(`${fileName}:${lineNum}: duplicate background "${id}"`);
+        backgroundsRaw.push({ id, line: lineNum, props: {} });
+        activeBlock = "background";
+        continue;
+      }
+      const finishMatch = raw.match(/^finish\s+(\S+)\s*(?:#\s.*)?$/);
+      if (finishMatch) {
+        const id = finishMatch[1];
+        if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`${fileName}:${lineNum}: finish name must be lowercase kebab-case, got "${id}"`);
+        if (finishesRaw.some((f) => f.id === id)) throw new Error(`${fileName}:${lineNum}: duplicate finish "${id}"`);
+        finishesRaw.push({ id, line: lineNum, props: {} });
+        activeBlock = "finish";
+        continue;
+      }
+      const themeMatch = raw.match(/^theme\s+(\S+)/);
+      if (themeMatch) {
+        currentThemeName = themeMatch[1];
+        themeLines.set(currentThemeName, lineNum);
+        activeBlock = "theme";
+        continue;
+      }
+      const dividerMatch = raw.match(/^divider\s+(\S+)/);
+      if (dividerMatch) {
+        currentDividerName = dividerMatch[1];
+        activeBlock = "divider";
+        continue;
+      }
+      const typographyMatch = raw.match(/^typography\s+(\S+)/);
+      if (typographyMatch) {
+        currentTypographyName = typographyMatch[1];
+        activeBlock = "typography";
+        continue;
+      }
+      const fontBlockMatch = raw.match(/^font(?:\s+(\S+))?$/);
+      if (fontBlockMatch) {
+        currentFontName = fontBlockMatch[1] ?? "_default";
+        fontsRaw.push({ name: currentFontName, props: {} });
+        activeBlock = "font";
+        continue;
+      }
+      const assetMatch = raw.match(/^(logo|photo|video|illustration)\s+(\S+)/);
+      if (assetMatch) {
+        const [, type, id] = assetMatch;
+        assetLines.set(`${type} ${id}`, lineNum);
+        currentAssetId = id;
+        activeBlock = type;
+        const arr = type === "logo" ? logosRaw : type === "photo" ? photosRaw : type === "video" ? videosRaw : illustrationsRaw;
+        arr.push({ id, props: {} });
+        continue;
+      }
+      const colonIdx = raw.indexOf(":");
+      if (colonIdx === -1) continue;
+      const key = raw.slice(0, colonIdx).trim();
+      const value = raw.slice(colonIdx + 1).trim();
+      switch (key) {
+        case "id":
+          result.id = value;
+          break;
+        case "name":
+          result.name = value;
+          break;
+        case "language":
+          result.language = value;
+          break;
+        case "locale":
+          result.locale = value;
+          break;
+        case "spacing":
+          activeBlock = "spacing";
+          break;
+        case "label":
+          activeBlock = "label";
+          break;
+        case "cta":
+          activeBlock = "cta";
+          break;
+        case "combine":
+          combineRaw.push({ value, line: lineNum });
+          break;
+        case "color-mode":
+          if (!VALID_COLOR_MODES.has(value)) {
+            throw new Error(`${fileName}:${lineNum}: color-mode must be "static", "dynamic", "guided", or "brand", got "${value}"`);
+          }
+          result.colorMode = value;
+          break;
+        case "color-strategy":
+          if (!VALID_STRATEGIES.has(value)) {
+            throw new Error(`${fileName}:${lineNum}: color-strategy must be one of monochrome/duotone/tricolor/spectrum, got "${value}"`);
+          }
+          result.colorStrategy = value;
+          break;
+        case "color-adherence":
+          if (!VALID_ADHERENCES.has(value)) {
+            throw new Error(`${fileName}:${lineNum}: color-adherence must be "strict", "on-brand", or "flexible", got "${value}"`);
+          }
+          result.colorAdherence = value;
+          activeBlock = "color-adherence";
+          break;
+        default:
+          break;
+      }
     }
-    if (raw.trim() === "") continue;
-    activeBlock = "none";
-    if (raw.trim() === "brand-colors") {
-      activeBlock = "brand-colors";
-      currentGroup = null;
-      currentGroupedEntry = null;
-      continue;
-    }
-    if (raw.trim() === "state-colors") {
-      activeBlock = "state-colors";
-      continue;
-    }
-    if (raw.trim() === "color-bounds") {
-      activeBlock = "color-bounds";
-      continue;
-    }
-    if (raw.trim() === "color-rules") {
-      activeBlock = "color-rules";
-      colorRulesDeclared = true;
-      continue;
-    }
-    if (/^tones(\s+#.*)?$/.test(raw.trim())) {
-      if (tonesDeclared) throw new Error(`${fileName}:${lineNum}: duplicate tones block`);
-      activeBlock = "tones";
-      tonesDeclared = true;
-      continue;
-    }
-    if (raw.trim() === "levels") {
-      if (levelsDeclared) throw new Error(`${fileName}:${lineNum}: duplicate levels block`);
-      activeBlock = "levels";
-      levelsDeclared = true;
-      currentLevel = null;
-      continue;
-    }
-    if (raw.trim() === "color-families") {
-      if (familiesDeclared) throw new Error(`${fileName}:${lineNum}: duplicate color-families block`);
-      activeBlock = "color-families";
-      familiesDeclared = true;
-      currentFamily = null;
-      inPairs = false;
-      continue;
-    }
-    if (raw.trim() === "icons") {
-      if (iconsDeclared) throw new Error(`${fileName}:${lineNum}: duplicate icons block`);
-      iconsDeclared = true;
-      activeBlock = "icons";
-      continue;
-    }
-    if (raw.trim() === "counter") {
-      if (counterDeclared) throw new Error(`${fileName}:${lineNum}: duplicate counter block`);
-      counterDeclared = true;
-      activeBlock = "counter";
-      continue;
-    }
-    if (raw.trim() === "camera") {
-      if (cameraDeclared) throw new Error(`${fileName}:${lineNum}: duplicate camera block`);
-      cameraDeclared = true;
-      activeBlock = "camera";
-      continue;
-    }
-    if (raw.trim() === "location") {
-      if (locationDeclared) throw new Error(`${fileName}:${lineNum}: duplicate location block`);
-      locationDeclared = true;
-      activeBlock = "location";
-      continue;
-    }
-    if (raw.trim() === "photo-look") {
-      if (photoLookDeclared) throw new Error(`${fileName}:${lineNum}: duplicate photo-look block`);
-      photoLookDeclared = true;
-      activeBlock = "photo-look";
-      continue;
-    }
-    if (raw.trim() === "windows") {
-      warnings.push(`${fileName}:${lineNum}: windows block is ignored \u2014 windows live in the .time now; move it to "${result.id || "brand"}.time"`);
-      activeBlock = "windows";
-      continue;
-    }
-    const framingMatch = raw.match(/^framing\s+(\S+)\s*$/);
-    if (framingMatch) {
-      const id = framingMatch[1];
-      if (framingsRaw.some((f) => f.id === id)) throw new Error(`${fileName}:${lineNum}: duplicate framing "${id}"`);
-      framingsRaw.push({ id, line: lineNum, props: {} });
-      activeBlock = "framing";
-      continue;
-    }
-    const backgroundMatch = raw.match(/^background\s+(\S+)\s*(?:#\s.*)?$/);
-    if (backgroundMatch) {
-      const id = backgroundMatch[1];
-      if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`${fileName}:${lineNum}: background name must be lowercase kebab-case, got "${id}"`);
-      if (backgroundsRaw.some((b) => b.id === id)) throw new Error(`${fileName}:${lineNum}: duplicate background "${id}"`);
-      backgroundsRaw.push({ id, line: lineNum, props: {} });
-      activeBlock = "background";
-      continue;
-    }
-    const finishMatch = raw.match(/^finish\s+(\S+)\s*(?:#\s.*)?$/);
-    if (finishMatch) {
-      const id = finishMatch[1];
-      if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`${fileName}:${lineNum}: finish name must be lowercase kebab-case, got "${id}"`);
-      if (finishesRaw.some((f) => f.id === id)) throw new Error(`${fileName}:${lineNum}: duplicate finish "${id}"`);
-      finishesRaw.push({ id, line: lineNum, props: {} });
-      activeBlock = "finish";
-      continue;
-    }
-    const themeMatch = raw.match(/^theme\s+(\S+)/);
-    if (themeMatch) {
-      currentThemeName = themeMatch[1];
-      activeBlock = "theme";
-      continue;
-    }
-    const dividerMatch = raw.match(/^divider\s+(\S+)/);
-    if (dividerMatch) {
-      currentDividerName = dividerMatch[1];
-      activeBlock = "divider";
-      continue;
-    }
-    const typographyMatch = raw.match(/^typography\s+(\S+)/);
-    if (typographyMatch) {
-      currentTypographyName = typographyMatch[1];
-      activeBlock = "typography";
-      continue;
-    }
-    const fontBlockMatch = raw.match(/^font(?:\s+(\S+))?$/);
-    if (fontBlockMatch) {
-      currentFontName = fontBlockMatch[1] ?? "_default";
-      fontsRaw.push({ name: currentFontName, props: {} });
-      activeBlock = "font";
-      continue;
-    }
-    const assetMatch = raw.match(/^(logo|photo|video|illustration)\s+(\S+)/);
-    if (assetMatch) {
-      const [, type, id] = assetMatch;
-      currentAssetId = id;
-      activeBlock = type;
-      const arr = type === "logo" ? logosRaw : type === "photo" ? photosRaw : type === "video" ? videosRaw : illustrationsRaw;
-      arr.push({ id, props: {} });
-      continue;
-    }
-    const colonIdx = raw.indexOf(":");
-    if (colonIdx === -1) continue;
-    const key = raw.slice(0, colonIdx).trim();
-    const value = raw.slice(colonIdx + 1).trim();
-    switch (key) {
-      case "id":
-        result.id = value;
-        break;
-      case "name":
-        result.name = value;
-        break;
-      case "language":
-        result.language = value;
-        break;
-      case "locale":
-        result.locale = value;
-        break;
-      case "spacing":
-        activeBlock = "spacing";
-        break;
-      case "label":
-        activeBlock = "label";
-        break;
-      case "cta":
-        activeBlock = "cta";
-        break;
-      case "combine":
-        combineRaw.push({ value, line: lineNum });
-        break;
-      case "color-mode":
-        if (!VALID_COLOR_MODES.has(value)) {
-          throw new Error(`${fileName}:${lineNum}: color-mode must be "static", "dynamic", "guided", or "brand", got "${value}"`);
-        }
-        result.colorMode = value;
-        break;
-      case "color-strategy":
-        if (!VALID_STRATEGIES.has(value)) {
-          throw new Error(`${fileName}:${lineNum}: color-strategy must be one of monochrome/duotone/tricolor/spectrum, got "${value}"`);
-        }
-        result.colorStrategy = value;
-        break;
-      case "color-adherence":
-        if (!VALID_ADHERENCES.has(value)) {
-          throw new Error(`${fileName}:${lineNum}: color-adherence must be "strict", "on-brand", or "flexible", got "${value}"`);
-        }
-        result.colorAdherence = value;
-        activeBlock = "color-adherence";
-        break;
-      default:
-        break;
-    }
-  }
+  });
+  const colorsFrom = problemCount();
+  if (failedUnder(lines, /^(brand-colors|tones|color-families|levels)\b/)) muteUnknownColors();
   if (colorGroups.length > 0) {
     const resolvedNames = /* @__PURE__ */ new Set();
     for (let gi = 0; gi < colorGroups.length; gi++) {
       const group = colorGroups[gi];
-      for (const entry of group.entries) {
+      for (const entry of group.entries) attempt(() => {
         if (!entry.referencedFrom) {
           if (resolvedNames.has(entry.name)) {
             throw new Error(`${fileName}: duplicate color name "${entry.name}" in brand-colors`);
           }
           resolvedNames.add(entry.name);
-          continue;
+          return;
         }
         const [refGroupKey, refRole] = entry.referencedFrom.split(".");
         const refGroupIdx = colorGroups.findIndex((g) => g.key === refGroupKey);
@@ -2064,7 +2211,7 @@ function parseBrandFile(content, fileName) {
         }
         entry.hex = target.hex;
         entry.name = target.name;
-      }
+      });
       if (group.key !== "neutral" && group.entries.length > 0) {
         const explicit = group.entries.find((e) => e.isDefault);
         if (!explicit) {
@@ -2074,7 +2221,7 @@ function parseBrandFile(content, fileName) {
       if (group.key === "neutral") {
         for (const entry of group.entries) {
           if (entry.role && !NEUTRAL_ROLES.has(entry.role)) {
-            throw new Error(
+            report(
               `${fileName}: neutral entry "${entry.name}" role "${entry.role}" is not in the fixed vocabulary (light | subtle | mid | muted | dark)`
             );
           }
@@ -2102,13 +2249,17 @@ function parseBrandFile(content, fileName) {
       }
       return n;
     };
-    if (colorRulesRaw.text !== void 0) rules.text = num("text");
-    if (colorRulesRaw.figure !== void 0) rules.figure = num("figure");
+    if (colorRulesRaw.text !== void 0) attempt(() => {
+      rules.text = num("text");
+    });
+    if (colorRulesRaw.figure !== void 0) attempt(() => {
+      rules.figure = num("figure");
+    });
     if (colorRulesRaw.avoid !== void 0) {
       for (const combo of colorRulesRaw.avoid.split(",").map((c) => c.trim()).filter(Boolean)) {
         const parts = combo.split("+").map((c) => c.trim());
         if (parts.length !== 2 || !parts.every((t) => TONE_CLASSES.has(t))) {
-          throw new Error(`${fileName}: color-rules avoid "${combo}" must be two of light / mid / dark joined by "+"`);
+          report(`${fileName}: color-rules avoid "${combo}" must be two of light / mid / dark joined by "+"`);
         }
         rules.avoid.push([parts[0], parts[1]]);
       }
@@ -2116,43 +2267,43 @@ function parseBrandFile(content, fileName) {
     if (colorRulesRaw.tones !== void 0) {
       const t = colorRulesRaw.tones.split(",").map((v) => parseFloat(v.trim()));
       if (t.length !== 2 || t.some(isNaN) || t[0] >= t[1]) {
-        throw new Error(`${fileName}: color-rules tones must be two ascending contrast values, e.g. "1.8, 4.5"`);
+        report(`${fileName}: color-rules tones must be two ascending contrast values, e.g. "1.8, 4.5"`);
       }
       rules.tones = [t[0], t[1]];
     }
     result.colorRules = rules;
   }
-  let tones;
-  if (tonesDeclared) {
+  let tones = void 0;
+  if (tonesDeclared) attempt(() => {
     if (!tonesStepsRaw) throw new Error(`${fileName}: tones needs a "steps:" line`);
     const stepsLine = tonesStepsRaw.line;
     const steps = tonesStepsRaw.value.split(",").map((s) => s.trim()).map((s) => /^\d+$/.test(s) ? Number(s) : NaN);
-    if (steps.length === 0 || steps.some(isNaN) || steps.some((s, i) => i > 0 && s <= steps[i - 1])) {
+    if (steps.length === 0 || steps.some(isNaN) || steps.some((s, i2) => i2 > 0 && s <= steps[i2 - 1])) {
       throw new Error(`${fileName}:${stepsLine}: tones steps must be ascending whole numbers, e.g. "10, 20, 30", got "${tonesStepsRaw.value}"`);
     }
     tones = { steps, colors: {} };
-    for (const t of tonesRaw) {
+    for (const t of tonesRaw) attempt(() => {
       if (t.values.length !== steps.length) {
         throw new Error(`${fileName}:${t.line}: tones "$${t.name}" has ${t.values.length} values, steps declares ${steps.length}`);
       }
       const ladder = {};
-      t.values.forEach((v, i) => {
+      t.values.forEach((v, i2) => {
         const hex = normalizeHex(v);
         if (!hex || !isHex6(hex)) throw new Error(`${fileName}:${t.line}: tones "$${t.name}" value "${v}" is not a 6-digit hex`);
-        ladder[steps[i]] = hex;
+        ladder[steps[i2]] = hex;
       });
       tones.colors[t.name] = ladder;
-    }
-  }
+    });
+  });
   let colorFamilies;
   if (familiesDeclared) {
     const order = familiesProps.order ?? "cycle";
-    if (!FAMILY_ORDERS.has(order)) throw new Error(`${fileName}: color-families order must be "cycle" or "sequence", got "${order}"`);
+    if (!FAMILY_ORDERS.has(order)) report(`${fileName}: color-families order must be "cycle" or "sequence", got "${order}"`);
     const borrow = familiesProps.borrow ?? "both";
-    if (!FAMILY_BORROWS.has(borrow)) throw new Error(`${fileName}: color-families borrow must be previous / next / both / none, got "${borrow}"`);
+    if (!FAMILY_BORROWS.has(borrow)) report(`${fileName}: color-families borrow must be previous / next / both / none, got "${borrow}"`);
     const distance = familiesProps.distance !== void 0 ? Number(familiesProps.distance) : 1;
-    if (!Number.isInteger(distance) || distance < 1) throw new Error(`${fileName}: color-families distance must be a whole number \u2265 1, got "${familiesProps.distance}"`);
-    if (familiesRaw.length === 0) throw new Error(`${fileName}: color-families declares no family`);
+    if (!Number.isInteger(distance) || distance < 1) report(`${fileName}: color-families distance must be a whole number \u2265 1, got "${familiesProps.distance}"`);
+    if (familiesRaw.length === 0) report(`${fileName}: color-families declares no family`);
     const colorRefs = (key) => (familiesProps[key] ?? "").split(",").map((r) => r.trim()).filter(Boolean).map((ref) => {
       if (!ref.startsWith("$")) throw new Error(`${fileName}: color-families ${key} entries must be $refs to brand-colors, got "${ref}"`);
       const found = lookupColorRef(ref.slice(1), brandColors, tones?.colors);
@@ -2160,10 +2311,16 @@ function parseBrandFile(content, fileName) {
       if (!hex || !isHex6(hex)) throw new Error(`${fileName}: color-families ${key} "${ref}" is not a known 6-digit brand color`);
       return { name: ref.slice(1), hex };
     });
-    const shared = colorRefs("shared");
-    const photoFallback = colorRefs("photo-fallback");
+    let shared = [];
+    let photoFallback = [];
+    attempt(() => {
+      shared = colorRefs("shared");
+    });
+    attempt(() => {
+      photoFallback = colorRefs("photo-fallback");
+    });
     const families = [];
-    for (const raw of familiesRaw) {
+    for (const raw of familiesRaw) attempt(() => {
       const counts = {};
       for (const c of raw.colors) counts[c.role] = (counts[c.role] ?? 0) + 1;
       if (counts.core !== 1) throw new Error(`${fileName}:${raw.line}: family "${raw.name}" needs exactly one core color`);
@@ -2199,11 +2356,11 @@ function parseBrandFile(content, fileName) {
         brandColors[c.key] = c.hex;
       }
       families.push({ name: raw.name, ...raw.season ? { season: raw.season } : {}, colors, pairs: [] });
-    }
+    }, raw.line);
     const seasonal = familiesRaw.filter((f) => f.season !== void 0);
     for (const f of seasonal) {
       const twin = seasonal.find((o) => o !== f && o.season === f.season);
-      if (twin) throw new Error(`${fileName}:${f.line}: families "${twin.name}" and "${f.name}" both name season "${f.season}"`);
+      if (twin) report(`${fileName}:${f.line}: families "${twin.name}" and "${f.name}" both name season "${f.season}"`);
     }
     colorFamilies = { order, borrow, distance, shared, ...photoFallback.length > 0 ? { photoFallback } : {}, families };
     if (borrow !== "none" && reachCoversAll(cycleMembers(families).length, { order, borrow, distance })) {
@@ -2212,16 +2369,18 @@ function parseBrandFile(content, fileName) {
     result.colorFamilies = colorFamilies;
   }
   if (tones) {
-    for (const t of tonesRaw) {
+    for (const t of tonesRaw) attempt(() => {
+      if (!tones.colors[t.name]) return;
       const own = brandColors[t.name] ? normalizeHex(brandColors[t.name]) : null;
       if (!own) throw new Error(`${fileName}:${t.line}: tones "$${t.name}" is not a brand color or family color`);
       if (!Object.values(tones.colors[t.name]).includes(own)) {
         throw new Error(`${fileName}:${t.line}: tones "$${t.name}" must contain its own hex ${own} on one of its steps`);
       }
-    }
+    });
     result.tones = tones;
   }
-  if (levelsDeclared) {
+  if (problemCount() > colorsFrom) muteUnknownColors();
+  if (levelsDeclared) attempt(() => {
     if (!colorFamilies) throw new Error(`${fileName}: levels needs a color-families block`);
     if (levelsRaw.length === 0) throw new Error(`${fileName}: levels declares no level`);
     const names = levelsRaw.map((l) => l.name);
@@ -2230,8 +2389,8 @@ function parseBrandFile(content, fileName) {
       if (/^(p|a1|a2)$/i.test(l.name)) throw new Error(`${fileName}:${l.line}: level name "${l.name}" is reserved (family shorthand)`);
     }
     const cells = {};
-    colorFamilies.families.forEach((family, index) => {
-      const raw = familiesRaw[index];
+    colorFamilies.families.forEach((family) => attempt(() => {
+      const raw = familiesRaw.find((f) => f.name === family.name);
       for (const o of raw.levels) {
         if (!levelByKey.has(o.name.toLowerCase())) throw new Error(`${fileName}:${o.line}: family "${family.name}" overrides unknown level "${o.name}"`);
       }
@@ -2284,16 +2443,17 @@ function parseBrandFile(content, fileName) {
         return hex;
       };
       cells[family.name] = {};
-      for (const level of levelsRaw) {
+      for (const level of levelsRaw) attempt(() => {
         const cell = {};
         for (const slot of LEVEL_SLOTS) cell[slot] = resolve(level, slot, []);
         cells[family.name][level.name] = cell;
         if (colorRulesDeclared) colorWarnings.push(...levelRuleViolations(family.name, level.name, cell, rules));
-      }
-    });
+      });
+    }, familiesRaw.find((f) => f.name === family.name).line));
     result.levels = { names, cells };
-  } else if (familiesRaw.some((f) => f.signal || f.levels.length > 0)) {
-    throw new Error(`${fileName}: family signal: / level overrides need a levels block`);
+  });
+  else if (familiesRaw.some((f) => f.signal || f.levels.length > 0)) {
+    report(`${fileName}: family signal: / level overrides need a levels block`);
   }
   if (Object.keys(brandColors).length > 0) {
     result.brandColors = brandColors;
@@ -2305,7 +2465,8 @@ function parseBrandFile(content, fileName) {
       if (!STATE_KEYS.has(key)) continue;
       const hex = normalizeHex(value);
       if (!hex) {
-        throw new Error(`${fileName}: state-colors "${key}" value "${value}" is not a valid hex`);
+        report(`${fileName}: state-colors "${key}" value "${value}" is not a valid hex`);
+        continue;
       }
       state[key] = hex;
     }
@@ -2330,7 +2491,7 @@ function parseBrandFile(content, fileName) {
     }
     if (Object.keys(overrides).length > 0) result.colorAdherenceOverrides = overrides;
   }
-  if (result.colorMode === "guided" && !(colorFamilies && colorFamilies.families.length >= 2)) {
+  if (result.colorMode === "guided" && !(colorFamilies && colorFamilies.families.length >= 2)) attempt(() => {
     if (colorGroups.length === 0) {
       throw new Error(
         `${fileName}: color-mode: guided requires grouped brand-colors syntax or a color-families block with at least two families \u2014 flat syntax alone is not sufficient.`
@@ -2354,11 +2515,11 @@ function parseBrandFile(content, fileName) {
     if (primary.entries.length === 0) {
       throw new Error(`${fileName}: color-mode: guided requires primary group to have at least one color`);
     }
-  }
+  });
   const themePairs = {};
   const neutral = colorGroups.find((g) => g.key === "neutral");
   const neutralText = ["dark", "light"].map((role) => neutral?.entries.find((e) => e.role === role)?.hex).filter((h) => !!h);
-  for (const [name, theme] of Object.entries(themes)) {
+  for (const [name, theme] of Object.entries(themes)) attempt(() => {
     if (theme["gradient"] !== void 0) {
       const id = theme["gradient"].split("/").pop()?.replace(/\.[a-z]+$/i, "").toLowerCase() || name.toLowerCase();
       throw new Error(`${fileName}: theme "${name}": gradient: is replaced by a background block (v0.61). Write:
@@ -2377,9 +2538,11 @@ background ${id}
       }
     }
     for (const [slot, value] of Object.entries(theme)) {
-      theme[slot] = resolveThemeSlotValue(value, brandColors, fileName, slot, tones?.colors);
+      attempt(() => {
+        theme[slot] = resolveThemeSlotValue(value, brandColors, fileName, slot, tones?.colors);
+      }, slotLines.get(`${name} ${slot}`));
     }
-    if (Object.keys(pairRaw).length === 0) continue;
+    if (Object.keys(pairRaw).length === 0) return;
     if (!pairRaw.ground || !pairRaw.figure) {
       throw new Error(`${fileName}: theme "${name}" needs both "ground:" and "figure:" (pair theme), or neither`);
     }
@@ -2402,7 +2565,7 @@ background ${id}
     }
     themes[name] = { ...derivePairSlots(ground, figure, text), ...theme };
     themePairs[name] = { ground, figure, text };
-  }
+  }, themeLines.get(name));
   if (colorFamilies) {
     const config = { order: colorFamilies.order, borrow: colorFamilies.borrow, distance: colorFamilies.distance };
     const toneAnchors = toneAnchorsFrom(tones?.colors, (name) => {
@@ -2410,8 +2573,8 @@ background ${id}
       return raw ? normalizeHex(raw) ?? void 0 : void 0;
     });
     colorFamilies.families.forEach((family, index) => {
-      const raw = familiesRaw[index];
-      raw.pairs.forEach((p, n) => {
+      const raw = familiesRaw.find((f) => f.name === family.name);
+      raw.pairs.forEach((p, n) => attempt(() => {
         const resolve = (value) => {
           const found = value.startsWith("$") ? lookupColorRef(value.slice(1), brandColors, tones?.colors) : value;
           const hex = found ? normalizeHex(found) : null;
@@ -2432,8 +2595,8 @@ background ${id}
           family.pairs.push(check);
           colorWarnings.push(`${themeName} (${check.ground} / ${check.figure}) rejected: ${check.reasons.join("; ")}`);
         }
-      });
-      if (raw.strong) {
+      }, p.line));
+      if (raw.strong) attempt(() => {
         const { value, line } = raw.strong;
         const parts = value.split("/").map((p) => p.trim());
         if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error(`${fileName}:${line}: family "${family.name}" strong must be "ground / figure", got "${value}"`);
@@ -2456,7 +2619,7 @@ background ${id}
           pair.textPasses = ratio >= rules.text;
           if (!pair.textPasses) colorWarnings.push(`${pair.theme}: strong pair text ${figure} on ${ground} is ${ratio.toFixed(2)}:1, below ${rules.text}:1`);
         } else colorWarnings.push(`${family.name}: strong: ${value} is not one of the family's valid pairs \u2014 ignored`);
-      }
+      }, raw.strong.line);
     });
   }
   for (const theme of Object.values(themes)) {
@@ -2464,7 +2627,8 @@ background ${id}
     if (theme["counter-bg"] === void 0 && theme["label-bg"] !== void 0) theme["counter-bg"] = theme["label-bg"];
     if (theme["counter-fg"] === void 0 && theme["label-fg"] !== void 0) theme["counter-fg"] = theme["label-fg"];
   }
-  const backgrounds = backgroundsRaw.map(({ id, line, props, points, mesh }) => {
+  const backgrounds = backgroundsRaw.flatMap((entry) => each(entry.line, () => {
+    const { id, line, props, points, mesh } = entry;
     const kind = props["kind"]?.value;
     if (kind !== "gradient" && kind !== "pattern") throw new Error(`${fileName}:${line}: background "${id}" needs "kind: gradient" or "kind: pattern"${kind ? `, got "${kind}"` : ""}`);
     const known = new Set(kind === "gradient" ? points || mesh ? ["label", "kind", "themes", "size", "motion"] : ["label", "kind", "themes", "src", "motion"] : ["label", "kind", "themes", "generator", "tone"]);
@@ -2492,7 +2656,7 @@ background ${id}
         return row.map((c) => c.toUpperCase());
       });
       if (def.mesh.length < 2 || def.mesh[0].length < 2) throw new Error(`${fileName}:${mesh[0]?.line ?? line}: background "${id}" mesh needs at least two rows of at least two colours`);
-      const bad = mesh.find((_, i) => def.mesh[i].length !== def.mesh[0].length);
+      const bad = mesh.find((_, i2) => def.mesh[i2].length !== def.mesh[0].length);
       if (bad) throw new Error(`${fileName}:${bad.line}: background "${id}" mesh rows must have the same number of colours (${def.mesh[0].length})`);
     }
     if (kind === "gradient" && points) {
@@ -2534,8 +2698,9 @@ background ${id}
       def.tone = tone;
     }
     return def;
-  });
-  const finishes = finishesRaw.map(({ id, line, props }) => {
+  }));
+  const finishes = finishesRaw.flatMap((entry) => each(entry.line, () => {
+    const { id, line, props } = entry;
     const kind = props["kind"]?.value;
     if (kind !== "grain" && kind !== "image") throw new Error(`${fileName}:${line}: finish "${id}" needs "kind: grain" or "kind: image"${kind ? `, got "${kind}"` : ""}`);
     const common = ["label", "kind", "themes", "blend", "opacity"];
@@ -2590,13 +2755,13 @@ background ${id}
       }
     }
     return def;
-  });
-  for (let i = 0; i < finishes.length; i++) {
-    for (let j = 0; j < i; j++) {
-      const a = finishes[j], b = finishes[i];
+  }));
+  for (let i2 = 0; i2 < finishes.length; i2++) {
+    for (let j = 0; j < i2; j++) {
+      const a = finishes[j], b = finishes[i2];
       const shared = !a.themes || !b.themes ? a.themes ?? b.themes ?? Object.keys(themes) : a.themes.filter((t) => b.themes.includes(t));
-      if (!a.themes && !b.themes) throw new Error(`${fileName}:${finishesRaw[i].line}: finishes "${a.id}" and "${b.id}" both lie on every page; a page has one finish, so give them themes:`);
-      if (shared.length > 0) throw new Error(`${fileName}:${finishesRaw[i].line}: finishes "${a.id}" and "${b.id}" both lie on theme "${shared[0]}"; a page has one finish`);
+      if (!a.themes && !b.themes) report(`${fileName}:${finishesRaw.find((f) => f.id === b.id).line}: finishes "${a.id}" and "${b.id}" both lie on every page; a page has one finish, so give them themes:`);
+      if (shared.length > 0) report(`${fileName}:${finishesRaw.find((f) => f.id === b.id).line}: finishes "${a.id}" and "${b.id}" both lie on theme "${shared[0]}"; a page has one finish`);
     }
   }
   if (colorRulesDeclared) {
@@ -2614,7 +2779,7 @@ background ${id}
     }
   }
   const combined = /* @__PURE__ */ new Set();
-  const combine = combineRaw.map(({ value, line }) => {
+  const combine = combineRaw.flatMap(({ value, line }) => each(line, () => {
     const names = value.split(",").map((t) => t.trim()).filter(Boolean);
     if (names.length < 2) throw new Error(`${fileName}:${line}: combine: needs two or more themes, got "${value}"`);
     for (const t of names) {
@@ -2624,10 +2789,10 @@ background ${id}
       combined.add(t);
     }
     return names;
-  });
+  }));
   if (combine.length > 0) result.combine = combine;
   if (result.colorMode === "brand" && Object.keys(themes).length === 0 && !result.levels) {
-    throw new Error(`${fileName}: color-mode: brand requires at least one theme (a theme block or a valid color-families pair)`);
+    report(`${fileName}: color-mode: brand requires at least one theme (a theme block or a valid color-families pair)`);
   }
   if (Object.keys(themes).length > 0) {
     result.themes = themes;
@@ -2759,24 +2924,27 @@ background ${id}
   for (const [kind, arr] of [["logo", logosRaw], ["video", videosRaw], ["illustration", illustrationsRaw]]) {
     for (const key of photoOnly) {
       const a = arr.find((r) => r.props[key]);
-      if (a && key === "group") throw new Error(`${fileName}: ${kind} "${a.id}": group: names a .group and is for photos only; a library section is the subfolder since v0.46`);
-      if (a) throw new Error(`${fileName}: ${kind} "${a.id}": ${key}: is for photos only`);
+      if (a && key === "group") {
+        report(`${fileName}: ${kind} "${a.id}": group: names a .group and is for photos only; a library section is the subfolder since v0.46`, assetLines.get(`${kind} ${a.id}`));
+        continue;
+      }
+      if (a) report(`${fileName}: ${kind} "${a.id}": ${key}: is for photos only`, assetLines.get(`${kind} ${a.id}`));
     }
   }
   for (const [kind, arr, since, ext] of [["photo", photosRaw, "v0.46", "jpg"], ["video", videosRaw, "v0.52", "mp4"]]) {
     for (const p of arr) {
-      if (p.props["src"] !== void 0) throw new Error(`${fileName}: ${kind} "${p.id}": src: is gone since ${since}; the file name is the id, put the file at media/${kind}s/${p.id}.${ext} or in a folder below media/${kind}s/`);
-      if (!/^[a-z][a-z0-9-]*$/.test(p.id)) throw new Error(`${fileName}: ${kind} "${p.id}": the id is the file name and must be lowercase kebab-case`);
+      if (p.props["src"] !== void 0) report(`${fileName}: ${kind} "${p.id}": src: is gone since ${since}; the file name is the id, put the file at media/${kind}s/${p.id}.${ext} or in a folder below media/${kind}s/`, assetLines.get(`${kind} ${p.id}`));
+      if (!/^[a-z][a-z0-9-]*$/.test(p.id)) report(`${fileName}: ${kind} "${p.id}": the id is the file name and must be lowercase kebab-case`, assetLines.get(`${kind} ${p.id}`));
     }
   }
   for (const [kind, arr] of [["logo", logosRaw], ["photo", photosRaw], ["video", videosRaw], ["illustration", illustrationsRaw]]) {
     for (const a of arr) {
-      if (a.props["section"] !== void 0) throw new Error(`${fileName}: ${kind} "${a.id}": section: is gone since v0.46; the section is the subfolder, put the file in ${kind === "illustration" ? "its folder" : kind === "logo" ? "logos" : `media/${kind}s`}/<section>/`);
+      if (a.props["section"] !== void 0) report(`${fileName}: ${kind} "${a.id}": section: is gone since v0.46; the section is the subfolder, put the file in ${kind === "illustration" ? "its folder" : kind === "logo" ? "logos" : `media/${kind}s`}/<section>/`, assetLines.get(`${kind} ${a.id}`));
       const src = a.props["src"] ?? "";
-      if (src.split("/").length > 3) throw new Error(`${fileName}: ${kind} "${a.id}": src: "${src}" is nested too deep; one subfolder (the section) is the limit`);
+      if (src.split("/").length > 3) report(`${fileName}: ${kind} "${a.id}": src: "${src}" is nested too deep; one subfolder (the section) is the limit`, assetLines.get(`${kind} ${a.id}`));
     }
   }
-  for (const p of photosRaw) {
+  for (const p of photosRaw) attempt(() => {
     for (const key of ["when", "person", "group", "work"]) {
       const value = p.props[key];
       if (value && !/^[a-z][a-z0-9-]*$/.test(value)) throw new Error(`${fileName}: photo "${p.id}": ${key}: must be an id (lowercase kebab-case), got "${value}"${key === "group" ? " (a library section is the subfolder since v0.46)" : ""}`);
@@ -2792,7 +2960,7 @@ background ${id}
     for (const v of [...focus && focus !== "none" ? focus.split(/\s+/) : [], ...horizon && horizon !== "none" ? [horizon] : []]) {
       if (parsePercent(v) > 100) throw new Error(`${fileName}: photo "${p.id}": ${v} is above 100%`);
     }
-  }
+  }, assetLines.get(`photo ${p.id}`));
   if (logosRaw.length > 0 || photosRaw.length > 0 || videosRaw.length > 0 || illustrationsRaw.length > 0) {
     result.assets = {};
     if (logosRaw.length > 0) result.assets.logos = logosRaw.map(toAssetDef);
@@ -2821,15 +2989,15 @@ background ${id}
     result.cta = parseBadgeStyle(ctaRaw, { padding: [1.42, 4.44, 1.42, 4.44], radius: 999 });
   }
   if (iconsDeclared) {
-    if (icons.length === 0) throw new Error(`${fileName}: icons block is empty`);
+    if (icons.length === 0 && !failedUnder(lines, /^icons\b/)) report(`${fileName}: icons block is empty`);
     const fontNames = Object.keys(result.fonts ?? {});
     for (const icon of icons) {
       if (icon.source.kind !== "font") continue;
       if (!icon.source.font) {
-        if (fontNames.length === 0) throw new Error(`${fileName}: icon "${icon.id}" uses a font glyph, but no font block is declared`);
+        if (fontNames.length === 0) report(`${fileName}: icon "${icon.id}" uses a font glyph, but no font block is declared`);
         icon.source.font = fontNames[0];
       } else if (!fontNames.includes(icon.source.font)) {
-        throw new Error(`${fileName}: icon "${icon.id}" references unknown font "$${icon.source.font}"`);
+        report(`${fileName}: icon "${icon.id}" references unknown font "$${icon.source.font}"`);
       }
     }
     result.icons = icons;
@@ -2837,7 +3005,7 @@ background ${id}
   if (counterDeclared) {
     const known = /* @__PURE__ */ new Set(["format", "typography", "shape", "size", "padding"]);
     for (const [key, { line }] of Object.entries(counterRaw)) {
-      if (!known.has(key)) throw new Error(`${fileName}:${line}: unknown counter property "${key}"`);
+      if (!known.has(key)) report(`${fileName}:${line}: unknown counter property "${key}"`);
     }
     const formats = ["1", "01", "1.", "(1)", "i"];
     const shapes = ["none", "circle", "square", "pill"];
@@ -2845,16 +3013,19 @@ background ${id}
       const entry = counterRaw[key];
       if (!entry) return fallback;
       const m = entry.value.match(/^(\d+(?:\.\d+)?)(?:em)?$/);
-      if (!m) throw new Error(`${fileName}:${entry.line}: counter ${key} must be a number in em (e.g. "1.2em"), got "${entry.value}"`);
+      if (!m) {
+        report(`${fileName}:${entry.line}: counter ${key} must be a number in em (e.g. "1.2em"), got "${entry.value}"`);
+        return fallback;
+      }
       return parseFloat(m[1]);
     };
     const format = counterRaw["format"]?.value ?? "1";
     if (!formats.includes(format)) {
-      throw new Error(`${fileName}:${counterRaw["format"].line}: counter format must be one of ${formats.join(" | ")}, got "${format}"`);
+      report(`${fileName}:${counterRaw["format"].line}: counter format must be one of ${formats.join(" | ")}, got "${format}"`);
     }
     const shape = counterRaw["shape"]?.value ?? "circle";
     if (!shapes.includes(shape)) {
-      throw new Error(`${fileName}:${counterRaw["shape"].line}: counter shape must be one of ${shapes.join(" | ")}, got "${shape}"`);
+      report(`${fileName}:${counterRaw["shape"].line}: counter shape must be one of ${shapes.join(" | ")}, got "${shape}"`);
     }
     const counter = {
       format,
@@ -2864,7 +3035,7 @@ background ${id}
     };
     const typo = counterRaw["typography"];
     if (typo) {
-      if (!result.typographies?.[typo.value]) throw new Error(`${fileName}:${typo.line}: counter typography "${typo.value}" is not a declared typography`);
+      if (!result.typographies?.[typo.value]) report(`${fileName}:${typo.line}: counter typography "${typo.value}" is not a declared typography`);
       counter.typography = typo.value;
     }
     result.counter = counter;
@@ -2872,11 +3043,11 @@ background ${id}
   if (cameraDeclared) {
     const known = /* @__PURE__ */ new Set(["facing", "grid"]);
     for (const [key, { line }] of Object.entries(cameraRaw)) {
-      if (!known.has(key)) throw new Error(`${fileName}:${line}: unknown camera property "${key}"`);
+      if (!known.has(key)) report(`${fileName}:${line}: unknown camera property "${key}"`);
     }
     const facing = cameraRaw["facing"]?.value ?? "rear";
     if (facing !== "front" && facing !== "rear") {
-      throw new Error(`${fileName}:${cameraRaw["facing"].line}: camera facing must be front | rear, got "${facing}"`);
+      report(`${fileName}:${cameraRaw["facing"].line}: camera facing must be front | rear, got "${facing}"`);
     }
     const camera = { facing };
     const g = cameraRaw["grid"];
@@ -2884,7 +3055,7 @@ background ${id}
       const nums = g.value.split(/\s+/).map(Number);
       const [rows, cols = rows] = nums;
       if (nums.length > 2 || ![rows, cols].every((n) => Number.isInteger(n) && n >= 2 && n <= 12)) {
-        throw new Error(`${fileName}:${g.line}: camera grid must be "N" or "ROWS COLS" (2\u201312), got "${g.value}"`);
+        report(`${fileName}:${g.line}: camera grid must be "N" or "ROWS COLS" (2\u201312), got "${g.value}"`);
       }
       camera.grid = { rows, cols };
     }
@@ -2893,32 +3064,33 @@ background ${id}
   if (locationDeclared) {
     const known = /* @__PURE__ */ new Set(["name", "latitude", "longitude"]);
     for (const [key, { line }] of Object.entries(locationRaw)) {
-      if (!known.has(key)) throw new Error(`${fileName}:${line}: unknown location property "${key}"`);
+      if (!known.has(key)) report(`${fileName}:${line}: unknown location property "${key}"`);
     }
     for (const key of known) {
-      if (!locationRaw[key]?.value) throw new Error(`${fileName}: location needs ${key}:`);
+      if (!locationRaw[key]?.value && !failedKey(key)) report(`${fileName}: location needs ${key}:`);
     }
     const degrees = (key, limit) => {
+      if (!locationRaw[key]?.value) return 0;
       const { value, line } = locationRaw[key];
       const n = Number(value);
       if (!/^-?\d+(\.\d+)?$/.test(value) || Math.abs(n) > limit) {
-        throw new Error(`${fileName}:${line}: location ${key} must be decimal degrees (\u2212${limit} to ${limit}), got "${value}"`);
+        report(`${fileName}:${line}: location ${key} must be decimal degrees (\u2212${limit} to ${limit}), got "${value}"`);
       }
       return n;
     };
-    result.location = { name: locationRaw["name"].value, latitude: degrees("latitude", 90), longitude: degrees("longitude", 180) };
+    result.location = { name: locationRaw["name"]?.value, latitude: degrees("latitude", 90), longitude: degrees("longitude", 180) };
   }
   if (photoLookDeclared) {
     const keys = ["saturation", "contrast", "warmth", "fade", "mono", "duotone"];
     for (const [key, { line }] of Object.entries(photoLookRaw)) {
-      if (key !== "fixed" && key !== "scrim" && key !== "scrim-padding" && key !== "scrim-gap" && key !== "scrim-ground" && key !== "scrim-opacity" && !keys.includes(key)) throw new Error(`${fileName}:${line}: unknown photo-look property "${key}"`);
+      if (key !== "fixed" && key !== "scrim" && key !== "scrim-padding" && key !== "scrim-gap" && key !== "scrim-ground" && key !== "scrim-opacity" && !keys.includes(key)) report(`${fileName}:${line}: unknown photo-look property "${key}"`);
     }
     const int = (key, min, max) => {
       const p = photoLookRaw[key];
       if (!p) return 0;
       const n = Number(p.value);
       if (!/^[+-]?\d+$/.test(p.value) || n < min || n > max) {
-        throw new Error(`${fileName}:${p.line}: photo-look ${key} must be an integer from ${min} to ${max}, got "${p.value}"`);
+        report(`${fileName}:${p.line}: photo-look ${key} must be an integer from ${min} to ${max}, got "${p.value}"`);
       }
       return n;
     };
@@ -2932,30 +3104,31 @@ background ${id}
     };
     const mono = photoLookRaw["mono"];
     if (mono) {
-      if (mono.value !== "") throw new Error(`${fileName}:${mono.line}: photo-look mono is a flag and takes no value`);
+      if (mono.value !== "") report(`${fileName}:${mono.line}: photo-look mono is a flag and takes no value`);
       look.mono = true;
     }
     const duo = photoLookRaw["duotone"];
     if (duo) {
-      if (mono) throw new Error(`${fileName}:${duo.line}: photo-look cannot be both mono and duotone`);
+      if (mono) report(`${fileName}:${duo.line}: photo-look cannot be both mono and duotone`);
       const refs = duo.value.split(/\s+/);
-      if (refs.length !== 2) throw new Error(`${fileName}:${duo.line}: photo-look duotone must be "SHADOW HIGHLIGHT", got "${duo.value}"`);
+      if (refs.length !== 2) report(`${fileName}:${duo.line}: photo-look duotone must be "SHADOW HIGHLIGHT", got "${duo.value}"`);
       const [shadow, highlight] = refs.map((ref) => {
         const found = ref.startsWith("$") ? lookupColorRef(ref.slice(1), brandColors, tones?.colors) : ref;
         if (!found) {
-          throw new Error(`${fileName}:${duo.line}: photo-look duotone references unknown brand color "${ref}"`);
+          report(`${fileName}:${duo.line}: photo-look duotone references unknown brand color "${ref}"`);
+          return ref;
         }
         const hex = normalizeHex(found);
-        if (!hex) throw new Error(`${fileName}:${duo.line}: photo-look duotone colors must be $ref or #HEX, got "${ref}"`);
-        return hex;
+        if (!hex) report(`${fileName}:${duo.line}: photo-look duotone colors must be $ref or #HEX, got "${ref}"`);
+        return hex ?? ref;
       });
       look.duotone = { shadow, highlight };
     }
     const fixed = photoLookRaw["fixed"];
     if (fixed) {
       for (const key of fixed.value.split(/\s+/)) {
-        if (!keys.includes(key)) throw new Error(`${fileName}:${fixed.line}: photo-look fixed lists unknown key "${key}"`);
-        if (!photoLookRaw[key]) throw new Error(`${fileName}:${fixed.line}: photo-look fixed lists "${key}", which is not set`);
+        if (!keys.includes(key)) report(`${fileName}:${fixed.line}: photo-look fixed lists unknown key "${key}"`);
+        if (!photoLookRaw[key]) report(`${fileName}:${fixed.line}: photo-look fixed lists "${key}", which is not set`);
         look.fixed.push(key);
       }
     }
@@ -2963,36 +3136,36 @@ background ${id}
     if (scrim) {
       const m = /^(\d+)%$/.exec(scrim.value);
       if (!m || Number(m[1]) < 1 || Number(m[1]) > 100) {
-        throw new Error(`${fileName}:${scrim.line}: photo-look scrim must be a percentage from 1% to 100%, got "${scrim.value}"`);
+        report(`${fileName}:${scrim.line}: photo-look scrim must be a percentage from 1% to 100%, got "${scrim.value}"`);
       }
-      look.scrim = Number(m[1]);
+      look.scrim = Number(m?.[1]);
     }
     const scrimPadding = photoLookRaw["scrim-padding"];
     if (scrimPadding) {
       const parts = scrimPadding.value.split(/\s+/);
       if (parts.length > 4 || !parts.every((p) => /^\d+(\.\d+)?$/.test(p))) {
-        throw new Error(`${fileName}:${scrimPadding.line}: photo-look scrim-padding must be 1 to 4 numbers (top right bottom left, in cqmin), got "${scrimPadding.value}"`);
+        report(`${fileName}:${scrimPadding.line}: photo-look scrim-padding must be 1 to 4 numbers (top right bottom left, in cqmin), got "${scrimPadding.value}"`);
       }
       const n = parts.map(Number);
       look.scrimPadding = [n[0], n[1] ?? n[0], n[2] ?? n[0], n[3] ?? n[1] ?? n[0]];
     }
     const scrimGap = photoLookRaw["scrim-gap"];
     if (scrimGap) {
-      if (!/^\d+(\.\d+)?$/.test(scrimGap.value)) throw new Error(`${fileName}:${scrimGap.line}: photo-look scrim-gap must be a number (cqmin), got "${scrimGap.value}"`);
+      if (!/^\d+(\.\d+)?$/.test(scrimGap.value)) report(`${fileName}:${scrimGap.line}: photo-look scrim-gap must be a number (cqmin), got "${scrimGap.value}"`);
       look.scrimGap = Number(scrimGap.value);
     }
     const scrimGround = photoLookRaw["scrim-ground"];
     if (scrimGround) {
-      if (scrimGround.value !== "background" && scrimGround.value !== "figure") throw new Error(`${fileName}:${scrimGround.line}: photo-look scrim-ground must be background or figure, got "${scrimGround.value}"`);
+      if (scrimGround.value !== "background" && scrimGround.value !== "figure") report(`${fileName}:${scrimGround.line}: photo-look scrim-ground must be background or figure, got "${scrimGround.value}"`);
       look.scrimGround = scrimGround.value;
     }
     const scrimOpacity = photoLookRaw["scrim-opacity"];
     if (scrimOpacity) {
       const m = /^(\d+)%$/.exec(scrimOpacity.value);
       if (!m || Number(m[1]) < 1 || Number(m[1]) > 100) {
-        throw new Error(`${fileName}:${scrimOpacity.line}: photo-look scrim-opacity must be a percentage from 1% to 100%, got "${scrimOpacity.value}"`);
+        report(`${fileName}:${scrimOpacity.line}: photo-look scrim-opacity must be a percentage from 1% to 100%, got "${scrimOpacity.value}"`);
       }
-      look.scrimOpacity = Number(m[1]);
+      look.scrimOpacity = Number(m?.[1]);
     }
     result.photoLook = look;
   }
@@ -3000,15 +3173,15 @@ background ${id}
     const known = /* @__PURE__ */ new Set(["label", "horizon", "description", "caption", "goals"]);
     result.framings = framingsRaw.map(({ id, line, props }) => {
       for (const [key, { line: l }] of Object.entries(props)) {
-        if (!known.has(key)) throw new Error(`${fileName}:${l}: unknown framing property "${key}"`);
+        if (!known.has(key)) report(`${fileName}:${l}: unknown framing property "${key}"`);
       }
       const h = props["horizon"];
-      if (!h) throw new Error(`${fileName}:${line}: framing "${id}" needs "horizon: N%" or "horizon: none"`);
+      if (!h && !failedKey("horizon")) report(`${fileName}:${line}: framing "${id}" needs "horizon: N%" or "horizon: none"`);
       let horizon = null;
-      if (h.value !== "none") {
+      if (h && h.value !== "none") {
         const m = h.value.match(/^(\d+(?:\.\d+)?)%$/);
         const n = m ? parseFloat(m[1]) : NaN;
-        if (!(n > 0 && n < 100)) throw new Error(`${fileName}:${h.line}: framing horizon must be a percentage between 0% and 100% or "none", got "${h.value}"`);
+        if (!(n > 0 && n < 100)) report(`${fileName}:${h.line}: framing horizon must be a percentage between 0% and 100% or "none", got "${h.value}"`);
         horizon = n;
       }
       const def = { id, label: props["label"]?.value || id, horizon };
@@ -3020,8 +3193,8 @@ background ${id}
   }
   const required = ["id", "name", "language", "locale"];
   for (const field of required) {
-    if (!result[field]) {
-      throw new Error(`${fileName}: missing required field "${field}"`);
+    if (!result[field] && !failedKey(field)) {
+      report(`${fileName}: missing required field "${field}"`);
     }
   }
   if (warnings.length > 0) result.warnings = warnings;
@@ -3177,108 +3350,113 @@ function parseFormatFile(content, fileName) {
   let comfortRaw;
   let comfortIsMm = false;
   let purposes;
-  for (let i = 0; i < lines.length; i++) {
-    const lineNum = i + 1;
-    const line = lines[i].trim().replace(/\s+#.*$/, "");
-    if (!line || line.startsWith("#")) continue;
-    const colonIdx = line.indexOf(":");
-    if (colonIdx === -1) throw new Error(`${fileName}:${lineNum}: expected "key: value", got "${line}"`);
-    const key = line.slice(0, colonIdx).trim();
-    const value = line.slice(colonIdx + 1).trim();
-    switch (key) {
-      case "id":
-        id = value;
-        break;
-      case "name":
-        name = value;
-        break;
-      case "label":
-        label = value;
-        break;
-      case "sublabel":
-        sublabel = value;
-        break;
-      case "category":
-        if (value !== "instagram" && value !== "facebook" && value !== "linkedin" && value !== "print" && value !== "signage")
-          throw new Error(`${fileName}:${lineNum}: category must be instagram, facebook, linkedin, print, or signage, got "${value}"`);
-        category = value;
-        break;
-      case "post":
-        if (value !== "feed" && value !== "story" && value !== "reel")
-          throw new Error(`${fileName}:${lineNum}: post must be feed, story or reel, got "${value}"`);
-        post = value;
-        break;
-      case "size": {
-        const parts = value.split(/\s+/);
-        if (parts.length !== 2) throw new Error(`${fileName}:${lineNum}: size requires 2 values, got "${value}"`);
-        const isMm = parts[0].endsWith("mm");
-        if (isMm) {
-          widthMm = parseFloat(parts[0]);
-          heightMm = parseFloat(parts[1]);
-          if (isNaN(widthMm) || isNaN(heightMm) || widthMm <= 0 || heightMm <= 0)
-            throw new Error(`${fileName}:${lineNum}: invalid mm dimensions "${value}"`);
-        } else {
-          widthPx = parsePositiveInt(parts[0], fileName, lineNum, "width");
-          heightPx = parsePositiveInt(parts[1], fileName, lineNum, "height");
-          if (widthPx <= 0 || heightPx <= 0)
-            throw new Error(`${fileName}:${lineNum}: size values must be positive`);
-        }
-        break;
-      }
-      case "dpi":
-        dpi = parseInt(value, 10);
-        if (isNaN(dpi) || dpi <= 0) throw new Error(`${fileName}:${lineNum}: dpi must be a positive integer, got "${value}"`);
-        break;
-      case "bleed": {
-        const raw = value.endsWith("mm") ? parseFloat(value) : parseFloat(value);
-        if (isNaN(raw) || raw < 0) throw new Error(`${fileName}:${lineNum}: bleed must be a non-negative number, got "${value}"`);
-        bleedMm = raw;
-        break;
-      }
-      case "grid": {
-        const parts = value.split(/\s+/);
-        if (parts.length !== 2) throw new Error(`${fileName}:${lineNum}: grid requires "rows cols", got "${value}"`);
-        const rows = parseInt(parts[0], 10);
-        const cols = parseInt(parts[1], 10);
-        if (isNaN(rows) || rows < 1 || isNaN(cols) || cols < 1)
-          throw new Error(`${fileName}:${lineNum}: grid rows and cols must be positive integers`);
-        grid = { rows, cols };
-        break;
-      }
-      case "danger": {
-        const parts = value.split(/\s+/);
-        danger = parseInsets(parts, fileName, lineNum, "danger");
-        break;
-      }
-      case "crop": {
-        if (value === "none") {
-          gridCrop = null;
-        } else {
+  let i = 0;
+  readLines(lines, () => i, (n) => {
+    i = n;
+  }, () => {
+    for (; i < lines.length; i++) {
+      const lineNum = i + 1;
+      const line = lines[i].trim().replace(/\s+#.*$/, "");
+      if (!line || line.startsWith("#")) continue;
+      const colonIdx = line.indexOf(":");
+      if (colonIdx === -1) throw new Error(`${fileName}:${lineNum}: expected "key: value", got "${line}"`);
+      const key = line.slice(0, colonIdx).trim();
+      const value = line.slice(colonIdx + 1).trim();
+      switch (key) {
+        case "id":
+          id = value;
+          break;
+        case "name":
+          name = value;
+          break;
+        case "label":
+          label = value;
+          break;
+        case "sublabel":
+          sublabel = value;
+          break;
+        case "category":
+          if (value !== "instagram" && value !== "facebook" && value !== "linkedin" && value !== "print" && value !== "signage")
+            throw new Error(`${fileName}:${lineNum}: category must be instagram, facebook, linkedin, print, or signage, got "${value}"`);
+          category = value;
+          break;
+        case "post":
+          if (value !== "feed" && value !== "story" && value !== "reel")
+            throw new Error(`${fileName}:${lineNum}: post must be feed, story or reel, got "${value}"`);
+          post = value;
+          break;
+        case "size": {
           const parts = value.split(/\s+/);
-          gridCrop = parseInsets(parts, fileName, lineNum, "crop");
+          if (parts.length !== 2) throw new Error(`${fileName}:${lineNum}: size requires 2 values, got "${value}"`);
+          const isMm = parts[0].endsWith("mm");
+          if (isMm) {
+            widthMm = parseFloat(parts[0]);
+            heightMm = parseFloat(parts[1]);
+            if (isNaN(widthMm) || isNaN(heightMm) || widthMm <= 0 || heightMm <= 0)
+              throw new Error(`${fileName}:${lineNum}: invalid mm dimensions "${value}"`);
+          } else {
+            widthPx = parsePositiveInt(parts[0], fileName, lineNum, "width");
+            heightPx = parsePositiveInt(parts[1], fileName, lineNum, "height");
+            if (widthPx <= 0 || heightPx <= 0)
+              throw new Error(`${fileName}:${lineNum}: size values must be positive`);
+          }
+          break;
         }
-        break;
+        case "dpi":
+          dpi = parseInt(value, 10);
+          if (isNaN(dpi) || dpi <= 0) throw new Error(`${fileName}:${lineNum}: dpi must be a positive integer, got "${value}"`);
+          break;
+        case "bleed": {
+          const raw = value.endsWith("mm") ? parseFloat(value) : parseFloat(value);
+          if (isNaN(raw) || raw < 0) throw new Error(`${fileName}:${lineNum}: bleed must be a non-negative number, got "${value}"`);
+          bleedMm = raw;
+          break;
+        }
+        case "grid": {
+          const parts = value.split(/\s+/);
+          if (parts.length !== 2) throw new Error(`${fileName}:${lineNum}: grid requires "rows cols", got "${value}"`);
+          const rows = parseInt(parts[0], 10);
+          const cols = parseInt(parts[1], 10);
+          if (isNaN(rows) || rows < 1 || isNaN(cols) || cols < 1)
+            throw new Error(`${fileName}:${lineNum}: grid rows and cols must be positive integers`);
+          grid = { rows, cols };
+          break;
+        }
+        case "danger": {
+          const parts = value.split(/\s+/);
+          danger = parseInsets(parts, fileName, lineNum, "danger");
+          break;
+        }
+        case "crop": {
+          if (value === "none") {
+            gridCrop = null;
+          } else {
+            const parts = value.split(/\s+/);
+            gridCrop = parseInsets(parts, fileName, lineNum, "crop");
+          }
+          break;
+        }
+        case "comfort": {
+          const isMm = value.endsWith("mm");
+          comfortIsMm = isMm;
+          comfortRaw = isMm ? parseFloat(value) : parseFloat(value);
+          if (isNaN(comfortRaw) || comfortRaw < 0)
+            throw new Error(`${fileName}:${lineNum}: comfort must be a non-negative number, got "${value}"`);
+          break;
+        }
+        case "purposes": {
+          purposes = value.split(/[\s,]+/).filter(Boolean);
+          break;
+        }
+        default:
+          throw new Error(`${fileName}:${lineNum}: unknown key "${key}"`);
       }
-      case "comfort": {
-        const isMm = value.endsWith("mm");
-        comfortIsMm = isMm;
-        comfortRaw = isMm ? parseFloat(value) : parseFloat(value);
-        if (isNaN(comfortRaw) || comfortRaw < 0)
-          throw new Error(`${fileName}:${lineNum}: comfort must be a non-negative number, got "${value}"`);
-        break;
-      }
-      case "purposes": {
-        purposes = value.split(/[\s,]+/).filter(Boolean);
-        break;
-      }
-      default:
-        throw new Error(`${fileName}:${lineNum}: unknown key "${key}"`);
     }
-  }
-  if (!id) throw new Error(`${fileName}: missing required field "id"`);
-  if (!label) throw new Error(`${fileName}: missing required field "label"`);
-  if (!sublabel) throw new Error(`${fileName}: missing required field "sublabel"`);
-  if (!category) throw new Error(`${fileName}: missing required field "category"`);
+  });
+  if (!id && !failedKey("id")) report(`${fileName}: missing required field "id"`);
+  if (!label && !failedKey("label")) report(`${fileName}: missing required field "label"`);
+  if (!sublabel && !failedKey("sublabel")) report(`${fileName}: missing required field "sublabel"`);
+  if (!category && !failedKey("category")) report(`${fileName}: missing required field "category"`);
   const effectiveDpi = dpi ?? 300;
   if (widthMm !== void 0 && heightMm !== void 0) {
     const pxPerMm = effectiveDpi / 25.4;
@@ -3286,8 +3464,8 @@ function parseFormatFile(content, fileName) {
     widthPx = Math.round((widthMm + 2 * bleed) * pxPerMm);
     heightPx = Math.round((heightMm + 2 * bleed) * pxPerMm);
   }
-  if (widthPx === void 0 || heightPx === void 0)
-    throw new Error(`${fileName}: missing required field "size"`);
+  if ((widthPx === void 0 || heightPx === void 0) && !failedKey("size"))
+    report(`${fileName}: missing required field "size"`);
   if (category === "print" || category === "signage") {
     const pxPerMm = effectiveDpi / 25.4;
     danger = scaleInsets(danger, pxPerMm);
@@ -3371,6 +3549,8 @@ function parsePurposeFile(content, fileName) {
   let legacySamplesLine = 0;
   let firstHashText = "";
   let currentSlot = null;
+  let slotLine = 0;
+  const slotLines = /* @__PURE__ */ new Map();
   let inOverrideBlock = false;
   let inListBlock = false;
   let inMultiLineSamples = false;
@@ -3378,6 +3558,15 @@ function parsePurposeFile(content, fileName) {
   function finalizeSlot(lineNum) {
     if (!currentSlot) return;
     const s = currentSlot;
+    if (!failedWithin(slotLine, lineNum - 1)) attempt(() => checkSlot(s, slotLine), slotLine);
+    inOverrideBlock = false;
+    inListBlock = false;
+    inMultiLineSamples = false;
+    inMultiLineValue = false;
+    slots.push(s);
+    currentSlot = null;
+  }
+  function checkSlot(s, lineNum) {
     if (s.value === "") throw new Error(`${fileName}:${lineNum}: slot "${s.id}": empty value`);
     if (!s.id) throw new Error(`${fileName}:${lineNum}: slot missing id`);
     if (!s.label) throw new Error(`${fileName}:${lineNum}: slot "${s.id}" missing label`);
@@ -3391,12 +3580,12 @@ function parsePurposeFile(content, fileName) {
     if (s.listDivider === "hairline" && !(s.listColumns && s.listColumns > 1)) throw new Error(`${fileName}:${lineNum}: slot "${s.id}": divider needs "columns:" 2 or more`);
     if (s.defaultIcon && s.marker !== "icon") throw new Error(`${fileName}:${lineNum}: slot "${s.id}": defaultIcon needs "marker: icon"`);
     if (!s.value && s.samples) {
-      const windows = s.samples.map((sample, i) => {
+      const windows = s.samples.map((sample, i2) => {
         const [first, ...rest] = sample.split("\n");
         if (rest.some((l) => SAMPLE_WINDOW_MARKER.test(l))) throw new Error(`${fileName}:${lineNum}: slot "${s.id}": window marker belongs on the sample's first line ("${rest.find((l) => SAMPLE_WINDOW_MARKER.test(l))}")`);
         const m = first.match(SAMPLE_WINDOW_MARKER);
         if (!m) return void 0;
-        s.samples[i] = [first.slice(0, m.index).trimEnd(), ...rest].join("\n");
+        s.samples[i2] = [first.slice(0, m.index).trimEnd(), ...rest].join("\n");
         return m[1];
       });
       if (windows.some(Boolean)) s.sampleWindows = windows;
@@ -3415,12 +3604,6 @@ function parsePurposeFile(content, fileName) {
       if (!t.fontSizeBase) throw new Error(`${fileName}:${lineNum}: slot "${s.id}" missing size`);
       if (!t.lineHeight) throw new Error(`${fileName}:${lineNum}: slot "${s.id}" missing lineHeight`);
     }
-    inOverrideBlock = false;
-    inListBlock = false;
-    inMultiLineSamples = false;
-    inMultiLineValue = false;
-    slots.push(s);
-    currentSlot = null;
   }
   function finalizeExample() {
     currentExample = null;
@@ -3430,344 +3613,481 @@ function parsePurposeFile(content, fileName) {
     finalizeSlot(lineNum);
     finalizeExample();
   }
-  for (let i = 0; i < lines.length; i++) {
-    const lineNum = i + 1;
-    const raw = lines[i];
-    const text = raw.trim();
-    const line = text.replace(/\s+#.*$/, "");
-    if (line === "") {
-      if (currentExample && exampleMultiKey && currentExample.texts[exampleMultiKey]) exampleBlank = true;
-      continue;
-    }
-    if (line.startsWith("#")) {
-      const text2 = line.slice(1).trim();
-      if (!firstHashText) firstHashText = text2;
-      description = description ? `${description} ${text2}` : text2;
-      continue;
-    }
-    if (line.startsWith("id:")) {
-      id = line.slice(3).trim();
-      continue;
-    }
-    if (line.startsWith("name:")) {
-      name = line.slice(5).trim();
-      continue;
-    }
-    if (line === "scope" && !raw.startsWith(" ")) {
-      closeBlocks(lineNum);
-      inScopeBlock = true;
-      inContextBlock = false;
-      inVoiceBlock = false;
-      scope = scope ?? {};
-      continue;
-    }
-    if (line === "context" && !raw.startsWith(" ")) {
-      closeBlocks(lineNum);
-      inContextBlock = true;
-      inScopeBlock = false;
-      inVoiceBlock = false;
-      continue;
-    }
-    if (line === "voice" && !raw.startsWith(" ")) {
-      closeBlocks(lineNum);
-      inVoiceBlock = true;
-      inScopeBlock = false;
-      inContextBlock = false;
-      voice = voice ?? {};
-      continue;
-    }
-    if (line === "example" && !raw.startsWith(" ")) {
-      closeBlocks(lineNum);
-      inScopeBlock = inContextBlock = inVoiceBlock = false;
-      currentExample = { texts: {}, line: lineNum, keyLines: {} };
-      examples.push(currentExample);
-      continue;
-    }
-    if (currentExample && raw.startsWith("  ")) {
-      if (raw.startsWith("    ")) {
-        if (!exampleMultiKey) throw new Error(`${fileName}:${lineNum}: unexpected "${line}" in example (multi-line text follows a bare "slot:" line)`);
-        const prev = currentExample.texts[exampleMultiKey];
-        currentExample.texts[exampleMultiKey] = prev ? `${prev}${exampleBlank ? "\n\n" : "\n"}${text}` : text;
-        exampleBlank = false;
+  let i = 0;
+  readLines(lines, () => i, (n) => {
+    i = n;
+  }, () => {
+    for (; i < lines.length; i++) {
+      const lineNum = i + 1;
+      const raw = lines[i];
+      const text = raw.trim();
+      const line = text.replace(/\s+#.*$/, "");
+      if (line === "") {
+        if (currentExample && exampleMultiKey && currentExample.texts[exampleMultiKey]) exampleBlank = true;
         continue;
       }
-      exampleMultiKey = null;
-      const colonIdx = text.indexOf(":");
-      if (colonIdx === -1) throw new Error(`${fileName}:${lineNum}: expected "key: value" in example, got "${text}"`);
-      const key = text.slice(0, colonIdx).trim();
-      const value = (key === "topic" || key === "goal" || key === "when" || key === "work" ? line : text).slice(colonIdx + 1).trim();
-      if (key in currentExample.keyLines) throw new Error(`${fileName}:${lineNum}: duplicate "${key}" in example`);
-      currentExample.keyLines[key] = lineNum;
-      if (key === "topic" || key === "goal" || key === "when" || key === "work") {
-        if (!value) throw new Error(`${fileName}:${lineNum}: empty ${key}`);
-        if (key === "when" && !/^[a-z][a-z0-9-]*$/.test(value)) throw new Error(`${fileName}:${lineNum}: invalid when "${value}" (the name of one .time window or season, lowercase kebab-case)`);
-        if (key === "work" && !/^[a-z][a-z0-9-]*$/.test(value)) throw new Error(`${fileName}:${lineNum}: invalid work "${value}" (the id of one .work, lowercase kebab-case)`);
-        currentExample[key] = value;
+      if (line.startsWith("#")) {
+        const text2 = line.slice(1).trim();
+        if (!firstHashText) firstHashText = text2;
+        description = description ? `${description} ${text2}` : text2;
         continue;
       }
-      if (!VALID_SLOTS.has(key)) throw new Error(`${fileName}:${lineNum}: unknown example key "${key}" (expected topic, goal, when, work or a slot id)`);
-      if (value) currentExample.texts[key] = value;
-      else exampleMultiKey = key;
-      continue;
-    } else if (currentExample && !raw.startsWith(" ")) {
-      finalizeExample();
-    }
-    if (inScopeBlock && raw.startsWith("  ") && !raw.startsWith("    ")) {
-      if (line.startsWith("audience:")) {
-        scope = scope ?? {};
-        scope.audience = line.slice(9).trim().split(/[\s,]+/).filter((s) => s.length > 0);
-      } else if (line.startsWith("pillars:")) {
-        scope = scope ?? {};
-        scope.pillars = line.slice(8).trim();
+      if (line.startsWith("id:")) {
+        id = line.slice(3).trim();
+        continue;
       }
-      continue;
-    } else if (inScopeBlock && !raw.startsWith(" ")) {
-      inScopeBlock = false;
-    }
-    if (inVoiceBlock && raw.startsWith("  ") && !raw.startsWith("    ")) {
-      const colonIdx = line.indexOf(":");
-      if (colonIdx !== -1) {
+      if (line.startsWith("name:")) {
+        name = line.slice(5).trim();
+        continue;
+      }
+      if (line === "scope" && !raw.startsWith(" ")) {
+        closeBlocks(lineNum);
+        inScopeBlock = true;
+        inContextBlock = false;
+        inVoiceBlock = false;
+        scope = scope ?? {};
+        continue;
+      }
+      if (line === "context" && !raw.startsWith(" ")) {
+        closeBlocks(lineNum);
+        inContextBlock = true;
+        inScopeBlock = false;
+        inVoiceBlock = false;
+        continue;
+      }
+      if (line === "voice" && !raw.startsWith(" ")) {
+        closeBlocks(lineNum);
+        inVoiceBlock = true;
+        inScopeBlock = false;
+        inContextBlock = false;
         voice = voice ?? {};
-        voice[line.slice(0, colonIdx).trim()] = line.slice(colonIdx + 1).trim();
+        continue;
       }
-      continue;
-    } else if (inVoiceBlock && !raw.startsWith(" ")) {
-      inVoiceBlock = false;
-    }
-    if (inContextBlock && raw.startsWith("  ")) {
-      contextLines.push(text);
-      continue;
-    } else if (inContextBlock && !raw.startsWith(" ")) {
-      inContextBlock = false;
-    }
-    if (line.startsWith("compositions:")) {
-      const colonIdx = line.indexOf(":");
-      const value = line.slice(colonIdx + 1).trim();
-      compositions = value.split(/[\s,]+/).map((s) => s.trim()).filter((s) => s.length > 0);
-      if (compositions.length === 0) throw new Error(`${fileName}:${lineNum}: empty compositions list`);
-      continue;
-    }
-    if (line.startsWith("palette:")) {
-      palette = line.slice(8).trim();
-      continue;
-    }
-    if (line.startsWith("density:")) {
-      const value = line.slice(8).trim();
-      if (!["light", "medium", "full"].includes(value)) throw new Error(`${fileName}:${lineNum}: invalid density "${value}" \u2014 expected light, medium, or full`);
-      density = value;
-      continue;
-    }
-    if (line.startsWith("logo:")) {
-      defaultLogo = line.slice(5).trim();
-      continue;
-    }
-    if (line.startsWith("photo:")) {
-      photos = line.slice(6).split(",").map((id2) => id2.trim()).filter(Boolean);
-      continue;
-    }
-    if (line.startsWith("video:")) {
-      defaultVideo = line.slice(6).trim();
-      continue;
-    }
-    if (line.startsWith("illustration:")) {
-      illustrations = line.slice(13).split(",").map((id2) => id2.trim()).filter(Boolean);
-      continue;
-    }
-    if (line.startsWith("scrim:") && !raw.startsWith(" ")) {
-      const value = line.slice(6).trim();
-      if (value !== "none" && value !== "paragraph" && value !== "line") throw new Error(`${fileName}:${lineNum}: invalid scrim "${value}" (expected none, paragraph or line; how dark the gradient gets is the brand's photo-look scrim)`);
-      scrim = value;
-      continue;
-    }
-    if (line.startsWith("camera:")) {
-      const value = line.slice(7).trim();
-      camera = value !== "false";
-      if (value === "front" || value === "rear") cameraFacing = value;
-      continue;
-    }
-    if (line.startsWith("framing:")) {
-      framing = line.slice(8).trim() || void 0;
-      continue;
-    }
-    if (line.startsWith("goal:") && !raw.startsWith(" ")) {
-      goal = line.slice(5).trim() || void 0;
-      continue;
-    }
-    const subject = /^(person|group|work):\s*(.*)$/.exec(line);
-    if (subject && !raw.startsWith(" ")) {
-      const [, key, value] = subject;
-      if (value.trim() !== "required") throw new Error(`${fileName}:${lineNum}: invalid ${key} "${value.trim()}" (expected required: every page names a .${key})`);
-      if (key === "person") person = "required";
-      else if (key === "group") group = "required";
-      else work = "required";
-      continue;
-    }
-    if (line.startsWith("analyze:")) {
-      analyze = line.slice(8).trim() !== "false";
-      continue;
-    }
-    if (line.startsWith("bg-prompt:")) {
-      bgPrompt = text.slice(10).trim().replace(/^["']|["']$/g, "");
-      continue;
-    }
-    if (line.startsWith("defaultIcon:") && !raw.startsWith(" ")) {
-      defaultIcon = parseIconRef(line.slice(12), `${fileName}:${lineNum}`);
-      continue;
-    }
-    if (line.startsWith("icon:") && !raw.startsWith(" ")) {
-      warnings.push(`${fileName}:${lineNum}: deprecated "icon:" \u2014 use "defaultIcon:" instead`);
-      defaultIcon = parseIconRef(line.slice(5), `${fileName}:${lineNum}`);
-      continue;
-    }
-    if (line.startsWith("slot ")) {
-      closeBlocks(lineNum);
-      const slotId = line.slice(5).trim();
-      if (!VALID_SLOTS.has(slotId)) throw new Error(`${fileName}:${lineNum}: unknown slot "${slotId}"`);
-      currentSlot = { id: slotId, samples: [], typography: {} };
-      continue;
-    }
-    if (inMultiLineValue && currentSlot) {
-      if (raw.startsWith("    ")) {
-        currentSlot.value = currentSlot.value ? `${currentSlot.value}
+      if (line === "example" && !raw.startsWith(" ")) {
+        closeBlocks(lineNum);
+        inScopeBlock = inContextBlock = inVoiceBlock = false;
+        currentExample = { texts: {}, line: lineNum, keyLines: {} };
+        examples.push(currentExample);
+        continue;
+      }
+      if (currentExample && raw.startsWith("  ")) {
+        if (raw.startsWith("    ")) {
+          if (!exampleMultiKey) throw new Error(`${fileName}:${lineNum}: unexpected "${line}" in example (multi-line text follows a bare "slot:" line)`);
+          const prev = currentExample.texts[exampleMultiKey];
+          currentExample.texts[exampleMultiKey] = prev ? `${prev}${exampleBlank ? "\n\n" : "\n"}${text}` : text;
+          exampleBlank = false;
+          continue;
+        }
+        exampleMultiKey = null;
+        const colonIdx = text.indexOf(":");
+        if (colonIdx === -1) throw new Error(`${fileName}:${lineNum}: expected "key: value" in example, got "${text}"`);
+        const key = text.slice(0, colonIdx).trim();
+        const value = (key === "topic" || key === "goal" || key === "when" || key === "work" ? line : text).slice(colonIdx + 1).trim();
+        if (key in currentExample.keyLines) throw new Error(`${fileName}:${lineNum}: duplicate "${key}" in example`);
+        currentExample.keyLines[key] = lineNum;
+        if (key === "topic" || key === "goal" || key === "when" || key === "work") {
+          if (!value) throw new Error(`${fileName}:${lineNum}: empty ${key}`);
+          if (key === "when" && !/^[a-z][a-z0-9-]*$/.test(value)) throw new Error(`${fileName}:${lineNum}: invalid when "${value}" (the name of one .time window or season, lowercase kebab-case)`);
+          if (key === "work" && !/^[a-z][a-z0-9-]*$/.test(value)) throw new Error(`${fileName}:${lineNum}: invalid work "${value}" (the id of one .work, lowercase kebab-case)`);
+          currentExample[key] = value;
+          continue;
+        }
+        if (!VALID_SLOTS.has(key)) throw new Error(`${fileName}:${lineNum}: unknown example key "${key}" (expected topic, goal, when, work or a slot id)`);
+        if (value) currentExample.texts[key] = value;
+        else exampleMultiKey = key;
+        continue;
+      } else if (currentExample && !raw.startsWith(" ")) {
+        finalizeExample();
+      }
+      if (inScopeBlock && raw.startsWith("  ") && !raw.startsWith("    ")) {
+        if (line.startsWith("audience:")) {
+          scope = scope ?? {};
+          scope.audience = line.slice(9).trim().split(/[\s,]+/).filter((s) => s.length > 0);
+        } else if (line.startsWith("pillars:")) {
+          scope = scope ?? {};
+          scope.pillars = line.slice(8).trim();
+        }
+        continue;
+      } else if (inScopeBlock && !raw.startsWith(" ")) {
+        inScopeBlock = false;
+      }
+      if (inVoiceBlock && raw.startsWith("  ") && !raw.startsWith("    ")) {
+        const colonIdx = line.indexOf(":");
+        if (colonIdx !== -1) {
+          voice = voice ?? {};
+          voice[line.slice(0, colonIdx).trim()] = line.slice(colonIdx + 1).trim();
+        }
+        continue;
+      } else if (inVoiceBlock && !raw.startsWith(" ")) {
+        inVoiceBlock = false;
+      }
+      if (inContextBlock && raw.startsWith("  ")) {
+        contextLines.push(text);
+        continue;
+      } else if (inContextBlock && !raw.startsWith(" ")) {
+        inContextBlock = false;
+      }
+      if (line.startsWith("compositions:")) {
+        const colonIdx = line.indexOf(":");
+        const value = line.slice(colonIdx + 1).trim();
+        compositions = value.split(/[\s,]+/).map((s) => s.trim()).filter((s) => s.length > 0);
+        if (compositions.length === 0) throw new Error(`${fileName}:${lineNum}: empty compositions list`);
+        continue;
+      }
+      if (line.startsWith("palette:")) {
+        palette = line.slice(8).trim();
+        continue;
+      }
+      if (line.startsWith("density:")) {
+        const value = line.slice(8).trim();
+        if (!["light", "medium", "full"].includes(value)) throw new Error(`${fileName}:${lineNum}: invalid density "${value}" \u2014 expected light, medium, or full`);
+        density = value;
+        continue;
+      }
+      if (line.startsWith("logo:")) {
+        defaultLogo = line.slice(5).trim();
+        continue;
+      }
+      if (line.startsWith("photo:")) {
+        photos = line.slice(6).split(",").map((id2) => id2.trim()).filter(Boolean);
+        continue;
+      }
+      if (line.startsWith("video:")) {
+        defaultVideo = line.slice(6).trim();
+        continue;
+      }
+      if (line.startsWith("illustration:")) {
+        illustrations = line.slice(13).split(",").map((id2) => id2.trim()).filter(Boolean);
+        continue;
+      }
+      if (line.startsWith("scrim:") && !raw.startsWith(" ")) {
+        const value = line.slice(6).trim();
+        if (value !== "none" && value !== "paragraph" && value !== "line") throw new Error(`${fileName}:${lineNum}: invalid scrim "${value}" (expected none, paragraph or line; how dark the gradient gets is the brand's photo-look scrim)`);
+        scrim = value;
+        continue;
+      }
+      if (line.startsWith("camera:")) {
+        const value = line.slice(7).trim();
+        camera = value !== "false";
+        if (value === "front" || value === "rear") cameraFacing = value;
+        continue;
+      }
+      if (line.startsWith("framing:")) {
+        framing = line.slice(8).trim() || void 0;
+        continue;
+      }
+      if (line.startsWith("goal:") && !raw.startsWith(" ")) {
+        goal = line.slice(5).trim() || void 0;
+        continue;
+      }
+      const subject = /^(person|group|work):\s*(.*)$/.exec(line);
+      if (subject && !raw.startsWith(" ")) {
+        const [, key, value] = subject;
+        if (value.trim() !== "required") throw new Error(`${fileName}:${lineNum}: invalid ${key} "${value.trim()}" (expected required: every page names a .${key})`);
+        if (key === "person") person = "required";
+        else if (key === "group") group = "required";
+        else work = "required";
+        continue;
+      }
+      if (line.startsWith("analyze:")) {
+        analyze = line.slice(8).trim() !== "false";
+        continue;
+      }
+      if (line.startsWith("bg-prompt:")) {
+        bgPrompt = text.slice(10).trim().replace(/^["']|["']$/g, "");
+        continue;
+      }
+      if (line.startsWith("defaultIcon:") && !raw.startsWith(" ")) {
+        defaultIcon = parseIconRef(line.slice(12), `${fileName}:${lineNum}`);
+        continue;
+      }
+      if (line.startsWith("icon:") && !raw.startsWith(" ")) {
+        warnings.push(`${fileName}:${lineNum}: deprecated "icon:" \u2014 use "defaultIcon:" instead`);
+        defaultIcon = parseIconRef(line.slice(5), `${fileName}:${lineNum}`);
+        continue;
+      }
+      if (line.startsWith("slot ")) {
+        closeBlocks(lineNum);
+        const slotId = line.slice(5).trim();
+        if (!VALID_SLOTS.has(slotId)) throw new Error(`${fileName}:${lineNum}: unknown slot "${slotId}"`);
+        currentSlot = { id: slotId, samples: [], typography: {} };
+        slotLine = lineNum;
+        slotLines.set(slotId, lineNum);
+        continue;
+      }
+      if (inMultiLineValue && currentSlot) {
+        if (raw.startsWith("    ")) {
+          currentSlot.value = currentSlot.value ? `${currentSlot.value}
 ${text}` : text;
-        currentSlot.samples = [currentSlot.value];
-        continue;
+          currentSlot.samples = [currentSlot.value];
+          continue;
+        }
+        inMultiLineValue = false;
       }
-      inMultiLineValue = false;
-    }
-    if (inMultiLineSamples && currentSlot) {
-      const baseIndent = inMultiLineSamples === "list" ? 6 : 4;
-      const contIndent = baseIndent + 2;
-      const isVariantLine = raw.length >= baseIndent && raw.slice(0, baseIndent) === " ".repeat(baseIndent) && raw[baseIndent] === "-" && raw[baseIndent + 1] === " ";
-      const isContLine = raw.length > contIndent && raw.slice(0, contIndent) === " ".repeat(contIndent) && raw[contIndent] !== "-";
-      if (isVariantLine) {
-        const text2 = raw.slice(baseIndent + 2).trim();
-        if (!text2) throw new Error(`${fileName}:${lineNum}: empty sample variant`);
-        currentSlot.samples.push(text2);
-        continue;
+      if (inMultiLineSamples && currentSlot) {
+        const baseIndent = inMultiLineSamples === "list" ? 6 : 4;
+        const contIndent = baseIndent + 2;
+        const isVariantLine = raw.length >= baseIndent && raw.slice(0, baseIndent) === " ".repeat(baseIndent) && raw[baseIndent] === "-" && raw[baseIndent + 1] === " ";
+        const isContLine = raw.length > contIndent && raw.slice(0, contIndent) === " ".repeat(contIndent) && raw[contIndent] !== "-";
+        if (isVariantLine) {
+          const text2 = raw.slice(baseIndent + 2).trim();
+          if (!text2) throw new Error(`${fileName}:${lineNum}: empty sample variant`);
+          currentSlot.samples.push(text2);
+          continue;
+        }
+        if (isContLine && currentSlot.samples.length > 0) {
+          const text2 = raw.slice(contIndent).trim();
+          if (!text2) throw new Error(`${fileName}:${lineNum}: empty sample continuation line`);
+          currentSlot.samples[currentSlot.samples.length - 1] += "\n" + text2;
+          continue;
+        }
+        inMultiLineSamples = false;
       }
-      if (isContLine && currentSlot.samples.length > 0) {
-        const text2 = raw.slice(contIndent).trim();
-        if (!text2) throw new Error(`${fileName}:${lineNum}: empty sample continuation line`);
-        currentSlot.samples[currentSlot.samples.length - 1] += "\n" + text2;
-        continue;
-      }
-      inMultiLineSamples = false;
-    }
-    if (raw.startsWith("    ") && currentSlot && (inOverrideBlock || inListBlock)) {
-      const prop = line;
-      if (inOverrideBlock) {
-        if (!currentSlot.typographyRef) throw new Error(`${fileName}:${lineNum}: "override:" block requires "typography:" on the slot`);
-        if (!currentSlot.typographyOverrides) currentSlot.typographyOverrides = {};
-        if (prop.startsWith("weight:")) {
-          const n = parseInt(prop.slice(7).trim(), 10);
-          if (isNaN(n) || n < 1 || n > 999) throw new Error(`${fileName}:${lineNum}: invalid weight "${prop.slice(7).trim()}"`);
-          currentSlot.typographyOverrides.weight = n;
-          continue;
-        }
-        if (prop.startsWith("size:")) {
-          const n = parseFloat(prop.slice(5).trim());
-          if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid size "${prop.slice(5).trim()}"`);
-          currentSlot.typographyOverrides.size = n;
-          continue;
-        }
-        if (prop.startsWith("lineHeight:")) {
-          const n = parseFloat(prop.slice(11).trim());
-          if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid lineHeight "${prop.slice(11).trim()}"`);
-          currentSlot.typographyOverrides.lineHeight = n;
-          continue;
-        }
-        if (prop.startsWith("letterSpacing:")) {
-          const n = parseFloat(prop.slice(14).trim());
-          if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid letterSpacing "${prop.slice(14).trim()}"`);
-          currentSlot.typographyOverrides.letterSpacing = n;
-          continue;
-        }
-        if (prop.startsWith("opsz:")) {
-          const n = parseFloat(prop.slice(5).trim());
-          if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid opsz "${prop.slice(5).trim()}"`);
-          currentSlot.typographyOverrides.opsz = n;
-          continue;
-        }
-        if (prop === "italic" || prop === "italic: true") {
-          currentSlot.typographyOverrides.italic = true;
-          continue;
-        }
-        if (prop === "italic: false") {
-          currentSlot.typographyOverrides.italic = false;
-          continue;
-        }
-        if (prop === "uppercase" || prop === "uppercase: true") {
-          currentSlot.typographyOverrides.uppercase = true;
-          continue;
-        }
-        if (prop === "uppercase: false") {
-          currentSlot.typographyOverrides.uppercase = false;
-          continue;
-        }
-        if (prop === "hyphenate" || prop === "hyphenate: true") {
-          currentSlot.typographyOverrides.hyphenate = true;
-          continue;
-        }
-        if (prop === "hyphenate: false") {
-          currentSlot.typographyOverrides.hyphenate = false;
-          continue;
-        }
-        if (prop === "hyphenate: fit") {
-          currentSlot.typographyOverrides.hyphenate = "fit";
-          continue;
-        }
-        if (prop === "autofit: none" || prop === "autofit:none") {
-          currentSlot.typographyOverrides.autofitMin = -1;
-          currentSlot.typographyOverrides.autofitMax = -1;
-          continue;
-        }
-        if (prop.startsWith("autofit-min:")) {
-          const n = parseFloat(prop.slice(12).trim());
-          if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid autofit-min "${prop.slice(12).trim()}"`);
-          currentSlot.typographyOverrides.autofitMin = n;
-          continue;
-        }
-        if (prop.startsWith("autofit-max:")) {
-          const n = parseFloat(prop.slice(12).trim());
-          if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid autofit-max "${prop.slice(12).trim()}"`);
-          currentSlot.typographyOverrides.autofitMax = n;
-          continue;
-        }
-        if (prop.startsWith("trim:")) {
-          const raw2 = prop.slice(5).trim(), v = parseTextTrim(raw2);
-          if (!v) throw new Error(`${fileName}:${lineNum}: invalid trim "${raw2}" \u2014 expected cap, side, cap side or none`);
-          currentSlot.typographyOverrides.trim = v;
-          continue;
-        }
-        if (prop.startsWith("wrap:")) {
-          const v = prop.slice(5).trim();
-          if (v !== "balance" && v !== "none") throw new Error(`${fileName}:${lineNum}: invalid wrap "${v}" \u2014 expected balance or none`);
-          currentSlot.typographyOverrides.wrap = v;
-          continue;
-        }
-        if (prop.startsWith("balance-shrink:")) {
-          const v = prop.slice(15).trim();
-          const n = parseBalanceShrink(v);
-          if (n === void 0) throw new Error(`${fileName}:${lineNum}: invalid balance-shrink "${v}" \u2014 expected a percentage from 0% to 15%`);
-          currentSlot.typographyOverrides.balanceShrink = n;
-          continue;
-        }
-        if (prop.startsWith("textAlign:")) {
-          const v = prop.slice(10).trim();
-          if (v !== "left" && v !== "center" && v !== "right" && v !== "justify") {
-            throw new Error(`${fileName}:${lineNum}: invalid textAlign "${v}" \u2014 expected left, center, right, or justify`);
+      if (raw.startsWith("    ") && currentSlot && (inOverrideBlock || inListBlock)) {
+        const prop = line;
+        if (inOverrideBlock) {
+          if (!currentSlot.typographyRef) throw new Error(`${fileName}:${lineNum}: "override:" block requires "typography:" on the slot`);
+          if (!currentSlot.typographyOverrides) currentSlot.typographyOverrides = {};
+          if (prop.startsWith("weight:")) {
+            const n = parseInt(prop.slice(7).trim(), 10);
+            if (isNaN(n) || n < 1 || n > 999) throw new Error(`${fileName}:${lineNum}: invalid weight "${prop.slice(7).trim()}"`);
+            currentSlot.typographyOverrides.weight = n;
+            continue;
           }
-          currentSlot.typographyOverrides.textAlign = v;
+          if (prop.startsWith("size:")) {
+            const n = parseFloat(prop.slice(5).trim());
+            if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid size "${prop.slice(5).trim()}"`);
+            currentSlot.typographyOverrides.size = n;
+            continue;
+          }
+          if (prop.startsWith("lineHeight:")) {
+            const n = parseFloat(prop.slice(11).trim());
+            if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid lineHeight "${prop.slice(11).trim()}"`);
+            currentSlot.typographyOverrides.lineHeight = n;
+            continue;
+          }
+          if (prop.startsWith("letterSpacing:")) {
+            const n = parseFloat(prop.slice(14).trim());
+            if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid letterSpacing "${prop.slice(14).trim()}"`);
+            currentSlot.typographyOverrides.letterSpacing = n;
+            continue;
+          }
+          if (prop.startsWith("opsz:")) {
+            const n = parseFloat(prop.slice(5).trim());
+            if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid opsz "${prop.slice(5).trim()}"`);
+            currentSlot.typographyOverrides.opsz = n;
+            continue;
+          }
+          if (prop === "italic" || prop === "italic: true") {
+            currentSlot.typographyOverrides.italic = true;
+            continue;
+          }
+          if (prop === "italic: false") {
+            currentSlot.typographyOverrides.italic = false;
+            continue;
+          }
+          if (prop === "uppercase" || prop === "uppercase: true") {
+            currentSlot.typographyOverrides.uppercase = true;
+            continue;
+          }
+          if (prop === "uppercase: false") {
+            currentSlot.typographyOverrides.uppercase = false;
+            continue;
+          }
+          if (prop === "hyphenate" || prop === "hyphenate: true") {
+            currentSlot.typographyOverrides.hyphenate = true;
+            continue;
+          }
+          if (prop === "hyphenate: false") {
+            currentSlot.typographyOverrides.hyphenate = false;
+            continue;
+          }
+          if (prop === "hyphenate: fit") {
+            currentSlot.typographyOverrides.hyphenate = "fit";
+            continue;
+          }
+          if (prop === "autofit: none" || prop === "autofit:none") {
+            currentSlot.typographyOverrides.autofitMin = -1;
+            currentSlot.typographyOverrides.autofitMax = -1;
+            continue;
+          }
+          if (prop.startsWith("autofit-min:")) {
+            const n = parseFloat(prop.slice(12).trim());
+            if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid autofit-min "${prop.slice(12).trim()}"`);
+            currentSlot.typographyOverrides.autofitMin = n;
+            continue;
+          }
+          if (prop.startsWith("autofit-max:")) {
+            const n = parseFloat(prop.slice(12).trim());
+            if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid autofit-max "${prop.slice(12).trim()}"`);
+            currentSlot.typographyOverrides.autofitMax = n;
+            continue;
+          }
+          if (prop.startsWith("trim:")) {
+            const raw2 = prop.slice(5).trim(), v = parseTextTrim(raw2);
+            if (!v) throw new Error(`${fileName}:${lineNum}: invalid trim "${raw2}" \u2014 expected cap, side, cap side or none`);
+            currentSlot.typographyOverrides.trim = v;
+            continue;
+          }
+          if (prop.startsWith("wrap:")) {
+            const v = prop.slice(5).trim();
+            if (v !== "balance" && v !== "none") throw new Error(`${fileName}:${lineNum}: invalid wrap "${v}" \u2014 expected balance or none`);
+            currentSlot.typographyOverrides.wrap = v;
+            continue;
+          }
+          if (prop.startsWith("balance-shrink:")) {
+            const v = prop.slice(15).trim();
+            const n = parseBalanceShrink(v);
+            if (n === void 0) throw new Error(`${fileName}:${lineNum}: invalid balance-shrink "${v}" \u2014 expected a percentage from 0% to 15%`);
+            currentSlot.typographyOverrides.balanceShrink = n;
+            continue;
+          }
+          if (prop.startsWith("textAlign:")) {
+            const v = prop.slice(10).trim();
+            if (v !== "left" && v !== "center" && v !== "right" && v !== "justify") {
+              throw new Error(`${fileName}:${lineNum}: invalid textAlign "${v}" \u2014 expected left, center, right, or justify`);
+            }
+            currentSlot.typographyOverrides.textAlign = v;
+            continue;
+          }
+          throw new Error(`${fileName}:${lineNum}: unknown override property "${prop}"`);
+        }
+        if (inListBlock) {
+          if (prop.startsWith("maxItems:")) {
+            const n = parseInt(prop.slice(9).trim(), 10);
+            if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid maxItems "${prop.slice(9).trim()}"`);
+            currentSlot.maxItems = n;
+            continue;
+          }
+          if (prop.startsWith("maxLength:")) {
+            const n = parseInt(prop.slice(10).trim(), 10);
+            if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid maxLength "${prop.slice(10).trim()}"`);
+            currentSlot.maxLength = n;
+            continue;
+          }
+          if (prop.startsWith("samples:")) {
+            legacySamplesLine ||= lineNum;
+            const raw2 = prop.slice(8).trim();
+            if (!raw2) {
+              currentSlot.samples = [];
+              inMultiLineSamples = "list";
+              continue;
+            }
+            currentSlot.samples = raw2.split("|").map((s) => s.trim().replace(/\\n/g, "\n"));
+            continue;
+          }
+          if (prop.startsWith("marker:")) {
+            const m = prop.slice(7).trim();
+            if (m !== "none" && m !== "counter" && m !== "icon") throw new Error(`${fileName}:${lineNum}: invalid marker "${m}" \u2014 must be "none", "counter" or "icon"`);
+            currentSlot.marker = m;
+            continue;
+          }
+          if (prop.startsWith("defaultIcon:")) {
+            currentSlot.defaultIcon = parseIconRef(prop.slice(12), `${fileName}:${lineNum}`);
+            continue;
+          }
+          if (prop === "icons: true" || prop === "icons:true") {
+            warnings.push(`${fileName}:${lineNum}: deprecated "icons: true" \u2014 use "marker: counter" or "marker: icon"`);
+            currentSlot.marker = currentSlot.marker ?? "counter";
+            continue;
+          }
+          if (prop === "icons: false" || prop === "icons:false") {
+            warnings.push(`${fileName}:${lineNum}: deprecated "icons: false" \u2014 use "marker: none"`);
+            currentSlot.marker = currentSlot.marker ?? "none";
+            continue;
+          }
+          if (prop === "iconOnly: true" || prop === "iconOnly:true") {
+            currentSlot.iconOnly = true;
+            continue;
+          }
+          if (prop.startsWith("iconGap:")) {
+            const n = parseFloat(prop.slice(8).trim());
+            if (isNaN(n) || n < 0) throw new Error(`${fileName}:${lineNum}: invalid iconGap "${prop.slice(8).trim()}"`);
+            currentSlot.iconGap = n;
+            continue;
+          }
+          if (prop.startsWith("itemGap:")) {
+            const n = parseFloat(prop.slice(8).trim());
+            if (isNaN(n) || n < 0) throw new Error(`${fileName}:${lineNum}: invalid itemGap "${prop.slice(8).trim()}"`);
+            currentSlot.itemGap = n;
+            continue;
+          }
+          if (prop.startsWith("direction:")) {
+            const d = prop.slice(10).trim();
+            if (d !== "vertical" && d !== "horizontal") throw new Error(`${fileName}:${lineNum}: invalid list direction "${d}" \u2014 must be "vertical" or "horizontal"`);
+            currentSlot.listDirection = d;
+            continue;
+          }
+          if (prop.startsWith("columns:")) {
+            const n = Number(prop.slice(8).trim());
+            if (!Number.isInteger(n) || n < 1 || n > 6) throw new Error(`${fileName}:${lineNum}: invalid columns "${prop.slice(8).trim()}" \u2014 must be 1 to 6`);
+            currentSlot.listColumns = n;
+            continue;
+          }
+          if (prop.startsWith("labels:")) {
+            const l = prop.slice(7).trim();
+            if (l !== "none" && l !== "above") throw new Error(`${fileName}:${lineNum}: invalid labels "${l}" \u2014 must be "none" or "above"`);
+            currentSlot.listLabels = l;
+            continue;
+          }
+          if (prop.startsWith("labelSize:")) {
+            const n = parseFloat(prop.slice(10).trim());
+            if (isNaN(n) || n <= 0 || n > 1) throw new Error(`${fileName}:${lineNum}: invalid labelSize "${prop.slice(10).trim()}" \u2014 must be above 0 and at most 1`);
+            currentSlot.labelSize = n;
+            continue;
+          }
+          if (prop.startsWith("divider:")) {
+            const d = prop.slice(8).trim();
+            if (d !== "none" && d !== "hairline") throw new Error(`${fileName}:${lineNum}: invalid list divider "${d}" \u2014 must be "none" or "hairline"`);
+            currentSlot.listDivider = d;
+            continue;
+          }
+          throw new Error(`${fileName}:${lineNum}: unknown list property "${prop}"`);
+        }
+      }
+      if (raw.startsWith("  ") && currentSlot) {
+        const prop = line;
+        if (prop === "override:") {
+          if (!currentSlot.typographyRef) throw new Error(`${fileName}:${lineNum}: "override:" block requires "typography:" on the slot`);
+          inOverrideBlock = true;
+          inListBlock = false;
           continue;
         }
-        throw new Error(`${fileName}:${lineNum}: unknown override property "${prop}"`);
-      }
-      if (inListBlock) {
-        if (prop.startsWith("maxItems:")) {
-          const n = parseInt(prop.slice(9).trim(), 10);
-          if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid maxItems "${prop.slice(9).trim()}"`);
-          currentSlot.maxItems = n;
+        if (prop.startsWith("type:")) {
+          const t = prop.slice(5).trim();
+          if (t !== "text" && t !== "list") throw new Error(`${fileName}:${lineNum}: invalid slot type "${t}" \u2014 must be "text" or "list"`);
+          currentSlot.slotType = t;
+          inListBlock = t === "list";
+          inOverrideBlock = false;
+          continue;
+        }
+        inOverrideBlock = false;
+        inListBlock = false;
+        inMultiLineSamples = false;
+        if (prop.startsWith("label:")) {
+          currentSlot.label = prop.slice(6).trim();
+          continue;
+        }
+        if (prop.startsWith("value:")) {
+          const val = prop.slice(6).trim();
+          if (!val) {
+            currentSlot.value = "";
+            inMultiLineValue = true;
+            continue;
+          }
+          currentSlot.value = val;
+          currentSlot.samples = [val];
+          continue;
+        }
+        if (prop.startsWith("samples:")) {
+          legacySamplesLine ||= lineNum;
+          const raw2 = prop.slice(8).trim();
+          if (!raw2) {
+            currentSlot.samples = [];
+            inMultiLineSamples = "slot";
+            continue;
+          }
+          currentSlot.samples = raw2.split("|").map((s) => s.trim().replace(/\\n/g, "\n"));
           continue;
         }
         if (prop.startsWith("maxLength:")) {
@@ -3776,238 +4096,108 @@ ${text}` : text;
           currentSlot.maxLength = n;
           continue;
         }
-        if (prop.startsWith("samples:")) {
-          legacySamplesLine ||= lineNum;
-          const raw2 = prop.slice(8).trim();
-          if (!raw2) {
-            currentSlot.samples = [];
-            inMultiLineSamples = "list";
-            continue;
-          }
-          currentSlot.samples = raw2.split("|").map((s) => s.trim().replace(/\\n/g, "\n"));
+        if (prop.startsWith("words:") || prop.startsWith("sentences:")) {
+          const key = prop.startsWith("words:") ? "words" : "sentences";
+          const v = prop.slice(key.length + 1).trim();
+          const m = v.match(/^(\d+)(?:\.\.(\d+))?$/);
+          const range = m ? { min: parseInt(m[1], 10), max: parseInt(m[2] ?? m[1], 10) } : null;
+          if (!range || range.min <= 0 || range.max < range.min) throw new Error(`${fileName}:${lineNum}: invalid ${key} "${v}" \u2014 expected N or MIN..MAX`);
+          currentSlot[key] = range;
           continue;
         }
-        if (prop.startsWith("marker:")) {
-          const m = prop.slice(7).trim();
-          if (m !== "none" && m !== "counter" && m !== "icon") throw new Error(`${fileName}:${lineNum}: invalid marker "${m}" \u2014 must be "none", "counter" or "icon"`);
-          currentSlot.marker = m;
+        if (prop.startsWith("typography:")) {
+          currentSlot.typographyRef = prop.slice(11).trim();
           continue;
         }
-        if (prop.startsWith("defaultIcon:")) {
-          currentSlot.defaultIcon = parseIconRef(prop.slice(12), `${fileName}:${lineNum}`);
+        if (prop.startsWith("color:")) {
+          currentSlot.colorRef = prop.slice(6).trim();
           continue;
         }
-        if (prop === "icons: true" || prop === "icons:true") {
-          warnings.push(`${fileName}:${lineNum}: deprecated "icons: true" \u2014 use "marker: counter" or "marker: icon"`);
-          currentSlot.marker = currentSlot.marker ?? "counter";
+        if (prop.startsWith("scrim:")) {
+          const value = prop.slice(6).trim();
+          if (value !== "none" && value !== "paragraph" && value !== "line") throw new Error(`${fileName}:${lineNum}: invalid slot scrim "${value}" (expected none, paragraph or line)`);
+          currentSlot.scrim = value;
           continue;
         }
-        if (prop === "icons: false" || prop === "icons:false") {
-          warnings.push(`${fileName}:${lineNum}: deprecated "icons: false" \u2014 use "marker: none"`);
-          currentSlot.marker = currentSlot.marker ?? "none";
+        if (prop === "editable" || prop === "editable: true" || prop === "editable:true") {
+          currentSlot.editable = true;
           continue;
         }
-        if (prop === "iconOnly: true" || prop === "iconOnly:true") {
-          currentSlot.iconOnly = true;
+        if (prop === "editable: false" || prop === "editable:false") {
+          currentSlot.editable = false;
           continue;
         }
-        if (prop.startsWith("iconGap:")) {
-          const n = parseFloat(prop.slice(8).trim());
-          if (isNaN(n) || n < 0) throw new Error(`${fileName}:${lineNum}: invalid iconGap "${prop.slice(8).trim()}"`);
-          currentSlot.iconGap = n;
+        if (prop.startsWith("font:")) {
+          const value = prop.slice(5).trim();
+          const lastSpace = value.lastIndexOf(" ");
+          if (lastSpace === -1) throw new Error(`${fileName}:${lineNum}: font must be "FAMILY WEIGHT" (e.g. "Die Grotesk 800")`);
+          const familyName = value.slice(0, lastSpace);
+          const weight = parseInt(value.slice(lastSpace + 1), 10);
+          if (isNaN(weight) || weight < 1 || weight > 999) throw new Error(`${fileName}:${lineNum}: invalid font weight "${value.slice(lastSpace + 1)}"`);
+          currentSlot.typography.fontFamily = resolveFontFamily(familyName);
+          currentSlot.typography.fontWeight = weight;
           continue;
         }
-        if (prop.startsWith("itemGap:")) {
-          const n = parseFloat(prop.slice(8).trim());
-          if (isNaN(n) || n < 0) throw new Error(`${fileName}:${lineNum}: invalid itemGap "${prop.slice(8).trim()}"`);
-          currentSlot.itemGap = n;
+        if (prop.startsWith("size:")) {
+          const n = parseFloat(prop.slice(5).trim());
+          if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid size "${prop.slice(5).trim()}"`);
+          currentSlot.typography.fontSizeBase = n;
           continue;
         }
-        if (prop.startsWith("direction:")) {
-          const d = prop.slice(10).trim();
-          if (d !== "vertical" && d !== "horizontal") throw new Error(`${fileName}:${lineNum}: invalid list direction "${d}" \u2014 must be "vertical" or "horizontal"`);
-          currentSlot.listDirection = d;
+        if (prop.startsWith("align:")) {
           continue;
         }
-        if (prop.startsWith("columns:")) {
-          const n = Number(prop.slice(8).trim());
-          if (!Number.isInteger(n) || n < 1 || n > 6) throw new Error(`${fileName}:${lineNum}: invalid columns "${prop.slice(8).trim()}" \u2014 must be 1 to 6`);
-          currentSlot.listColumns = n;
+        if (prop.startsWith("lineHeight:")) {
+          const n = parseFloat(prop.slice(11).trim());
+          if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid lineHeight "${prop.slice(11).trim()}"`);
+          currentSlot.typography.lineHeight = n;
           continue;
         }
-        if (prop.startsWith("labels:")) {
-          const l = prop.slice(7).trim();
-          if (l !== "none" && l !== "above") throw new Error(`${fileName}:${lineNum}: invalid labels "${l}" \u2014 must be "none" or "above"`);
-          currentSlot.listLabels = l;
+        if (prop.startsWith("letterSpacing:")) {
+          const n = parseFloat(prop.slice(14).trim());
+          if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid letterSpacing "${prop.slice(14).trim()}"`);
+          currentSlot.typography.letterSpacing = n;
           continue;
         }
-        if (prop.startsWith("labelSize:")) {
-          const n = parseFloat(prop.slice(10).trim());
-          if (isNaN(n) || n <= 0 || n > 1) throw new Error(`${fileName}:${lineNum}: invalid labelSize "${prop.slice(10).trim()}" \u2014 must be above 0 and at most 1`);
-          currentSlot.labelSize = n;
+        if (prop.startsWith("opsz:")) {
+          const n = parseFloat(prop.slice(5).trim());
+          if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid opsz "${prop.slice(5).trim()}"`);
+          currentSlot.typography.opticalSize = n;
           continue;
         }
-        if (prop.startsWith("divider:")) {
-          const d = prop.slice(8).trim();
-          if (d !== "none" && d !== "hairline") throw new Error(`${fileName}:${lineNum}: invalid list divider "${d}" \u2014 must be "none" or "hairline"`);
-          currentSlot.listDivider = d;
-          continue;
-        }
-        throw new Error(`${fileName}:${lineNum}: unknown list property "${prop}"`);
+        throw new Error(`${fileName}:${lineNum}: unknown slot property "${prop}"`);
       }
+      throw new Error(`${fileName}:${lineNum}: unexpected "${line}"`);
     }
-    if (raw.startsWith("  ") && currentSlot) {
-      const prop = line;
-      if (prop === "override:") {
-        if (!currentSlot.typographyRef) throw new Error(`${fileName}:${lineNum}: "override:" block requires "typography:" on the slot`);
-        inOverrideBlock = true;
-        inListBlock = false;
-        continue;
-      }
-      if (prop.startsWith("type:")) {
-        const t = prop.slice(5).trim();
-        if (t !== "text" && t !== "list") throw new Error(`${fileName}:${lineNum}: invalid slot type "${t}" \u2014 must be "text" or "list"`);
-        currentSlot.slotType = t;
-        inListBlock = t === "list";
-        inOverrideBlock = false;
-        continue;
-      }
-      inOverrideBlock = false;
-      inListBlock = false;
-      inMultiLineSamples = false;
-      if (prop.startsWith("label:")) {
-        currentSlot.label = prop.slice(6).trim();
-        continue;
-      }
-      if (prop.startsWith("value:")) {
-        const val = prop.slice(6).trim();
-        if (!val) {
-          currentSlot.value = "";
-          inMultiLineValue = true;
-          continue;
-        }
-        currentSlot.value = val;
-        currentSlot.samples = [val];
-        continue;
-      }
-      if (prop.startsWith("samples:")) {
-        legacySamplesLine ||= lineNum;
-        const raw2 = prop.slice(8).trim();
-        if (!raw2) {
-          currentSlot.samples = [];
-          inMultiLineSamples = "slot";
-          continue;
-        }
-        currentSlot.samples = raw2.split("|").map((s) => s.trim().replace(/\\n/g, "\n"));
-        continue;
-      }
-      if (prop.startsWith("maxLength:")) {
-        const n = parseInt(prop.slice(10).trim(), 10);
-        if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid maxLength "${prop.slice(10).trim()}"`);
-        currentSlot.maxLength = n;
-        continue;
-      }
-      if (prop.startsWith("words:") || prop.startsWith("sentences:")) {
-        const key = prop.startsWith("words:") ? "words" : "sentences";
-        const v = prop.slice(key.length + 1).trim();
-        const m = v.match(/^(\d+)(?:\.\.(\d+))?$/);
-        const range = m ? { min: parseInt(m[1], 10), max: parseInt(m[2] ?? m[1], 10) } : null;
-        if (!range || range.min <= 0 || range.max < range.min) throw new Error(`${fileName}:${lineNum}: invalid ${key} "${v}" \u2014 expected N or MIN..MAX`);
-        currentSlot[key] = range;
-        continue;
-      }
-      if (prop.startsWith("typography:")) {
-        currentSlot.typographyRef = prop.slice(11).trim();
-        continue;
-      }
-      if (prop.startsWith("color:")) {
-        currentSlot.colorRef = prop.slice(6).trim();
-        continue;
-      }
-      if (prop.startsWith("scrim:")) {
-        const value = prop.slice(6).trim();
-        if (value !== "none" && value !== "paragraph" && value !== "line") throw new Error(`${fileName}:${lineNum}: invalid slot scrim "${value}" (expected none, paragraph or line)`);
-        currentSlot.scrim = value;
-        continue;
-      }
-      if (prop === "editable" || prop === "editable: true" || prop === "editable:true") {
-        currentSlot.editable = true;
-        continue;
-      }
-      if (prop === "editable: false" || prop === "editable:false") {
-        currentSlot.editable = false;
-        continue;
-      }
-      if (prop.startsWith("font:")) {
-        const value = prop.slice(5).trim();
-        const lastSpace = value.lastIndexOf(" ");
-        if (lastSpace === -1) throw new Error(`${fileName}:${lineNum}: font must be "FAMILY WEIGHT" (e.g. "Die Grotesk 800")`);
-        const familyName = value.slice(0, lastSpace);
-        const weight = parseInt(value.slice(lastSpace + 1), 10);
-        if (isNaN(weight) || weight < 1 || weight > 999) throw new Error(`${fileName}:${lineNum}: invalid font weight "${value.slice(lastSpace + 1)}"`);
-        currentSlot.typography.fontFamily = resolveFontFamily(familyName);
-        currentSlot.typography.fontWeight = weight;
-        continue;
-      }
-      if (prop.startsWith("size:")) {
-        const n = parseFloat(prop.slice(5).trim());
-        if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid size "${prop.slice(5).trim()}"`);
-        currentSlot.typography.fontSizeBase = n;
-        continue;
-      }
-      if (prop.startsWith("align:")) {
-        continue;
-      }
-      if (prop.startsWith("lineHeight:")) {
-        const n = parseFloat(prop.slice(11).trim());
-        if (isNaN(n) || n <= 0) throw new Error(`${fileName}:${lineNum}: invalid lineHeight "${prop.slice(11).trim()}"`);
-        currentSlot.typography.lineHeight = n;
-        continue;
-      }
-      if (prop.startsWith("letterSpacing:")) {
-        const n = parseFloat(prop.slice(14).trim());
-        if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid letterSpacing "${prop.slice(14).trim()}"`);
-        currentSlot.typography.letterSpacing = n;
-        continue;
-      }
-      if (prop.startsWith("opsz:")) {
-        const n = parseFloat(prop.slice(5).trim());
-        if (isNaN(n)) throw new Error(`${fileName}:${lineNum}: invalid opsz "${prop.slice(5).trim()}"`);
-        currentSlot.typography.opticalSize = n;
-        continue;
-      }
-      throw new Error(`${fileName}:${lineNum}: unknown slot property "${prop}"`);
-    }
-    throw new Error(`${fileName}:${lineNum}: unexpected "${line}"`);
-  }
+  });
   closeBlocks(lines.length);
   if (!id) {
     if (firstHashText) {
       warnings.push(`${fileName}: deprecated \u2014 add "id: ${firstHashText}" line (first # line used as fallback id)`);
       id = firstHashText;
     } else {
-      throw new Error(`${fileName}: missing purpose id (add "id:" line)`);
+      if (!failedKey("id")) report(`${fileName}: missing purpose id (add "id:" line)`);
     }
   }
-  if (!compositions) throw new Error(`${fileName}: missing "compositions:" line`);
+  if (!compositions && !failedKey("compositions")) report(`${fileName}: missing "compositions:" line`);
   if (!name) {
     name = id.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
   }
   if (contextLines.length > 0 && !context) {
     context = contextLines.join("\n").trim();
   }
-  const parsedExamples = resolveExamples(examples, slots, legacySamplesLine, fileName, warnings);
+  const parsedExamples = resolveExamples(examples, slots, slotLines, legacySamplesLine, fileName, warnings);
   return { id, name, description, preferredCompositions: compositions, slots, density, palette, scope, context, voice, defaultLogo, photos, defaultVideo, illustrations, camera, cameraFacing, ...scrim ? { scrim } : {}, framing, goal, ...person ? { person } : {}, ...group ? { group } : {}, ...work ? { work } : {}, analyze, defaultIcon, bgPrompt, examples: parsedExamples, warnings };
 }
-function resolveExamples(examples, slots, legacySamplesLine, fileName, warnings) {
+function resolveExamples(examples, slots, slotLines, legacySamplesLine, fileName, warnings) {
   const byId = new Map(slots.map((s) => [s.id, s]));
   const contentSlots = slots.filter((s) => !s.value && !s.iconOnly && s.id !== "credit");
   if (examples.length > 0) {
-    if (legacySamplesLine) throw new Error(`${fileName}:${legacySamplesLine}: slot "samples:" next to "example" blocks \u2014 move the texts into the examples`);
-    for (const ex of examples) {
+    if (legacySamplesLine) report(`${fileName}:${legacySamplesLine}: slot "samples:" next to "example" blocks \u2014 move the texts into the examples`);
+    for (const ex of examples) attempt(() => {
       const at = (key) => `${fileName}:${ex.keyLines[key] ?? ex.line}`;
       const filled = Object.keys(ex.texts);
-      if (filled.length === 0) throw new Error(`${fileName}:${ex.line}: example without slot texts`);
+      if (filled.length === 0 && !failedWithin(ex.line, ex.line + Object.keys(ex.keyLines).length + 1)) throw new Error(`${fileName}:${ex.line}: example without slot texts`);
       for (const slotId of filled) {
         const slot = byId.get(slotId);
         if (!slot) throw new Error(`${at(slotId)}: example fills slot "${slotId}", which the purpose does not declare`);
@@ -4024,14 +4214,14 @@ function resolveExamples(examples, slots, legacySamplesLine, fileName, warnings)
           });
         }
       }
-    }
+    }, ex.line);
     for (const slot of contentSlots) {
-      if (!examples.some((ex) => ex.texts[slot.id])) throw new Error(`${fileName}: slot "${slot.id}" is filled by no example`);
+      if (!examples.some((ex) => ex.texts[slot.id]) && !failedKey(slot.id)) report(`${fileName}: slot "${slot.id}" is filled by no example`, slotLines.get(slot.id));
     }
     return examples.map(({ line: _line, keyLines: _keyLines, ...ex }) => ex);
   }
   for (const slot of contentSlots) {
-    if (slot.samples.length === 0) throw new Error(`${fileName}: slot "${slot.id}" has no text \u2014 add "example" blocks or a "value:"`);
+    if (slot.samples.length === 0 && !failedKey("value") && !failedKey("example")) report(`${fileName}: slot "${slot.id}" has no text \u2014 add "example" blocks or a "value:"`, slotLines.get(slot.id));
   }
   if (!legacySamplesLine) return [];
   warnings.push(`${fileName}:${legacySamplesLine}: deprecated slot "samples:" \u2014 write whole pages as "example" blocks`);
@@ -4142,367 +4332,380 @@ function parseCompositionFile(content, fileName) {
     return { width, ...side ? { side } : {} };
   }
   let firstHashText = "";
-  for (let i = 0; i < lines.length; i++) {
-    const lineNum = i + 1;
-    const raw = lines[i];
-    const fullLine = raw.trim();
-    if (fullLine === "") continue;
-    if (fullLine.startsWith("#")) {
-      const text = fullLine.slice(1).trim();
-      if (!firstHashText) firstHashText = text;
-      description = description ? `${description} ${text}` : text;
-      continue;
-    }
-    const line = fullLine.replace(/\s+#.*$/, "");
-    if (line.startsWith("id:")) {
-      id = line.slice(3).trim();
-      continue;
-    }
-    if (line.startsWith("name:")) {
-      name = line.slice(5).trim();
-      continue;
-    }
-    if (line.startsWith("mode:")) {
-      const raw2 = line.slice(5).trim();
-      const value = raw2 === "compose" ? "grid" : raw2;
-      if (value !== "flow" && value !== "grid") {
-        throw new Error(`${fileName}:${lineNum}: invalid mode "${value}" (expected "flow" or "grid")`);
-      }
-      mode = value;
-      continue;
-    }
-    if (line.startsWith("image:")) {
-      const value = line.slice(6).trim();
-      imageExplicit = true;
-      if (value === "none") {
-        image = "none";
+  let i = 0;
+  readLines(lines, () => i, (n) => {
+    i = n;
+  }, () => {
+    for (; i < lines.length; i++) {
+      const lineNum = i + 1;
+      const raw = lines[i];
+      const fullLine = raw.trim();
+      if (fullLine === "") continue;
+      if (fullLine.startsWith("#")) {
+        const text = fullLine.slice(1).trim();
+        if (!firstHashText) firstHashText = text;
+        description = description ? `${description} ${text}` : text;
         continue;
       }
-      if (value === "full") {
-        image = "full";
-      } else {
-        const match = value.match(/^(\w+)--(\w+)(?:\s+cols\s+(\S+))?$/);
-        if (!match) throw new Error(`${fileName}:${lineNum}: invalid image region "${value}" (expected "full" or "keyword--keyword [cols N--M]")`);
-        const [, yStartStr, yEndStr, colRangeStr] = match;
-        if (!GRID_Y_KEYWORDS.has(yStartStr)) throw new Error(`${fileName}:${lineNum}: unknown grid keyword "${yStartStr}" (expected top, center, bottom)`);
-        if (!GRID_Y_KEYWORDS.has(yEndStr)) throw new Error(`${fileName}:${lineNum}: unknown grid keyword "${yEndStr}" (expected top, center, bottom)`);
-        const parsed = { yStart: yStartStr, yEnd: yEndStr };
-        if (colRangeStr) {
-          const cols = parseColRange(colRangeStr, fileName, lineNum);
-          if (typeof cols.start !== "number") throw new Error(`${fileName}:${lineNum}: image cols cannot use dynamic expressions`);
-          parsed.colStart = cols.start;
-          parsed.colEnd = cols.end;
+      const line = fullLine.replace(/\s+#.*$/, "");
+      if (line.startsWith("id:")) {
+        id = line.slice(3).trim();
+        continue;
+      }
+      if (line.startsWith("name:")) {
+        name = line.slice(5).trim();
+        continue;
+      }
+      if (line.startsWith("mode:")) {
+        const raw2 = line.slice(5).trim();
+        const value = raw2 === "compose" ? "grid" : raw2;
+        if (value !== "flow" && value !== "grid") {
+          throw new Error(`${fileName}:${lineNum}: invalid mode "${value}" (expected "flow" or "grid")`);
         }
-        image = parsed;
-      }
-      continue;
-    }
-    if (line.startsWith("illustration:")) {
-      const parts = line.slice(13).trim().split(/\s+/);
-      if (parts.length < 3) throw new Error(`${fileName}:${lineNum}: invalid illustration line \u2014 expected "illustration: <anchor> <fit-width|fit-height> <N%>"`);
-      const anchor = parts[0];
-      if (!ILLUSTRATION_ANCHORS.has(anchor)) throw new Error(`${fileName}:${lineNum}: invalid illustration anchor "${anchor}" (expected ${[...ILLUSTRATION_ANCHORS].join(", ")})`);
-      const fitStr = parts[1];
-      if (fitStr !== "fit-width" && fitStr !== "fit-height") throw new Error(`${fileName}:${lineNum}: invalid illustration fit "${fitStr}" (expected fit-width or fit-height)`);
-      const scaleStr = parts[2];
-      const scaleMatch = scaleStr.match(/^(\d+(?:\.\d+)?)%$/);
-      if (!scaleMatch) throw new Error(`${fileName}:${lineNum}: invalid illustration scale "${scaleStr}" (expected e.g. "90%")`);
-      const scale = parseFloat(scaleMatch[1]) / 100;
-      if (scale <= 0 || scale > 2) throw new Error(`${fileName}:${lineNum}: illustration scale out of range (expected 1%\u2013200%)`);
-      const illu = { anchor, fit: fitStr === "fit-width" ? "width" : "height", scale };
-      if (parts.length >= 5 && parts[3] === "offset") {
-        const ox = parseFloat(parts[4]);
-        const oy = parts.length >= 6 ? parseFloat(parts[5]) : 0;
-        if (!isNaN(ox) && !isNaN(oy)) illu.offset = [ox, oy];
-      }
-      illustration = illu;
-      continue;
-    }
-    if (line.startsWith("grid:")) {
-      console.warn(`${fileName}:${lineNum}: "grid:" in layout files is no longer needed \u2014 format defines the grid`);
-      continue;
-    }
-    if (line.startsWith("logo:")) {
-      const logoValue = line.slice(5).trim();
-      if (logoValue === "none") {
-        logo = null;
-        logoNone = true;
+        mode = value;
         continue;
       }
-      const kwMatch = line.match(/^logo:\s+(top|center|bottom)\s+(?:col\s+)?(left|center|right)(?:\s+(s|m|l))?\s*$/);
-      if (kwMatch) {
-        const col = resolveColKeyword(kwMatch[2], fileName, lineNum);
-        logo = { row: kwMatch[1], col, size: kwMatch[3] ?? void 0 };
-        continue;
-      }
-      const rowMatch = line.match(/^logo:\s+row\s+(\d+)\s+(?:col\s+)?(left|center|right)(?:\s+(s|m|l))?\s*$/);
-      if (rowMatch) {
-        const col = resolveColKeyword(rowMatch[2], fileName, lineNum);
-        logo = { row: parseInt(rowMatch[1], 10) - 1, col, size: rowMatch[3] ?? void 0 };
-        continue;
-      }
-      throw new Error(`${fileName}:${lineNum}: invalid logo line "${line}" (expected "logo: row N left|center|right" or "logo: top/center/bottom left|center|right")`);
-    }
-    if (line.startsWith("icon:")) {
-      const kwMatch = line.match(/^icon:\s+(top|center|bottom)\s+(?:col\s+)?(left|center|right)(?:\s+(s|m|l))?\s*$/);
-      if (kwMatch) {
-        const col = resolveColKeyword(kwMatch[2], fileName, lineNum);
-        icon = { row: kwMatch[1], col, size: kwMatch[3] ?? void 0 };
-        continue;
-      }
-      const rowMatch = line.match(/^icon:\s+row\s+(\d+)\s+(?:col\s+)?(left|center|right)(?:\s+(s|m|l))?\s*$/);
-      if (rowMatch) {
-        const col = resolveColKeyword(rowMatch[2], fileName, lineNum);
-        icon = { row: parseInt(rowMatch[1], 10) - 1, col, size: rowMatch[3] ?? void 0 };
-        continue;
-      }
-      throw new Error(`${fileName}:${lineNum}: invalid icon line "${line}"`);
-    }
-    if (line.startsWith("sticky:")) {
-      const stickyParts = line.slice(7).trim().split(/\s+/);
-      const position = stickyParts[0];
-      if (!["top", "bottom", "left", "right"].includes(position)) {
-        throw new Error(`${fileName}:${lineNum}: invalid sticky position "${position}" (expected top, bottom, left, right)`);
-      }
-      const stickySize = stickyParts[1] ?? "m";
-      if (!["s", "m", "l"].includes(stickySize)) {
-        throw new Error(`${fileName}:${lineNum}: invalid sticky size "${stickyParts[1]}" (expected s, m, l)`);
-      }
-      const stickyItems = [];
-      while (i + 1 < lines.length) {
-        const nextLine = lines[i + 1].trim();
-        if (nextLine === "") {
-          i++;
+      if (line.startsWith("image:")) {
+        const value = line.slice(6).trim();
+        imageExplicit = true;
+        if (value === "none") {
+          image = "none";
           continue;
         }
-        if (!nextLine.startsWith("|")) break;
-        i++;
-        const itemStr = nextLine.slice(1).trim();
-        const parts = itemStr.split(/\s+/);
-        const VALIGNS = ["top", "center", "bottom"];
-        const parseVAlign = (p) => VALIGNS.includes(p ?? "") ? p : void 0;
-        if (parts[0] === "logo") {
-          const vAlign = parseVAlign(parts[2]);
-          const sizeIdx = vAlign ? 3 : 2;
-          stickyItems.push({
-            type: "logo",
-            align: parts[1] ?? "left",
-            verticalAlign: vAlign,
-            size: parts[sizeIdx]
-          });
-        } else if (parts[0] === "icon") {
-          stickyItems.push({
-            type: "icon",
-            align: parts[1] ?? "left",
-            verticalAlign: parseVAlign(parts[2])
-          });
-        } else if (VALID_SLOTS2.has(parts[0])) {
-          stickyItems.push({
-            type: "slot",
-            id: parts[0],
-            align: parts[1] ?? "left",
-            verticalAlign: parseVAlign(parts[2])
-          });
+        if (value === "full") {
+          image = "full";
         } else {
-          throw new Error(`${fileName}:${i + 1}: unknown sticky item "${parts[0]}"`);
+          const match = value.match(/^(\w+)--(\w+)(?:\s+cols\s+(\S+))?$/);
+          if (!match) throw new Error(`${fileName}:${lineNum}: invalid image region "${value}" (expected "full" or "keyword--keyword [cols N--M]")`);
+          const [, yStartStr, yEndStr, colRangeStr] = match;
+          if (!GRID_Y_KEYWORDS.has(yStartStr)) throw new Error(`${fileName}:${lineNum}: unknown grid keyword "${yStartStr}" (expected top, center, bottom)`);
+          if (!GRID_Y_KEYWORDS.has(yEndStr)) throw new Error(`${fileName}:${lineNum}: unknown grid keyword "${yEndStr}" (expected top, center, bottom)`);
+          const parsed = { yStart: yStartStr, yEnd: yEndStr };
+          if (colRangeStr) {
+            const cols = parseColRange(colRangeStr, fileName, lineNum);
+            if (typeof cols.start !== "number") throw new Error(`${fileName}:${lineNum}: image cols cannot use dynamic expressions`);
+            parsed.colStart = cols.start;
+            parsed.colEnd = cols.end;
+          }
+          image = parsed;
         }
+        continue;
       }
-      sticky.push({ position, size: stickySize, items: stickyItems });
-      continue;
-    }
-    if (line.startsWith("flow:")) {
-      const value = line.slice(5).trim();
-      let panel = void 0;
-      let direction = "vertical";
-      let columns;
-      let columnGap;
-      let split = void 0;
-      let flowWidth;
-      let formatWidths;
-      let anchor = void 0;
-      const firstWord = value.split(/\s+/)[0];
-      if (firstWord === "top" || firstWord === "center" || firstWord === "bottom") {
-        const parts = value.split(/\s+/);
-        if (parts.length > 2) throw new Error(`${fileName}:${lineNum}: unexpected "${parts.slice(2).join(" ")}" in anchored flow (expected: flow: top|bottom [DISTANCE] or flow: center [+/-OFFSET])`);
-        anchor = { edge: firstWord };
-        if (parts[1] !== void 0) {
-          anchor.distance = readFlowDistance(parts[1], firstWord, `${fileName}:${lineNum}`);
+      if (line.startsWith("illustration:")) {
+        const parts = line.slice(13).trim().split(/\s+/);
+        if (parts.length < 3) throw new Error(`${fileName}:${lineNum}: invalid illustration line \u2014 expected "illustration: <anchor> <fit-width|fit-height> <N%>"`);
+        const anchor = parts[0];
+        if (!ILLUSTRATION_ANCHORS.has(anchor)) throw new Error(`${fileName}:${lineNum}: invalid illustration anchor "${anchor}" (expected ${[...ILLUSTRATION_ANCHORS].join(", ")})`);
+        const fitStr = parts[1];
+        if (fitStr !== "fit-width" && fitStr !== "fit-height") throw new Error(`${fileName}:${lineNum}: invalid illustration fit "${fitStr}" (expected fit-width or fit-height)`);
+        const scaleStr = parts[2];
+        const scaleMatch = scaleStr.match(/^(\d+(?:\.\d+)?)%$/);
+        if (!scaleMatch) throw new Error(`${fileName}:${lineNum}: invalid illustration scale "${scaleStr}" (expected e.g. "90%")`);
+        const scale = parseFloat(scaleMatch[1]) / 100;
+        if (scale <= 0 || scale > 2) throw new Error(`${fileName}:${lineNum}: illustration scale out of range (expected 1%\u2013200%)`);
+        const illu = { anchor, fit: fitStr === "fit-width" ? "width" : "height", scale };
+        if (parts.length >= 5 && parts[3] === "offset") {
+          const ox = parseFloat(parts[4]);
+          const oy = parts.length >= 6 ? parseFloat(parts[5]) : 0;
+          if (!isNaN(ox) && !isNaN(oy)) illu.offset = [ox, oy];
         }
-      } else if (value.startsWith("panel")) {
-        const all = value.split(/\s+/);
-        const inset = all.includes("inset");
-        const parts = all.filter((p) => p !== "inset");
-        const pos = parts[1] ?? "bottom-left";
-        const wFrac = parts[2] ? parseFraction(parts[2], `${fileName}:${lineNum}`) : 2 / 3;
-        const hFrac = parts[3] ? parseFraction(parts[3], `${fileName}:${lineNum}`) : wFrac;
-        if (parts.length > 4) throw new Error(`${fileName}:${lineNum}: unexpected "${parts.slice(4).join(" ")}" in panel (expected: panel <position> [<width>] [<height>] [inset])`);
-        panel = { position: pos, widthFraction: wFrac, heightFraction: hFrac, ...inset ? { inset: true } : {} };
-      } else if (value.startsWith("split")) {
-        const parts = value.split(/\s+/);
-        const edge = parts[1];
-        if (!["top", "bottom", "left", "right"].includes(edge)) {
-          throw new Error(`${fileName}:${lineNum}: invalid split edge "${edge}" \u2014 expected top, bottom, left, right`);
-        }
-        const fraction = parts[2] ? parseFraction(parts[2], `${fileName}:${lineNum}`) : 0.5;
-        split = { edge, fraction };
-      } else if (value.startsWith("width")) {
-        flowWidth = parseFlowWidth(value.split(/\s+/).slice(1), `${fileName}:${lineNum}`);
-      } else if (value) {
-        throw new Error(`${fileName}:${lineNum}: unknown flow type "${value}" (expected top, center, bottom, panel, split or width)`);
+        illustration = illu;
+        continue;
       }
-      const flowItems = [];
-      while (i + 1 < lines.length) {
-        const nextLine = lines[i + 1].trim();
-        if (nextLine === "") {
-          i++;
+      if (line.startsWith("grid:")) {
+        console.warn(`${fileName}:${lineNum}: "grid:" in layout files is no longer needed \u2014 format defines the grid`);
+        continue;
+      }
+      if (line.startsWith("logo:")) {
+        const logoValue = line.slice(5).trim();
+        if (logoValue === "none") {
+          logo = null;
+          logoNone = true;
           continue;
         }
-        const onWidth = nextLine.match(/^on\s+(\S+?):\s+width(?:\s+(.*))?$/);
-        if (onWidth) {
-          i++;
-          const ctx = `${fileName}:${i + 1}`;
-          if (!anchor) throw new Error(`${ctx}: "on FORMAT:" is only allowed in an anchored flow (flow: top|center|bottom)`);
-          const [, formatId, raw2] = onWidth;
-          formatWidths ??= {};
-          if (formatId in formatWidths) throw new Error(`${ctx}: format "${formatId}" has a width twice in this flow`);
-          formatWidths[formatId] = parseFlowWidth((raw2 ?? "").split(/\s+/).filter(Boolean), ctx);
+        const kwMatch = line.match(/^logo:\s+(top|center|bottom)\s+(?:col\s+)?(left|center|right)(?:\s+(s|m|l))?\s*$/);
+        if (kwMatch) {
+          const col = resolveColKeyword(kwMatch[2], fileName, lineNum);
+          logo = { row: kwMatch[1], col, size: kwMatch[3] ?? void 0 };
           continue;
         }
-        const onFormat = nextLine.match(/^on\s+(\S+?):\s+(\S+)$/);
-        if (onFormat || nextLine.startsWith("on ")) {
-          i++;
-          if (!anchor) throw new Error(`${fileName}:${i + 1}: "on FORMAT:" is only allowed in an anchored flow (flow: top|center|bottom)`);
-          if (!onFormat) throw new Error(`${fileName}:${i + 1}: invalid "${nextLine}" (expected: on FORMAT: DISTANCE, e.g. on 4:5: 12.04)`);
-          const [, formatId, raw2] = onFormat;
-          const d = readFlowDistance(raw2, anchor.edge, `${fileName}:${i + 1}`);
-          anchor.formats ??= {};
-          if (formatId in anchor.formats) throw new Error(`${fileName}:${i + 1}: format "${formatId}" has a distance twice in this flow`);
-          anchor.formats[formatId] = d;
+        const rowMatch = line.match(/^logo:\s+row\s+(\d+)\s+(?:col\s+)?(left|center|right)(?:\s+(s|m|l))?\s*$/);
+        if (rowMatch) {
+          const col = resolveColKeyword(rowMatch[2], fileName, lineNum);
+          logo = { row: parseInt(rowMatch[1], 10) - 1, col, size: rowMatch[3] ?? void 0 };
           continue;
         }
-        if (nextLine.startsWith("width:")) {
-          i++;
-          const ctx = `${fileName}:${i + 1}`;
-          if (!anchor) throw new Error(`${ctx}: "width:" is only allowed in an anchored flow (a plain flow is written "flow: width N/M [left|center|right]")`);
-          if (flowWidth) throw new Error(`${ctx}: the flow has a width twice`);
-          flowWidth = parseFlowWidth(nextLine.slice(6).trim().split(/\s+/).filter(Boolean), ctx);
+        throw new Error(`${fileName}:${lineNum}: invalid logo line "${line}" (expected "logo: row N left|center|right" or "logo: top/center/bottom left|center|right")`);
+      }
+      if (line.startsWith("icon:")) {
+        const kwMatch = line.match(/^icon:\s+(top|center|bottom)\s+(?:col\s+)?(left|center|right)(?:\s+(s|m|l))?\s*$/);
+        if (kwMatch) {
+          const col = resolveColKeyword(kwMatch[2], fileName, lineNum);
+          icon = { row: kwMatch[1], col, size: kwMatch[3] ?? void 0 };
           continue;
         }
-        if (nextLine.startsWith("direction:")) {
-          i++;
-          const dir = nextLine.slice(10).trim();
-          if (dir === "horizontal") direction = "horizontal";
-          else if (dir === "vertical") direction = "vertical";
-          else throw new Error(`${fileName}:${i + 1}: invalid direction "${dir}" (expected vertical, horizontal)`);
+        const rowMatch = line.match(/^icon:\s+row\s+(\d+)\s+(?:col\s+)?(left|center|right)(?:\s+(s|m|l))?\s*$/);
+        if (rowMatch) {
+          const col = resolveColKeyword(rowMatch[2], fileName, lineNum);
+          icon = { row: parseInt(rowMatch[1], 10) - 1, col, size: rowMatch[3] ?? void 0 };
           continue;
         }
-        if (nextLine.startsWith("columns:")) {
-          i++;
-          const n = parseInt(nextLine.slice(8).trim(), 10);
-          if (isNaN(n) || n < 1 || n > 6) throw new Error(`${fileName}:${i + 1}: invalid columns "${nextLine.slice(8).trim()}" (expected 1\u20136)`);
-          columns = n;
-          continue;
+        throw new Error(`${fileName}:${lineNum}: invalid icon line "${line}"`);
+      }
+      if (line.startsWith("sticky:")) {
+        const stickyParts = line.slice(7).trim().split(/\s+/);
+        const position = stickyParts[0];
+        if (!["top", "bottom", "left", "right"].includes(position)) {
+          throw new Error(`${fileName}:${lineNum}: invalid sticky position "${position}" (expected top, bottom, left, right)`);
         }
-        if (nextLine.startsWith("column-gap:")) {
-          i++;
-          columnGap = nextLine.slice(11).trim();
-          continue;
+        const stickySize = stickyParts[1] ?? "m";
+        if (!["s", "m", "l"].includes(stickySize)) {
+          throw new Error(`${fileName}:${lineNum}: invalid sticky size "${stickyParts[1]}" (expected s, m, l)`);
         }
-        if (!nextLine.startsWith("|")) break;
-        i++;
-        const itemStr = nextLine.slice(1).trim();
-        if (itemStr === "photo" || itemStr.startsWith("photo ")) {
-          const photoParts = itemStr.split(/\s+/);
-          const align = photoParts[1] ?? "center";
-          const size = photoParts[2] ?? "m";
-          if (!["left", "center", "right"].includes(align)) throw new Error(`${fileName}:${i + 1}: invalid photo align "${align}" (expected left, center, right)`);
-          if (!["s", "m", "l"].includes(size)) throw new Error(`${fileName}:${i + 1}: invalid photo size "${size}" (expected s, m, l)`);
-          if (photoParts.length > 3) throw new Error(`${fileName}:${i + 1}: unexpected "${photoParts.slice(3).join(" ")}" after photo (expected: photo ALIGN [SIZE])`);
-          if (flowItems.some((it) => it.type === "photo")) throw new Error(`${fileName}:${i + 1}: a flow has one photo at most`);
-          flowItems.push({ type: "photo", align, size });
-        } else if (itemStr.startsWith("icon")) {
-          const iconParts = itemStr.split(/\s+/);
-          const align = iconParts[1] ?? "center";
-          const size = iconParts[2] ?? "m";
-          flowItems.push({ type: "icon", align, size });
-        } else if (itemStr.startsWith("spacer-")) {
-          const size = itemStr.slice(7);
-          flowItems.push({ type: "spacer", size });
-        } else if (itemStr.startsWith("divider-")) {
-          const variant = itemStr.slice(8);
-          flowItems.push({ type: "divider", variant });
-        } else {
-          const parts = itemStr.split(/\s+/);
-          const slotId = parts[0];
-          if (!VALID_SLOTS2.has(slotId)) throw new Error(`${fileName}:${i + 1}: unknown slot "${slotId}" in flow block`);
-          const align = parts[1] ?? "left";
-          const VALIGNS = ["top", "center", "bottom"];
-          let vAlign;
-          let slotCols;
-          let slotGap;
-          for (let p = 2; p < parts.length; p++) {
-            if (VALIGNS.includes(parts[p])) {
-              vAlign = parts[p];
-            } else if (parts[p].startsWith("columns:")) {
-              slotCols = parseInt(parts[p].slice(8), 10);
-              if (isNaN(slotCols) || slotCols < 1 || slotCols > 6) throw new Error(`${fileName}:${i + 1}: invalid columns "${parts[p].slice(8)}"`);
-            } else if (parts[p].startsWith("gap:")) {
-              slotGap = parts[p].slice(4);
+        const stickyItems = [];
+        readLines(lines, () => i, (n) => {
+          i = n - 1;
+        }, () => {
+          while (i + 1 < lines.length) {
+            const nextLine = lines[i + 1].trim();
+            if (nextLine === "") {
+              i++;
+              continue;
+            }
+            if (!nextLine.startsWith("|")) break;
+            i++;
+            const itemStr = nextLine.slice(1).trim();
+            const parts = itemStr.split(/\s+/);
+            const VALIGNS = ["top", "center", "bottom"];
+            const parseVAlign = (p) => VALIGNS.includes(p ?? "") ? p : void 0;
+            if (parts[0] === "logo") {
+              const vAlign = parseVAlign(parts[2]);
+              const sizeIdx = vAlign ? 3 : 2;
+              stickyItems.push({
+                type: "logo",
+                align: parts[1] ?? "left",
+                verticalAlign: vAlign,
+                size: parts[sizeIdx]
+              });
+            } else if (parts[0] === "icon") {
+              stickyItems.push({
+                type: "icon",
+                align: parts[1] ?? "left",
+                verticalAlign: parseVAlign(parts[2])
+              });
+            } else if (VALID_SLOTS2.has(parts[0])) {
+              stickyItems.push({
+                type: "slot",
+                id: parts[0],
+                align: parts[1] ?? "left",
+                verticalAlign: parseVAlign(parts[2])
+              });
+            } else {
+              throw new Error(`${fileName}:${i + 1}: unknown sticky item "${parts[0]}"`);
             }
           }
-          flowItems.push({ type: "slot", id: slotId, textAlign: align, verticalAlign: vAlign, columns: slotCols, columnGap: slotGap });
+        });
+        sticky.push({ position, size: stickySize, items: stickyItems });
+        continue;
+      }
+      if (line.startsWith("flow:")) {
+        const value = line.slice(5).trim();
+        let panel = void 0;
+        let direction = "vertical";
+        let columns;
+        let columnGap;
+        let split2 = void 0;
+        let flowWidth;
+        let formatWidths;
+        let anchor = void 0;
+        const firstWord = value.split(/\s+/)[0];
+        if (firstWord === "top" || firstWord === "center" || firstWord === "bottom") {
+          const parts = value.split(/\s+/);
+          if (parts.length > 2) throw new Error(`${fileName}:${lineNum}: unexpected "${parts.slice(2).join(" ")}" in anchored flow (expected: flow: top|bottom [DISTANCE] or flow: center [+/-OFFSET])`);
+          anchor = { edge: firstWord };
+          if (parts[1] !== void 0) {
+            anchor.distance = readFlowDistance(parts[1], firstWord, `${fileName}:${lineNum}`);
+          }
+        } else if (value.startsWith("panel")) {
+          const all = value.split(/\s+/);
+          const inset = all.includes("inset");
+          const parts = all.filter((p) => p !== "inset");
+          const pos = parts[1] ?? "bottom-left";
+          const wFrac = parts[2] ? parseFraction(parts[2], `${fileName}:${lineNum}`) : 2 / 3;
+          const hFrac = parts[3] ? parseFraction(parts[3], `${fileName}:${lineNum}`) : wFrac;
+          if (parts.length > 4) throw new Error(`${fileName}:${lineNum}: unexpected "${parts.slice(4).join(" ")}" in panel (expected: panel <position> [<width>] [<height>] [inset])`);
+          panel = { position: pos, widthFraction: wFrac, heightFraction: hFrac, ...inset ? { inset: true } : {} };
+        } else if (value.startsWith("split")) {
+          const parts = value.split(/\s+/);
+          const edge = parts[1];
+          if (!["top", "bottom", "left", "right"].includes(edge)) {
+            throw new Error(`${fileName}:${lineNum}: invalid split edge "${edge}" \u2014 expected top, bottom, left, right`);
+          }
+          const fraction = parts[2] ? parseFraction(parts[2], `${fileName}:${lineNum}`) : 0.5;
+          split2 = { edge, fraction };
+        } else if (value.startsWith("width")) {
+          flowWidth = parseFlowWidth(value.split(/\s+/).slice(1), `${fileName}:${lineNum}`);
+        } else if (value) {
+          throw new Error(`${fileName}:${lineNum}: unknown flow type "${value}" (expected top, center, bottom, panel, split or width)`);
         }
+        const flowItems = [];
+        readLines(lines, () => i, (n) => {
+          i = n - 1;
+        }, () => {
+          while (i + 1 < lines.length) {
+            const nextLine = lines[i + 1].trim();
+            if (nextLine === "") {
+              i++;
+              continue;
+            }
+            const onWidth = nextLine.match(/^on\s+(\S+?):\s+width(?:\s+(.*))?$/);
+            if (onWidth) {
+              i++;
+              const ctx = `${fileName}:${i + 1}`;
+              if (!anchor) throw new Error(`${ctx}: "on FORMAT:" is only allowed in an anchored flow (flow: top|center|bottom)`);
+              const [, formatId, raw2] = onWidth;
+              formatWidths ??= {};
+              if (formatId in formatWidths) throw new Error(`${ctx}: format "${formatId}" has a width twice in this flow`);
+              formatWidths[formatId] = parseFlowWidth((raw2 ?? "").split(/\s+/).filter(Boolean), ctx);
+              continue;
+            }
+            const onFormat = nextLine.match(/^on\s+(\S+?):\s+(\S+)$/);
+            if (onFormat || nextLine.startsWith("on ")) {
+              i++;
+              if (!anchor) throw new Error(`${fileName}:${i + 1}: "on FORMAT:" is only allowed in an anchored flow (flow: top|center|bottom)`);
+              if (!onFormat) throw new Error(`${fileName}:${i + 1}: invalid "${nextLine}" (expected: on FORMAT: DISTANCE, e.g. on 4:5: 12.04)`);
+              const [, formatId, raw2] = onFormat;
+              const d = readFlowDistance(raw2, anchor.edge, `${fileName}:${i + 1}`);
+              anchor.formats ??= {};
+              if (formatId in anchor.formats) throw new Error(`${fileName}:${i + 1}: format "${formatId}" has a distance twice in this flow`);
+              anchor.formats[formatId] = d;
+              continue;
+            }
+            if (nextLine.startsWith("width:")) {
+              i++;
+              const ctx = `${fileName}:${i + 1}`;
+              if (!anchor) throw new Error(`${ctx}: "width:" is only allowed in an anchored flow (a plain flow is written "flow: width N/M [left|center|right]")`);
+              if (flowWidth) throw new Error(`${ctx}: the flow has a width twice`);
+              flowWidth = parseFlowWidth(nextLine.slice(6).trim().split(/\s+/).filter(Boolean), ctx);
+              continue;
+            }
+            if (nextLine.startsWith("direction:")) {
+              i++;
+              const dir = nextLine.slice(10).trim();
+              if (dir === "horizontal") direction = "horizontal";
+              else if (dir === "vertical") direction = "vertical";
+              else throw new Error(`${fileName}:${i + 1}: invalid direction "${dir}" (expected vertical, horizontal)`);
+              continue;
+            }
+            if (nextLine.startsWith("columns:")) {
+              i++;
+              const n = parseInt(nextLine.slice(8).trim(), 10);
+              if (isNaN(n) || n < 1 || n > 6) throw new Error(`${fileName}:${i + 1}: invalid columns "${nextLine.slice(8).trim()}" (expected 1\u20136)`);
+              columns = n;
+              continue;
+            }
+            if (nextLine.startsWith("column-gap:")) {
+              i++;
+              columnGap = nextLine.slice(11).trim();
+              continue;
+            }
+            if (!nextLine.startsWith("|")) break;
+            i++;
+            const itemStr = nextLine.slice(1).trim();
+            if (itemStr === "photo" || itemStr.startsWith("photo ")) {
+              const photoParts = itemStr.split(/\s+/);
+              const align = photoParts[1] ?? "center";
+              const size = photoParts[2] ?? "m";
+              if (!["left", "center", "right"].includes(align)) throw new Error(`${fileName}:${i + 1}: invalid photo align "${align}" (expected left, center, right)`);
+              if (!["s", "m", "l"].includes(size)) throw new Error(`${fileName}:${i + 1}: invalid photo size "${size}" (expected s, m, l)`);
+              if (photoParts.length > 3) throw new Error(`${fileName}:${i + 1}: unexpected "${photoParts.slice(3).join(" ")}" after photo (expected: photo ALIGN [SIZE])`);
+              if (flowItems.some((it) => it.type === "photo")) throw new Error(`${fileName}:${i + 1}: a flow has one photo at most`);
+              flowItems.push({ type: "photo", align, size });
+            } else if (itemStr.startsWith("icon")) {
+              const iconParts = itemStr.split(/\s+/);
+              const align = iconParts[1] ?? "center";
+              const size = iconParts[2] ?? "m";
+              flowItems.push({ type: "icon", align, size });
+            } else if (itemStr.startsWith("spacer-")) {
+              const size = itemStr.slice(7);
+              flowItems.push({ type: "spacer", size });
+            } else if (itemStr.startsWith("divider-")) {
+              const variant = itemStr.slice(8);
+              flowItems.push({ type: "divider", variant });
+            } else {
+              const parts = itemStr.split(/\s+/);
+              const slotId = parts[0];
+              if (!VALID_SLOTS2.has(slotId)) throw new Error(`${fileName}:${i + 1}: unknown slot "${slotId}" in flow block`);
+              const align = parts[1] ?? "left";
+              const VALIGNS = ["top", "center", "bottom"];
+              let vAlign;
+              let slotCols;
+              let slotGap;
+              for (let p = 2; p < parts.length; p++) {
+                if (VALIGNS.includes(parts[p])) {
+                  vAlign = parts[p];
+                } else if (parts[p].startsWith("columns:")) {
+                  slotCols = parseInt(parts[p].slice(8), 10);
+                  if (isNaN(slotCols) || slotCols < 1 || slotCols > 6) throw new Error(`${fileName}:${i + 1}: invalid columns "${parts[p].slice(8)}"`);
+                } else if (parts[p].startsWith("gap:")) {
+                  slotGap = parts[p].slice(4);
+                }
+              }
+              flowItems.push({ type: "slot", id: slotId, textAlign: align, verticalAlign: vAlign, columns: slotCols, columnGap: slotGap });
+            }
+          }
+        });
+        const widthFields = flowWidth ? { width: flowWidth.width, ...flowWidth.side ? { widthSide: flowWidth.side } : {} } : {};
+        if (anchor) {
+          if (flowItems.some((it) => it.type === "spacer" && it.size === "auto")) throw new Error(`${fileName}:${lineNum}: "spacer-auto" in an anchored flow (the block is as tall as its content, so there is no room to fill)`);
+          if (flowItems.some((it) => it.type === "photo")) throw new Error(`${fileName}:${lineNum}: "| photo" is only allowed in a plain "flow:"`);
+          anchoredFlows.push({ anchor, ...widthFields, ...formatWidths ? { formatWidths } : {}, direction, columns, columnGap, items: flowItems });
+        } else {
+          if (flow) throw new Error(`${fileName}:${lineNum}: a second plain "flow:" (a composition has one plain flow, or several anchored ones: flow: top|center|bottom)`);
+          flow = { panel, split: split2, ...widthFields, direction, columns, columnGap, items: flowItems };
+        }
+        continue;
       }
-      const widthFields = flowWidth ? { width: flowWidth.width, ...flowWidth.side ? { widthSide: flowWidth.side } : {} } : {};
-      if (anchor) {
-        if (flowItems.some((it) => it.type === "spacer" && it.size === "auto")) throw new Error(`${fileName}:${lineNum}: "spacer-auto" in an anchored flow (the block is as tall as its content, so there is no room to fill)`);
-        if (flowItems.some((it) => it.type === "photo")) throw new Error(`${fileName}:${lineNum}: "| photo" is only allowed in a plain "flow:"`);
-        anchoredFlows.push({ anchor, ...widthFields, ...formatWidths ? { formatWidths } : {}, direction, columns, columnGap, items: flowItems });
-      } else {
-        if (flow) throw new Error(`${fileName}:${lineNum}: a second plain "flow:" (a composition has one plain flow, or several anchored ones: flow: top|center|bottom)`);
-        flow = { panel, split, ...widthFields, direction, columns, columnGap, items: flowItems };
+      if (line.startsWith("group:")) {
+        throw new Error(`${fileName}:${lineNum}: "group:" syntax is removed \u2014 use "flow:" with "split" instead`);
       }
-      continue;
+      const rowSlotMatch = line.match(/^(\w+)\s+(?:row\s+)?(\d+|top|center|bottom)\s+cols\s+(\S+)\s+(left|center|right)(?:\s+(top|center|bottom))?$/);
+      if (rowSlotMatch) {
+        const [, slotId, rowStr, colRange, hAlign, vAlign] = rowSlotMatch;
+        if (!VALID_SLOTS2.has(slotId)) throw new Error(`${fileName}:${lineNum}: unknown slot "${slotId}"`);
+        const rowNum = rowStr === "top" ? -1 : rowStr === "center" ? -2 : rowStr === "bottom" ? -3 : parseInt(rowStr, 10) - 1;
+        const cols = parseColRange(colRange, fileName, lineNum, 12);
+        slots.push({
+          id: slotId,
+          row: rowNum,
+          colStart: cols.start,
+          colEnd: cols.end,
+          textAlign: hAlign,
+          ...vAlign ? { verticalAlign: vAlign } : {}
+        });
+        continue;
+      }
+      throw new Error(`${fileName}:${lineNum}: unexpected "${line}"`);
     }
-    if (line.startsWith("group:")) {
-      throw new Error(`${fileName}:${lineNum}: "group:" syntax is removed \u2014 use "flow:" with "split" instead`);
-    }
-    const rowSlotMatch = line.match(/^(\w+)\s+(?:row\s+)?(\d+|top|center|bottom)\s+cols\s+(\S+)\s+(left|center|right)(?:\s+(top|center|bottom))?$/);
-    if (rowSlotMatch) {
-      const [, slotId, rowStr, colRange, hAlign, vAlign] = rowSlotMatch;
-      if (!VALID_SLOTS2.has(slotId)) throw new Error(`${fileName}:${lineNum}: unknown slot "${slotId}"`);
-      const rowNum = rowStr === "top" ? -1 : rowStr === "center" ? -2 : rowStr === "bottom" ? -3 : parseInt(rowStr, 10) - 1;
-      const cols = parseColRange(colRange, fileName, lineNum, 12);
-      slots.push({
-        id: slotId,
-        row: rowNum,
-        colStart: cols.start,
-        colEnd: cols.end,
-        textAlign: hAlign,
-        ...vAlign ? { verticalAlign: vAlign } : {}
-      });
-      continue;
-    }
-    throw new Error(`${fileName}:${lineNum}: unexpected "${line}"`);
-  }
+  });
   if (!id) {
     if (firstHashText) {
       console.warn(`${fileName}: deprecated \u2014 add "id: ${firstHashText}" line (first # line used as fallback id)`);
       id = firstHashText;
     } else {
-      throw new Error(`${fileName}: missing composition id (add "id:" line)`);
+      if (!failedKey("id")) report(`${fileName}: missing composition id (add "id:" line)`);
     }
   }
   if (!name) {
     name = id;
   }
   if (flow?.items.some((it) => it.type === "photo")) {
-    if (imageExplicit) throw new Error(`${fileName}: "image:" and a "| photo" flow item can't be combined (the flow photo is the page's image)`);
-    if (flow.panel || flow.split) throw new Error(`${fileName}: "| photo" is only allowed in a plain "flow:" (not in a panel or split)`);
+    if (imageExplicit) report(`${fileName}: "image:" and a "| photo" flow item can't be combined (the flow photo is the page's image)`);
+    if (flow.panel || flow.split) report(`${fileName}: "| photo" is only allowed in a plain "flow:" (not in a panel or split)`);
   }
-  if (flow && anchoredFlows.length) throw new Error(`${fileName}: a plain "flow:" and anchored flows (flow: top|center|bottom) can't be combined`);
+  if (flow && anchoredFlows.length) report(`${fileName}: a plain "flow:" and anchored flows (flow: top|center|bottom) can't be combined`);
   if (!image) image = "full";
-  if (!logo && !logoNone && !sticky.length) throw new Error(`${fileName}: missing "logo:" line (or use sticky: block)`);
+  if (!logo && !logoNone && !sticky.length && !failedKey("logo") && !failedKey("sticky")) report(`${fileName}: missing "logo:" line (or use sticky: block)`);
   return { id, name, description, mode, image, imageExplicit, logo, logoNone: logoNone || void 0, icon, slots, sticky, flow, anchoredFlows, illustration };
 }
 
@@ -4514,7 +4717,7 @@ function parsePersonFile(content, fileName) {
   let description = "";
   const quotes = [];
   let quote = null;
-  content.split("\n").forEach((rawLine, i) => {
+  eachLine(content, (rawLine, i) => {
     const lineNum = i + 1;
     const indent = rawLine.length - rawLine.trimStart().length;
     const line = rawLine.trim();
@@ -4543,28 +4746,28 @@ function parsePersonFile(content, fileName) {
     if (!quote || indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent (a quote's lines use 2 spaces under "quote")`);
     quote.lines.push(line);
   });
-  if (!raw["id"]) throw new Error(`${fileName}: missing person id (add "id:" line)`);
-  if (!NAME2.test(raw["id"].value)) throw new Error(`${fileName}:${raw["id"].line}: person id must be lowercase kebab-case, got "${raw["id"].value}"`);
-  if (!raw["role"]) throw new Error(`${fileName}: person needs role: (who they are to the brand, as a post would say it)`);
-  if (raw["since"] && !isDateOrYear(raw["since"].value)) throw new Error(`${fileName}:${raw["since"].line}: since must be a date YYYY-MM-DD or a year YYYY, got "${raw["since"].value}"`);
-  if (raw["place"] && !NAME2.test(raw["place"].value)) throw new Error(`${fileName}:${raw["place"].line}: place must be a place id, got "${raw["place"].value}"`);
-  if (raw["group"] && !NAME2.test(raw["group"].value)) throw new Error(`${fileName}:${raw["group"].line}: group must be a group id, got "${raw["group"].value}"`);
+  if (!raw["id"] && !failedKey("id")) report(`${fileName}: missing person id (add "id:" line)`);
+  if (raw["id"] && !NAME2.test(raw["id"].value)) report(`${fileName}:${raw["id"].line}: person id must be lowercase kebab-case, got "${raw["id"].value}"`);
+  if (!raw["role"] && !failedKey("role")) report(`${fileName}: person needs role: (who they are to the brand, as a post would say it)`);
+  if (raw["since"] && !isDateOrYear(raw["since"].value)) report(`${fileName}:${raw["since"].line}: since must be a date YYYY-MM-DD or a year YYYY, got "${raw["since"].value}"`);
+  if (raw["place"] && !NAME2.test(raw["place"].value)) report(`${fileName}:${raw["place"].line}: place must be a place id, got "${raw["place"].value}"`);
+  if (raw["group"] && !NAME2.test(raw["group"].value)) report(`${fileName}:${raw["group"].line}: group must be a group id, got "${raw["group"].value}"`);
   for (const key of ["consent", "until"]) {
-    if (raw[key] && !isDate2(raw[key].value)) throw new Error(`${fileName}:${raw[key].line}: ${key} must be a date YYYY-MM-DD, got "${raw[key].value}"`);
+    if (raw[key] && !isDate2(raw[key].value)) report(`${fileName}:${raw[key].line}: ${key} must be a date YYYY-MM-DD, got "${raw[key].value}"`);
   }
-  if (raw["consent"] && raw["until"] && raw["until"].value <= raw["consent"].value) {
-    throw new Error(`${fileName}:${raw["until"].line}: until ${raw["until"].value} is not after consent ${raw["consent"].value}`);
+  if (raw["consent"] && raw["until"] && isDate2(raw["until"].value) && isDate2(raw["consent"].value) && raw["until"].value <= raw["consent"].value) {
+    report(`${fileName}:${raw["until"].line}: until ${raw["until"].value} is not after consent ${raw["consent"].value}`);
   }
   let photos;
   if (raw["photos"]) {
     photos = raw["photos"].value.split(",").map((p) => p.trim()).filter(Boolean);
     for (const p of photos) {
-      if (!NAME2.test(p)) throw new Error(`${fileName}:${raw["photos"].line}: photos must be photo ids, got "${p}"`);
-      if (photos.indexOf(p) !== photos.lastIndexOf(p)) throw new Error(`${fileName}:${raw["photos"].line}: photo "${p}" is listed twice`);
+      if (!NAME2.test(p)) report(`${fileName}:${raw["photos"].line}: photos must be photo ids, got "${p}"`);
+      if (photos.indexOf(p) !== photos.lastIndexOf(p)) report(`${fileName}:${raw["photos"].line}: photo "${p}" is listed twice`);
     }
   }
   for (const q of quotes) {
-    if (q.lines.length === 0) throw new Error(`${fileName}:${q.line}: empty quote (the person's words go on the following 2-space lines)`);
+    if (q.lines.length === 0 && !failedWithin(q.line)) report(`${fileName}:${q.line}: empty quote (the person's words go on the following 2-space lines)`);
   }
   return {
     id: raw["id"].value,
@@ -4608,7 +4811,7 @@ function parseGroupFile(content, fileName) {
   let description = "";
   const quotes = [];
   let quote = null;
-  content.split("\n").forEach((rawLine, i) => {
+  eachLine(content, (rawLine, i) => {
     const lineNum = i + 1;
     const indent = rawLine.length - rawLine.trimStart().length;
     const line = rawLine.trim();
@@ -4638,17 +4841,17 @@ function parseGroupFile(content, fileName) {
     if (!quote || indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent (a quote's lines use 2 spaces under "quote")`);
     quote.lines.push(line);
   });
-  if (!raw["id"]) throw new Error(`${fileName}: missing group id (add "id:" line)`);
-  if (!NAME3.test(raw["id"].value)) throw new Error(`${fileName}:${raw["id"].line}: group id must be lowercase kebab-case, got "${raw["id"].value}"`);
-  if (!raw["name"]) throw new Error(`${fileName}: group needs name: (the name as posts write it)`);
-  if (!raw["role"]) throw new Error(`${fileName}: group needs role: (what the group is to the brand, as a post would say it)`);
-  if (raw["since"] && !isDateOrYear(raw["since"].value)) throw new Error(`${fileName}:${raw["since"].line}: since must be a date YYYY-MM-DD or a year YYYY, got "${raw["since"].value}"`);
+  if (!raw["id"] && !failedKey("id")) report(`${fileName}: missing group id (add "id:" line)`);
+  if (raw["id"] && !NAME3.test(raw["id"].value)) report(`${fileName}:${raw["id"].line}: group id must be lowercase kebab-case, got "${raw["id"].value}"`);
+  if (!raw["name"] && !failedKey("name")) report(`${fileName}: group needs name: (the name as posts write it)`);
+  if (!raw["role"] && !failedKey("role")) report(`${fileName}: group needs role: (what the group is to the brand, as a post would say it)`);
+  if (raw["since"] && !isDateOrYear(raw["since"].value)) report(`${fileName}:${raw["since"].line}: since must be a date YYYY-MM-DD or a year YYYY, got "${raw["since"].value}"`);
   const idList = (key, what) => {
     if (!raw[key]) return void 0;
     const ids = raw[key].value.split(",").map((p) => p.trim()).filter(Boolean);
     for (const id of ids) {
-      if (!NAME3.test(id)) throw new Error(`${fileName}:${raw[key].line}: ${key} must be ${what} ids, got "${id}"`);
-      if (ids.indexOf(id) !== ids.lastIndexOf(id)) throw new Error(`${fileName}:${raw[key].line}: ${what} "${id}" is listed twice`);
+      if (!NAME3.test(id)) report(`${fileName}:${raw[key].line}: ${key} must be ${what} ids, got "${id}"`);
+      if (ids.indexOf(id) !== ids.lastIndexOf(id)) report(`${fileName}:${raw[key].line}: ${what} "${id}" is listed twice`);
     }
     return ids;
   };
@@ -4658,11 +4861,11 @@ function parseGroupFile(content, fileName) {
   if (raw["links"]) {
     links = raw["links"].value.split(",").map((l) => l.trim()).filter(Boolean);
     for (const l of links) {
-      if (!LINK.test(l)) throw new Error(`${fileName}:${raw["links"].line}: links must be https links, got "${l}"`);
+      if (!LINK.test(l)) report(`${fileName}:${raw["links"].line}: links must be https links, got "${l}"`);
     }
   }
   for (const q of quotes) {
-    if (q.lines.length === 0) throw new Error(`${fileName}:${q.line}: empty quote (the group's words go on the following 2-space lines)`);
+    if (q.lines.length === 0 && !failedWithin(q.line)) report(`${fileName}:${q.line}: empty quote (the group's words go on the following 2-space lines)`);
   }
   return {
     id: raw["id"].value,
@@ -4729,7 +4932,7 @@ function parseWorkFile(content, fileName) {
   let inItems = false;
   const reviews = [];
   let review = null;
-  content.split("\n").forEach((rawLine, i) => {
+  eachLine(content, (rawLine, i) => {
     const lineNum = i + 1;
     const indent = rawLine.length - rawLine.trimStart().length;
     const line = rawLine.trim();
@@ -4799,16 +5002,16 @@ function parseWorkFile(content, fileName) {
     facts.lines.push(line);
   });
   const at = (key) => `${fileName}:${raw[key].line}`;
-  if (!raw["id"]) throw new Error(`${fileName}: missing work id (add "id:" line)`);
-  if (!NAME4.test(raw["id"].value)) throw new Error(`${at("id")}: work id must be lowercase kebab-case, got "${raw["id"].value}"`);
-  if (!raw["title"]) throw new Error(`${fileName}: work needs title: (the title as posts write it)`);
-  if (!raw["kind"]) throw new Error(`${fileName}: work needs kind: (what it is, in the brand's own word: bread, album, class, event)`);
+  if (!raw["id"] && !failedKey("id")) report(`${fileName}: missing work id (add "id:" line)`);
+  if (raw["id"] && !NAME4.test(raw["id"].value)) report(`${at("id")}: work id must be lowercase kebab-case, got "${raw["id"].value}"`);
+  if (!raw["title"] && !failedKey("title")) report(`${fileName}: work needs title: (the title as posts write it)`);
+  if (!raw["kind"] && !failedKey("kind")) report(`${fileName}: work needs kind: (what it is, in the brand's own word: bread, album, class, event)`);
   const idList = (key, what) => {
     if (!raw[key]) return void 0;
     const ids = raw[key].value.split(",").map((p) => p.trim()).filter(Boolean);
     for (const id of ids) {
-      if (!NAME4.test(id)) throw new Error(`${at(key)}: ${key} must be ${what} ids, got "${id}"`);
-      if (ids.indexOf(id) !== ids.lastIndexOf(id)) throw new Error(`${at(key)}: "${id}" is listed twice in ${key}`);
+      if (!NAME4.test(id)) report(`${at(key)}: ${key} must be ${what} ids, got "${id}"`);
+      if (ids.indexOf(id) !== ids.lastIndexOf(id)) report(`${at(key)}: "${id}" is listed twice in ${key}`);
     }
     return ids;
   };
@@ -4821,60 +5024,61 @@ function parseWorkFile(content, fileName) {
     const yearly = !!m && m[1].length === 5;
     const valid = (d) => yearly ? isMonthDay(d) : isDate2(d);
     if (!m || !valid(m[1]) || m[2] && (m[2].length !== m[1].length || !valid(m[2]))) {
-      throw new Error(`${at("on")}: on must be "MM-DD", "MM-DD..MM-DD", "YYYY-MM-DD" or "YYYY-MM-DD..YYYY-MM-DD", got "${onValue}"`);
+      report(`${at("on")}: on must be "MM-DD", "MM-DD..MM-DD", "YYYY-MM-DD" or "YYYY-MM-DD..YYYY-MM-DD", got "${onValue}"`);
+    } else {
+      const to = m[2] ?? m[1];
+      if (!yearly && to < m[1]) report(`${at("on")}: on ends before it starts (${onValue})`);
+      on = { from: m[1], to, yearly };
     }
-    const to = m[2] ?? m[1];
-    if (!yearly && to < m[1]) throw new Error(`${at("on")}: on ends before it starts (${onValue})`);
-    on = { from: m[1], to, yearly };
   }
   let days;
   if (raw["days"]) {
     days = parseDayList(raw["days"].value) ?? void 0;
-    if (!days) throw new Error(`${at("days")}: days must be weekdays like sat, thu-fri or mon, wed, got "${raw["days"].value}"`);
+    if (!days) report(`${at("days")}: days must be weekdays like sat, thu-fri or mon, wed, got "${raw["days"].value}"`);
   }
   let time;
   if (raw["time"]) {
     time = parseTimeSpan(raw["time"].value) ?? void 0;
-    if (!time) throw new Error(`${at("time")}: time must be "HH:MM-HH:MM" or "HH:MM", got "${raw["time"].value}"`);
+    if (!time) report(`${at("time")}: time must be "HH:MM-HH:MM" or "HH:MM", got "${raw["time"].value}"`);
   }
   let lead = DEFAULT_LEAD;
   if (raw["lead"]) {
-    if (!/^\d+$/.test(raw["lead"].value)) throw new Error(`${at("lead")}: lead must be a whole number of days, got "${raw["lead"].value}"`);
-    if (!on) throw new Error(`${at("lead")}: lead counts the days before on:, which the work doesn't have`);
+    if (!/^\d+$/.test(raw["lead"].value)) report(`${at("lead")}: lead must be a whole number of days, got "${raw["lead"].value}"`);
+    if (!raw["on"] && !failedKey("on")) report(`${at("lead")}: lead counts the days before on:, which the work doesn't have`);
     lead = Number(raw["lead"].value);
   }
-  if (raw["until"] && !isDate2(raw["until"].value)) throw new Error(`${at("until")}: until must be a date YYYY-MM-DD, got "${raw["until"].value}"`);
-  if (raw["until"] && on && !on.yearly && raw["until"].value < on.from) throw new Error(`${at("until")}: until ${raw["until"].value} is before on ${on.from}`);
+  if (raw["until"] && !isDate2(raw["until"].value)) report(`${at("until")}: until must be a date YYYY-MM-DD, got "${raw["until"].value}"`);
+  if (raw["until"] && isDate2(raw["until"].value) && on && !on.yearly && raw["until"].value < on.from) report(`${at("until")}: until ${raw["until"].value} is before on ${on.from}`);
   for (const key of ["when", "place"]) {
-    if (raw[key] && !NAME4.test(raw[key].value)) throw new Error(`${at(key)}: ${key} must be ${key === "when" ? "the name of a .time window or season" : "a place id"}, got "${raw[key].value}"`);
+    if (raw[key] && !NAME4.test(raw[key].value)) report(`${at(key)}: ${key} must be ${key === "when" ? "the name of a .time window or season" : "a place id"}, got "${raw[key].value}"`);
   }
   let links;
   if (raw["links"]) {
     links = raw["links"].value.split(",").map((l) => l.trim()).filter(Boolean);
     for (const l of links) {
-      if (!LINK2.test(l)) throw new Error(`${at("links")}: links must be https links, got "${l}"`);
+      if (!LINK2.test(l)) report(`${at("links")}: links must be https links, got "${l}"`);
     }
   }
   const factsBlock = facts;
-  if (factsBlock && factsBlock.lines.length === 0) throw new Error(`${fileName}:${factsBlock.line}: empty facts (the facts go on the following 2-space lines)`);
+  if (factsBlock && factsBlock.lines.length === 0 && !failedWithin(factsBlock.line)) report(`${fileName}:${factsBlock.line}: empty facts (the facts go on the following 2-space lines)`);
   const itemsBlock = items;
   if (itemsBlock) {
-    if (itemsBlock.list.length === 0) throw new Error(`${fileName}:${itemsBlock.line}: empty items (one item per 2-space line: "VALUE  Name")`);
-    if (!on || on.yearly) throw new Error(`${fileName}:${itemsBlock.line}: items count from the work's start, which needs a one-off on: YYYY-MM-DD`);
+    if (itemsBlock.list.length === 0 && !failedWithin(itemsBlock.line)) report(`${fileName}:${itemsBlock.line}: empty items (one item per 2-space line: "VALUE  Name")`);
+    if (!raw["on"] && !failedKey("on") || on?.yearly) report(`${fileName}:${itemsBlock.line}: items count from the work's start, which needs a one-off on: YYYY-MM-DD`);
     itemsBlock.list.forEach((item, i) => {
       for (const other of itemsBlock.list.slice(0, i)) {
-        if (other.value.toLowerCase() === item.value.toLowerCase()) throw new Error(`${fileName}:${item.line}: item "${item.value}" repeats line ${other.line}`);
+        if (other.value.toLowerCase() === item.value.toLowerCase()) report(`${fileName}:${item.line}: item "${item.value}" repeats line ${other.line}`);
         if (isHexItem(item.value) && isHexItem(other.value) && colorDistance(item.value, other.value) < NEAR_DUPLICATE) {
-          throw new Error(`${fileName}:${item.line}: item ${item.value} looks the same as ${other.value} on line ${other.line} (closer than ${NEAR_DUPLICATE} in OKLab)`);
+          report(`${fileName}:${item.line}: item ${item.value} looks the same as ${other.value} on line ${other.line} (closer than ${NEAR_DUPLICATE} in OKLab)`);
         }
       }
     });
   }
   for (const r of reviews) {
-    if (!r.keys["by"]) throw new Error(`${fileName}:${r.line}: review needs by: (who wrote it where, as a post credits it)`);
-    if (r.lines.length === 0) throw new Error(`${fileName}:${r.line}: empty review (the critic's words go on the 2-space lines after by:, on: and link:)`);
-    if (r.keys["on"] !== void 0 && !isDate2(r.keys["on"])) throw new Error(`${fileName}:${r.line}: review on must be a date YYYY-MM-DD, got "${r.keys["on"]}"`);
-    if (r.keys["link"] !== void 0 && !LINK2.test(r.keys["link"])) throw new Error(`${fileName}:${r.line}: review link must be an https link, got "${r.keys["link"]}"`);
+    if (!r.keys["by"] && !failedKey("by")) report(`${fileName}:${r.line}: review needs by: (who wrote it where, as a post credits it)`);
+    if (r.lines.length === 0 && !failedWithin(r.line)) report(`${fileName}:${r.line}: empty review (the critic's words go on the 2-space lines after by:, on: and link:)`);
+    if (r.keys["on"] !== void 0 && !isDate2(r.keys["on"])) report(`${fileName}:${r.line}: review on must be a date YYYY-MM-DD, got "${r.keys["on"]}"`);
+    if (r.keys["link"] !== void 0 && !LINK2.test(r.keys["link"])) report(`${fileName}:${r.line}: review link must be an https link, got "${r.keys["link"]}"`);
   }
   return {
     id: raw["id"].value,
@@ -5094,208 +5298,216 @@ function parseStoryFile(content, fileName) {
     multiKey = null;
     inPrompt = false;
   }
-  for (let i = 0; i < lines.length; i++) {
-    const lineNum = i + 1;
-    const raw = lines[i];
-    const line = raw.trim();
-    const indent = raw.length - raw.trimStart().length;
-    if (line === "") {
-      if (multiKey && (currentExamplePage ?? currentPage)?.texts[multiKey]) multiBlank = true;
-      continue;
-    }
-    if (inPrompt && indent >= 2) {
-      const model = promptLines.length === 0 && promptModel === void 0 ? /^model:\s*(.*)$/.exec(line) : null;
-      if (model) {
-        if (!ID.test(model[1])) throw new Error(`${fileName}:${lineNum}: invalid model "${model[1]}" (expected a model name like haiku)`);
-        promptModel = model[1];
-      } else promptLines.push(line);
-      continue;
-    }
-    if (line.startsWith("#")) {
-      if (indent === 0) description = description ? `${description} ${line.slice(1).trim()}` : line.slice(1).trim();
-      continue;
-    }
-    if (multiKey && indent >= multiIndent) {
-      const target = currentExamplePage ?? currentPage;
-      checkVariables(line, lineNum, !currentExamplePage);
-      const prev = target.texts[multiKey];
-      target.texts[multiKey] = prev ? `${prev}${multiBlank ? "\n\n" : "\n"}${line}` : line;
-      multiBlank = false;
-      continue;
-    }
-    if (multiKey) {
-      const target = currentExamplePage ?? currentPage;
-      if (!target.texts[multiKey]) throw new Error(`${fileName}:${lineNum}: "${multiKey}:" has no text (write it after the colon or on the following, deeper lines)`);
-      multiKey = null;
-    }
-    if (indent === 0) {
-      closeBlocks();
-      if (line === "page") {
-        currentPage = { purpose: "", texts: {}, line: lineNum, keys: /* @__PURE__ */ new Set() };
-        pages.push(currentPage);
+  let i = 0;
+  readLines(lines, () => i, (n) => {
+    i = n;
+  }, () => {
+    for (; i < lines.length; i++) {
+      const lineNum = i + 1;
+      const raw = lines[i];
+      const line = raw.trim();
+      const indent = raw.length - raw.trimStart().length;
+      if (line === "") {
+        if (multiKey && (currentExamplePage ?? currentPage)?.texts[multiKey]) multiBlank = true;
         continue;
       }
-      if (line === "example") {
-        currentExample = { pages: [], line: lineNum };
-        examples.push(currentExample);
+      if (inPrompt && indent >= 2) {
+        const model = promptLines.length === 0 && promptModel === void 0 ? /^model:\s*(.*)$/.exec(line) : null;
+        if (model) {
+          if (!ID.test(model[1])) throw new Error(`${fileName}:${lineNum}: invalid model "${model[1]}" (expected a model name like haiku)`);
+          promptModel = model[1];
+        } else promptLines.push(line);
         continue;
       }
-      if (line === "prompt") {
-        if (promptLine) throw new Error(`${fileName}:${lineNum}: duplicate "prompt" (a story has one)`);
-        promptLine = lineNum;
-        inPrompt = true;
+      if (line.startsWith("#")) {
+        if (indent === 0) description = description ? `${description} ${line.slice(1).trim()}` : line.slice(1).trim();
         continue;
       }
-      const colonIdx = line.indexOf(":");
-      const key = colonIdx === -1 ? line : line.slice(0, colonIdx).trim();
-      const value = colonIdx === -1 ? "" : line.slice(colonIdx + 1).trim();
-      if (key === "when" || key === "person" || key === "group" || key === "work") {
-        if (!ID.test(value)) throw new Error(`${fileName}:${lineNum}: invalid ${key} "${value}" (expected the ${key === "when" ? "name of one .time window or season" : `id of one .${key}`})`);
-        if (key === "when") when = value;
-        else if (key === "person") person = value;
-        else if (key === "group") group = value;
-        else work = value;
+      if (multiKey && indent >= multiIndent) {
+        const target = currentExamplePage ?? currentPage;
+        checkVariables(line, lineNum, !currentExamplePage);
+        const prev = target.texts[multiKey];
+        target.texts[multiKey] = prev ? `${prev}${multiBlank ? "\n\n" : "\n"}${line}` : line;
+        multiBlank = false;
         continue;
       }
-      if (key === "id" || key === "name" || key === "format" || key === "topic" || key === "place") {
-        if (!value) throw new Error(`${fileName}:${lineNum}: empty ${key}`);
-        if (key === "id") id = value;
-        else if (key === "name") name = value;
-        else if (key === "format") format = value;
-        else if (key === "place") place = value;
-        else topic = value;
+      if (multiKey) {
+        const target = currentExamplePage ?? currentPage;
+        if (!target.texts[multiKey]) throw new Error(`${fileName}:${lineNum}: "${multiKey}:" has no text (write it after the colon or on the following, deeper lines)`);
+        multiKey = null;
+      }
+      if (indent === 0) {
+        closeBlocks();
+        if (line === "page") {
+          currentPage = { purpose: "", texts: {}, line: lineNum, keys: /* @__PURE__ */ new Set() };
+          pages.push(currentPage);
+          continue;
+        }
+        if (line === "example") {
+          currentExample = { pages: [], line: lineNum };
+          examples.push(currentExample);
+          continue;
+        }
+        if (line === "prompt") {
+          if (promptLine) throw new Error(`${fileName}:${lineNum}: duplicate "prompt" (a story has one)`);
+          promptLine = lineNum;
+          inPrompt = true;
+          continue;
+        }
+        const colonIdx = line.indexOf(":");
+        const key = colonIdx === -1 ? line : line.slice(0, colonIdx).trim();
+        const value = colonIdx === -1 ? "" : line.slice(colonIdx + 1).trim();
+        if (key === "when" || key === "person" || key === "group" || key === "work") {
+          if (!ID.test(value)) throw new Error(`${fileName}:${lineNum}: invalid ${key} "${value}" (expected the ${key === "when" ? "name of one .time window or season" : `id of one .${key}`})`);
+          if (key === "when") when = value;
+          else if (key === "person") person = value;
+          else if (key === "group") group = value;
+          else work = value;
+          continue;
+        }
+        if (key === "id" || key === "name" || key === "format" || key === "topic" || key === "place") {
+          if (!value) throw new Error(`${fileName}:${lineNum}: empty ${key}`);
+          if (key === "id") id = value;
+          else if (key === "name") name = value;
+          else if (key === "format") format = value;
+          else if (key === "place") place = value;
+          else topic = value;
+          continue;
+        }
+        if (key === "scrim") {
+          if (value !== "none") throw new Error(`${fileName}:${lineNum}: invalid scrim "${value}" (expected none; how dark is the brand's photo-look scrim)`);
+          scrim = "none";
+          continue;
+        }
+        throw new Error(`${fileName}:${lineNum}: unexpected "${line}"`);
+      }
+      if (currentPage) {
+        if (indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent in page (page keys use 2 spaces)`);
+        if (/^when\s*:/.test(line)) throw new Error(`${fileName}:${lineNum}: when: is not a page key: a page about an occasion names its work with "work:" (an event is a work since v0.44); a window or season goes on the story`);
+        const read = readKey(line, lineNum, currentPage, ["purpose", "composition", "illustration", "photo", "video", "placeholder", "theme", "background", "person", "group", "work", "repeat"], true);
+        if (read && "multi" in read) {
+          multiKey = read.multi;
+          multiIndent = 4;
+        } else if (read?.key === "purpose") currentPage.purpose = read.value;
+        else if (read?.key === "person" || read?.key === "group" || read?.key === "work") {
+          if (!ID.test(read.value)) throw new Error(`${fileName}:${lineNum}: invalid ${read.key} "${read.value}" (expected the id of one .${read.key})`);
+          currentPage[read.key] = read.value;
+        } else if (read?.key === "illustration") currentPage.illustrations = read.value.split(",").map((id2) => id2.trim()).filter(Boolean);
+        else if (read?.key === "photo") {
+          const ids = read.value.split(",").map((id2) => id2.trim()).filter(Boolean);
+          if (ids.includes("camera")) {
+            if (ids.length > 1) throw new Error(`${fileName}:${lineNum}: photo: camera stands alone, without photo ids`);
+            if (currentPage.videos) throw new Error(`${fileName}:${lineNum}: photo: camera stands alone, without a video`);
+            currentPage.camera = true;
+          } else currentPage.photos = ids;
+        } else if (read?.key === "video") {
+          if (currentPage.camera) throw new Error(`${fileName}:${lineNum}: photo: camera stands alone, without a video`);
+          const ids = read.value.split(",").map((id2) => id2.trim()).filter(Boolean);
+          if (ids.length) currentPage.videos = ids;
+        } else if (read?.key === "placeholder") {
+          if (read.value !== "true" && read.value !== "false") throw new Error(`${fileName}:${lineNum}: invalid placeholder "${read.value}" (expected true or false)`);
+          if (read.value === "true") currentPage.placeholder = true;
+        } else if (read?.key === "theme") currentPage.theme = read.value;
+        else if (read?.key === "background") {
+          if (/^#[0-9a-fA-F]{6}$/.test(read.value) || read.value === "{item}") currentPage.background = read.value;
+          else if (/^[a-z0-9][a-z0-9-]*$/.test(read.value)) currentPage.backgroundName = read.value;
+          else throw new Error(`${fileName}:${lineNum}: invalid background "${read.value}" (expected #RRGGBB, {item} or a background name)`);
+        } else if (read?.key === "repeat") {
+          const m = /^(\d+)\s*-\s*(\d+)$/.exec(read.value);
+          const min = m ? parseInt(m[1], 10) : 0;
+          const max = m ? parseInt(m[2], 10) : 0;
+          if (!m || min < 1 || max < min) throw new Error(`${fileName}:${lineNum}: invalid repeat "${read.value}" (expected MIN-MAX, e.g. 2-6, with 1 <= MIN <= MAX)`);
+          currentPage.repeat = { min, max };
+        } else if (read) currentPage.composition = read.value;
         continue;
       }
-      if (key === "scrim") {
-        if (value !== "none") throw new Error(`${fileName}:${lineNum}: invalid scrim "${value}" (expected none; how dark is the brand's photo-look scrim)`);
-        scrim = "none";
-        continue;
+      if (currentExample) {
+        if (indent === 2) {
+          currentExamplePage = null;
+          const pageHead = /^page\s+(\d+)$/.exec(line);
+          if (pageHead) {
+            const n = parseInt(pageHead[1], 10);
+            currentExamplePage = { page: n, texts: {}, line: lineNum, keys: /* @__PURE__ */ new Set() };
+            currentExample.pages.push(currentExamplePage);
+            examplePageLines.set(currentExamplePage, lineNum);
+            continue;
+          }
+          if (line.startsWith("when:")) {
+            const value = line.slice(5).trim();
+            if (!ID.test(value)) throw new Error(`${fileName}:${lineNum}: invalid when "${value}" (expected the name of one .time window or season)`);
+            if (currentExample.when) throw new Error(`${fileName}:${lineNum}: duplicate "when" in example`);
+            currentExample.when = value;
+            continue;
+          }
+          if (line.startsWith("topic:")) {
+            const value = line.slice(6).trim();
+            if (!value) throw new Error(`${fileName}:${lineNum}: empty topic`);
+            if (currentExample.topic) throw new Error(`${fileName}:${lineNum}: duplicate "topic" in example`);
+            currentExample.topic = value;
+            continue;
+          }
+          throw new Error(`${fileName}:${lineNum}: expected "topic:", "when:" or "page N" in example, got "${line}"`);
+        }
+        if (indent === 4 && currentExamplePage) {
+          const read = readKey(line, lineNum, currentExamplePage, ["photo"], false);
+          if (read && "multi" in read) {
+            multiKey = read.multi;
+            multiIndent = 6;
+          } else if (read?.key === "photo") {
+            if (read.value.includes(",")) throw new Error(`${fileName}:${lineNum}: an example page names one photo, the one its texts belong to`);
+            currentExamplePage.photo = read.value;
+          }
+          continue;
+        }
+        throw new Error(`${fileName}:${lineNum}: unexpected indent in example (page N at 2 spaces, its keys at 4)`);
       }
       throw new Error(`${fileName}:${lineNum}: unexpected "${line}"`);
     }
-    if (currentPage) {
-      if (indent !== 2) throw new Error(`${fileName}:${lineNum}: unexpected indent in page (page keys use 2 spaces)`);
-      if (/^when\s*:/.test(line)) throw new Error(`${fileName}:${lineNum}: when: is not a page key: a page about an occasion names its work with "work:" (an event is a work since v0.44); a window or season goes on the story`);
-      const read = readKey(line, lineNum, currentPage, ["purpose", "composition", "illustration", "photo", "video", "placeholder", "theme", "background", "person", "group", "work", "repeat"], true);
-      if (read && "multi" in read) {
-        multiKey = read.multi;
-        multiIndent = 4;
-      } else if (read?.key === "purpose") currentPage.purpose = read.value;
-      else if (read?.key === "person" || read?.key === "group" || read?.key === "work") {
-        if (!ID.test(read.value)) throw new Error(`${fileName}:${lineNum}: invalid ${read.key} "${read.value}" (expected the id of one .${read.key})`);
-        currentPage[read.key] = read.value;
-      } else if (read?.key === "illustration") currentPage.illustrations = read.value.split(",").map((id2) => id2.trim()).filter(Boolean);
-      else if (read?.key === "photo") {
-        const ids = read.value.split(",").map((id2) => id2.trim()).filter(Boolean);
-        if (ids.includes("camera")) {
-          if (ids.length > 1) throw new Error(`${fileName}:${lineNum}: photo: camera stands alone, without photo ids`);
-          if (currentPage.videos) throw new Error(`${fileName}:${lineNum}: photo: camera stands alone, without a video`);
-          currentPage.camera = true;
-        } else currentPage.photos = ids;
-      } else if (read?.key === "video") {
-        if (currentPage.camera) throw new Error(`${fileName}:${lineNum}: photo: camera stands alone, without a video`);
-        const ids = read.value.split(",").map((id2) => id2.trim()).filter(Boolean);
-        if (ids.length) currentPage.videos = ids;
-      } else if (read?.key === "placeholder") {
-        if (read.value !== "true" && read.value !== "false") throw new Error(`${fileName}:${lineNum}: invalid placeholder "${read.value}" (expected true or false)`);
-        if (read.value === "true") currentPage.placeholder = true;
-      } else if (read?.key === "theme") currentPage.theme = read.value;
-      else if (read?.key === "background") {
-        if (/^#[0-9a-fA-F]{6}$/.test(read.value) || read.value === "{item}") currentPage.background = read.value;
-        else if (/^[a-z0-9][a-z0-9-]*$/.test(read.value)) currentPage.backgroundName = read.value;
-        else throw new Error(`${fileName}:${lineNum}: invalid background "${read.value}" (expected #RRGGBB, {item} or a background name)`);
-      } else if (read?.key === "repeat") {
-        const m = /^(\d+)\s*-\s*(\d+)$/.exec(read.value);
-        const min = m ? parseInt(m[1], 10) : 0;
-        const max = m ? parseInt(m[2], 10) : 0;
-        if (!m || min < 1 || max < min) throw new Error(`${fileName}:${lineNum}: invalid repeat "${read.value}" (expected MIN-MAX, e.g. 2-6, with 1 <= MIN <= MAX)`);
-        currentPage.repeat = { min, max };
-      } else if (read) currentPage.composition = read.value;
-      continue;
-    }
-    if (currentExample) {
-      if (indent === 2) {
-        currentExamplePage = null;
-        const pageHead = /^page\s+(\d+)$/.exec(line);
-        if (pageHead) {
-          const n = parseInt(pageHead[1], 10);
-          currentExamplePage = { page: n, texts: {}, line: lineNum, keys: /* @__PURE__ */ new Set() };
-          currentExample.pages.push(currentExamplePage);
-          examplePageLines.set(currentExamplePage, lineNum);
-          continue;
-        }
-        if (line.startsWith("when:")) {
-          const value = line.slice(5).trim();
-          if (!ID.test(value)) throw new Error(`${fileName}:${lineNum}: invalid when "${value}" (expected the name of one .time window or season)`);
-          if (currentExample.when) throw new Error(`${fileName}:${lineNum}: duplicate "when" in example`);
-          currentExample.when = value;
-          continue;
-        }
-        if (line.startsWith("topic:")) {
-          const value = line.slice(6).trim();
-          if (!value) throw new Error(`${fileName}:${lineNum}: empty topic`);
-          if (currentExample.topic) throw new Error(`${fileName}:${lineNum}: duplicate "topic" in example`);
-          currentExample.topic = value;
-          continue;
-        }
-        throw new Error(`${fileName}:${lineNum}: expected "topic:", "when:" or "page N" in example, got "${line}"`);
-      }
-      if (indent === 4 && currentExamplePage) {
-        const read = readKey(line, lineNum, currentExamplePage, ["photo"], false);
-        if (read && "multi" in read) {
-          multiKey = read.multi;
-          multiIndent = 6;
-        } else if (read?.key === "photo") {
-          if (read.value.includes(",")) throw new Error(`${fileName}:${lineNum}: an example page names one photo, the one its texts belong to`);
-          currentExamplePage.photo = read.value;
-        }
-        continue;
-      }
-      throw new Error(`${fileName}:${lineNum}: unexpected indent in example (page N at 2 spaces, its keys at 4)`);
-    }
-    throw new Error(`${fileName}:${lineNum}: unexpected "${line}"`);
-  }
+  });
   if (multiKey) {
     const target = currentExamplePage ?? currentPage;
-    if (!target.texts[multiKey]) throw new Error(`${fileName}:${lines.length}: "${multiKey}:" has no text`);
+    if (!target.texts[multiKey] && !failedKey(multiKey)) report(`${fileName}:${lines.length}: "${multiKey}:" has no text`);
   }
-  if (promptLine && promptLines.length === 0) throw new Error(`${fileName}:${promptLine}: "prompt" has no text (write the brief on the following, indented lines)`);
-  if (!id) throw new Error(`${fileName}: missing story id (add "id:" line)`);
-  if (!format) throw new Error(`${fileName}: missing "format:" line`);
-  if (pages.length === 0) throw new Error(`${fileName}: no pages defined`);
+  if (promptLine && promptLines.length === 0 && !failedWithin(promptLine)) report(`${fileName}:${promptLine}: "prompt" has no text (write the brief on the following, indented lines)`);
+  if (!id && !failedKey("id")) report(`${fileName}: missing story id (add "id:" line)`);
+  if (!format && !failedKey("format")) report(`${fileName}: missing "format:" line`);
+  if (pages.length === 0 && !failedKey("page")) report(`${fileName}: no pages defined`);
   for (const p of pages) {
-    if (!p.purpose) throw new Error(`${fileName}:${p.line}: page without "purpose:"`);
+    if (!p.purpose && !failedKey("purpose")) report(`${fileName}:${p.line}: page without "purpose:"`);
   }
   for (const p of pages) {
     if (!p.placeholder) continue;
-    if (p.camera) throw new Error(`${fileName}:${p.line}: placeholder: true needs photo or video ids to hold the place; photo: camera has none and asks for a photo by itself`);
-    if (!p.photos?.length && !p.videos?.length) throw new Error(`${fileName}:${p.line}: placeholder: true needs a "photo:" or "video:" on the page: its ids hold the place until a person replaces them`);
+    if (p.camera) report(`${fileName}:${p.line}: placeholder: true needs photo or video ids to hold the place; photo: camera has none and asks for a photo by itself`);
+    if (!p.camera && !p.photos?.length && !p.videos?.length && !failedKey("photo") && !failedKey("video")) report(`${fileName}:${p.line}: placeholder: true needs a "photo:" or "video:" on the page: its ids hold the place until a person replaces them`);
   }
   const lists = pages.filter((p) => p.repeat);
-  if (lists.length > 1) throw new Error(`${fileName}:${lists[1].line}: a story has at most one page with "repeat:"`);
+  if (lists.length > 1) report(`${fileName}:${lists[1].line}: a story has at most one page with "repeat:"`);
   for (const p of pages) {
     for (const text of Object.values(p.texts)) {
       const vars = storyTextVariables(text);
-      if (vars.includes("n") && !p.repeat) throw new Error(`${fileName}:${p.line}: "{n}" only on the page with "repeat:", where it counts the copies`);
-      if (vars.includes("count") && lists.length === 0) throw new Error(`${fileName}:${p.line}: "{count}" needs a page with "repeat:"`);
+      if (vars.includes("n") && !p.repeat) report(`${fileName}:${p.line}: "{n}" only on the page with "repeat:", where it counts the copies`);
+      if (vars.includes("count") && lists.length === 0) report(`${fileName}:${p.line}: "{count}" needs a page with "repeat:"`);
     }
   }
   for (const ex of examples) {
-    if (ex.pages.length === 0) throw new Error(`${fileName}:${ex.line}: example without pages`);
+    if (ex.pages.length === 0 && !failedWithin(ex.line)) report(`${fileName}:${ex.line}: example without pages`);
     for (const ep of ex.pages) {
       const page = pages[ep.page - 1];
       const copy = ex.pages.filter((o) => o.page === ep.page).indexOf(ep) + 1;
       const at = `${fileName}:${examplePageLines.get(ep)}`;
-      if (page && copy > 1 && !page.repeat) throw new Error(`${at}: duplicate "page ${ep.page}" in example`);
-      if (page?.repeat && copy > page.repeat.max) throw new Error(`${at}: example has more than ${page.repeat.max} copies of page ${ep.page} (repeat: ${page.repeat.min}-${page.repeat.max})`);
+      if (page && copy > 1 && !page.repeat) report(`${at}: duplicate "page ${ep.page}" in example`);
+      if (page?.repeat && copy > page.repeat.max) report(`${at}: example has more than ${page.repeat.max} copies of page ${ep.page} (repeat: ${page.repeat.min}-${page.repeat.max})`);
     }
     for (const ep of ex.pages) {
       const at = `${fileName}:${examplePageLines.get(ep)}`;
       const page = pages[ep.page - 1];
-      if (!page) throw new Error(`${at}: example fills page ${ep.page}, the story has ${pages.length}`);
-      if (Object.keys(ep.texts).length === 0 && !ep.topic && !ep.photo) throw new Error(`${at}: example page ${ep.page} is empty`);
+      if (!page) {
+        report(`${at}: example fills page ${ep.page}, the story has ${pages.length}`);
+        continue;
+      }
+      if (Object.keys(ep.texts).length === 0 && !ep.topic && !ep.photo && !failedWithin(examplePageLines.get(ep))) report(`${at}: example page ${ep.page} is empty`);
       for (const slot of Object.keys(ep.texts)) {
-        if (page.texts[slot] !== void 0) throw new Error(`${at}: slot "${slot}" is fixed on page ${ep.page} and takes no example text`);
+        if (page.texts[slot] !== void 0) report(`${at}: slot "${slot}" is fixed on page ${ep.page} and takes no example text`);
       }
     }
   }
@@ -5579,12 +5791,131 @@ function checkStory(story, brand, fileName) {
   return problems;
 }
 
+// parser/diagnose.ts
+var PARSERS = {
+  identity: parseIdentityFile,
+  brand: parseBrandFile,
+  format: parseFormatFile,
+  purpose: parsePurposeFile,
+  composition: parseCompositionFile,
+  story: parseStoryFile,
+  place: parsePlaceFile,
+  time: parseTimeFile,
+  person: parsePersonFile,
+  group: parseGroupFile,
+  work: parseWorkFile
+};
+function split(text, file) {
+  if (!text.startsWith(`${file}:`)) return { message: text };
+  const rest = text.slice(file.length + 1);
+  const m = /^(\d+):\s*/.exec(rest);
+  return m ? { line: Number(m[1]), message: rest.slice(m[0].length) } : { message: rest.trimStart() };
+}
+function diagnoseFile({ name, content }) {
+  const extension = name.slice(name.lastIndexOf(".") + 1);
+  if (!Object.hasOwn(PARSERS, extension)) return [];
+  const parse = () => PARSERS[extension](content, name);
+  let parsed;
+  let errors = [];
+  try {
+    parsed = parse();
+  } catch (err) {
+    errors = collect(() => {
+      parsed = parse();
+    });
+    if (!errors.length) errors = [{ message: err instanceof Error ? err.message : String(err) }];
+  }
+  const out = errors.map(({ message, line }) => {
+    const found = split(message, name);
+    const at = found.line ?? line;
+    return { severity: "error", file: name, ...at !== void 0 ? { line: at } : {}, message: found.message };
+  });
+  for (const warning of parsed?.warnings ?? []) {
+    const { line, message } = split(warning, name);
+    out.push({ severity: "warning", file: name, ...line !== void 0 ? { line } : {}, message });
+  }
+  return out.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+}
+function diagnose(files) {
+  return files.flatMap(diagnoseFile);
+}
+
+// parser/locate.ts
+var indentOf2 = (line) => line.length - line.trimStart().length;
+function block(lines, span, header, nth = 1) {
+  let seen = 0;
+  for (let i = span.from; i < span.to; i++) {
+    if (!header.test(lines[i]) || ++seen !== nth) continue;
+    let end = i + 1;
+    while (end < span.to && (lines[end].trim() === "" || indentOf2(lines[end]) > indentOf2(lines[i]))) end++;
+    return { from: i, to: end };
+  }
+  return void 0;
+}
+var escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function locate(content, message) {
+  const lines = content.split("\n");
+  let span = { from: 0, to: lines.length };
+  let narrowed = false;
+  let rest = message;
+  const enter = (prefix, header, nth = () => 1) => {
+    const m = prefix.exec(rest);
+    if (!m) return;
+    const found = block(lines, span, header(m), nth(m));
+    if (!found) return;
+    span = found;
+    narrowed = true;
+    rest = rest.slice(m[0].length);
+  };
+  const find = (test, nth = 1) => {
+    let seen = 0;
+    for (let i = span.from; i < span.to; i++) {
+      if (!lines[i].trimStart().startsWith("#") && test.test(lines[i]) && ++seen === nth) return i + 1;
+    }
+    return void 0;
+  };
+  const here = () => narrowed ? span.from + 1 : void 0;
+  const key = (name, nth = 1) => find(new RegExp(`^\\s*${escape(name)}(:|\\s|$)`), nth);
+  enter(/^example (\d+)(, |: )/, () => /^example\s*$/, (m) => Number(m[1]));
+  if (narrowed) enter(/^page (\d+): /, (m) => new RegExp(`^\\s+page\\s+${m[1]}\\s*$`));
+  else enter(/^page (\d+): /, () => /^page\s*$/, (m) => Number(m[1]));
+  const listed = /^(?:person|group|work) "[^"]+": photo "([^"]+)"/.exec(rest);
+  if (listed) return block(lines, span, new RegExp(`^photo\\s+${escape(listed[1])}\\s*$`))?.from + 1 || void 0;
+  enter(/^(photo|framing) "([^"]+)":? /, (m) => new RegExp(`^${m[1]}\\s+${escape(m[2])}\\s*$`));
+  enter(/^(family) "([^"]+)": /, (m) => new RegExp(`^\\s+${m[1]}\\s+${escape(m[2])}\\s*$`));
+  enter(/^slot "([^"]+)": (?=color )/, (m) => new RegExp(`^slot\\s+${escape(m[1])}\\s*$`));
+  const variable = /variable "(\{[^}]*\})"/.exec(rest);
+  if (variable) return find(new RegExp(escape(variable[1]))) ?? here();
+  const combine = /^combine: ground of "([^"]+)"/.exec(rest);
+  if (combine) return find(new RegExp(`^combine:.*(?<![\\w-])${escape(combine[1])}(?![\\w-])`));
+  const anchored = /^flow: (top|center|bottom) (has a (?:distance|width) for format "([^"]+)")?/.exec(rest);
+  if (anchored) return (anchored[3] ? find(new RegExp(`^\\s*on\\s+${escape(anchored[3])}:`)) : void 0) ?? find(new RegExp(`^flow:\\s+${anchored[1]}\\b`));
+  const twice = /^two flows are anchored to the (\w+)/.exec(rest);
+  if (twice) return find(new RegExp(`^flow:\\s+${twice[1]}\\b`), 2);
+  if (/^more than one \.\w+ has the id/.test(rest)) return key("id");
+  if (/^example \d+, slot /.test(message)) rest = rest.replace(/^slot "([^"]+)".*/, "$1:");
+  const slot = /^(?:slot )"([^"]+)"/.exec(rest);
+  if (slot) return key(slot[1]) ?? here();
+  const names = /names (person|group|work) "/.exec(rest);
+  if (names) return key(names[1]) ?? here();
+  const scoped = /^scope: (audience)/.exec(rest);
+  const lead = scoped?.[1] ?? /^([A-Za-z-]+):/.exec(rest)?.[1] ?? /^([A-Za-z-]+) "/.exec(rest)?.[1] ?? /^(sticky|prompt|placeholder|background)\b/.exec(rest)?.[1];
+  if (!lead) return here();
+  const aliases = { member: "members", purpose: rest.startsWith("purposes") ? "purposes" : "purpose", goal: "goals" };
+  return key(lead) ?? (aliases[lead] ? key(aliases[lead]) : void 0) ?? here();
+}
+
 // parser/checkFiles.ts
 function checkFiles(files) {
   const issues = [];
   const { brand, identity, formats, compositions, purposes, stories, places, time, people, groups, works } = files;
-  const error = (file, message) => issues.push({ severity: "error", file, message });
-  const warning = (file, message) => issues.push({ severity: "warning", file, message });
+  const add = (severity, file, message) => {
+    const source = files.sources?.[file];
+    const line = source === void 0 ? void 0 : locate(source, message);
+    issues.push({ severity, file, ...line !== void 0 ? { line } : {}, message });
+  };
+  const error = (file, message) => add("error", file, message);
+  const warning = (file, message) => add("warning", file, message);
   const errorsOf = (file, problems) => problems.forEach((p) => error(file, p.startsWith(`${file}: `) ? p.slice(file.length + 2) : p));
   const unique = (ext, list) => {
     const seen = /* @__PURE__ */ new Set();
@@ -5804,35 +6135,47 @@ function checkFolder(dir, label = dir, { skip = [] } = {}) {
     if (list.length) counts[ext] = list.length;
     return list;
   };
-  const attempt = (f, fn) => {
+  const sources = {};
+  const paths = {};
+  const at = (file, line, message) => `${file}${line === void 0 ? "" : `:${line}`}: ${message}`;
+  const attempt9 = (f, fn) => {
     try {
       return fn();
     } catch (err) {
-      errors.push(err instanceof Error ? err.message : `${name(f)}: ${String(err)}`);
+      const all = diagnose([{ name: name(f), content: existsSync(f) ? read(f) : "" }]);
+      for (const d of all) (d.severity === "error" ? errors : warnings).push(at(d.file, d.line, d.message));
+      if (!all.some((d) => d.severity === "error")) errors.push(err instanceof Error ? err.message : `${name(f)}: ${String(err)}`);
       return void 0;
     }
+  };
+  const known = (f, ext, parsed) => {
+    if (parsed) {
+      sources[`${parsed.id}.${ext}`] = read(f);
+      paths[`${parsed.id}.${ext}`] = name(f);
+    }
+    return parsed;
   };
   const brandFiles = ofType("brand");
   if (brandFiles.length !== 1) errors.push(`${brandFiles.length ? "more than one" : "no"} .brand file in ${dir}; a brand folder has exactly one`.replace(` in ${dir}`, ` in ${label}`));
   let identity;
-  for (const f of ofType("identity")) identity = attempt(f, () => parseIdentityFile(read(f), name(f))) ?? identity;
+  for (const f of ofType("identity")) identity = attempt9(f, () => parseIdentityFile(read(f), name(f))) ?? identity;
   let brand;
-  for (const f of brandFiles.slice(0, 1)) brand = attempt(f, () => parseBrandFile(read(f), name(f)));
+  for (const f of brandFiles.slice(0, 1)) brand = known(f, "brand", attempt9(f, () => parseBrandFile(read(f), name(f))));
   if (brand?.warnings?.length) warnings.push(...brand.warnings);
   let time = null;
-  for (const f of ofType("time")) time = attempt(f, () => parseTimeFile(read(f), name(f))) ?? time;
-  const collect = (ext, parse) => ofType(ext).flatMap((f) => {
-    const out = attempt(f, () => parse(read(f), name(f)));
+  for (const f of ofType("time")) time = attempt9(f, () => parseTimeFile(read(f), name(f))) ?? time;
+  const collect2 = (ext, parse) => ofType(ext).flatMap((f) => {
+    const out = known(f, ext, attempt9(f, () => parse(read(f), name(f))));
     return out === void 0 ? [] : [out];
   });
-  const people = collect("person", parsePersonFile);
-  const groups = collect("group", parseGroupFile);
-  const works = collect("work", parseWorkFile);
-  const places = collect("place", parsePlaceFile);
-  const formats = collect("format", parseFormatFile);
-  const compositions = collect("composition", parseCompositionFile);
-  const stories = collect("story", parseStoryFile);
-  const purposes = collect("purpose", parsePurposeFile);
+  const people = collect2("person", parsePersonFile);
+  const groups = collect2("group", parseGroupFile);
+  const works = collect2("work", parseWorkFile);
+  const places = collect2("place", parsePlaceFile);
+  const formats = collect2("format", parseFormatFile);
+  const compositions = collect2("composition", parseCompositionFile);
+  const stories = collect2("story", parseStoryFile);
+  const purposes = collect2("purpose", parsePurposeFile);
   for (const p of purposes) if (p.warnings?.length) warnings.push(...p.warnings);
   for (const old of ["photos", "videos"]) {
     if (existsSync(join(dir, old))) errors.push(`${old}/ is media/${old}/ since v0.52; move the folder, then run: npx brand-intent media ${label === "." ? "" : label}`.trimEnd());
@@ -5853,7 +6196,7 @@ function checkFolder(dir, label = dir, { skip = [] } = {}) {
     const current = existsSync(indexFile) ? readFileSync(indexFile, "utf8") : "";
     if (current !== expected) errors.push(`${folder}/index.json is out of date; run: npx brand-intent media ${label === "." ? "" : label}`.trimEnd());
     if (brand) {
-      const library = attempt(indexFile, () => (kind === "photo" ? photoLibrary : videoLibrary)(declared, JSON.parse(expected), name(brandFiles[0])));
+      const library = attempt9(indexFile, () => (kind === "photo" ? photoLibrary : videoLibrary)(declared, JSON.parse(expected), name(brandFiles[0])));
       if (library && kind === "photo") photoIds = library.map((p) => p.id);
       if (library && kind === "video") videoIds = library.map((v) => v.id);
     }
@@ -5861,8 +6204,8 @@ function checkFolder(dir, label = dir, { skip = [] } = {}) {
   for (const f of brand?.finishes ?? []) {
     if (f.src && !existsSync(join(dir, f.src))) errors.push(`${name(brandFiles[0])}: finish "${f.id}" src: ${f.src} is not in the brand folder`);
   }
-  for (const issue of checkFiles({ brand, identity, formats, compositions, purposes, stories, places, time, people, groups, works, photos: photoIds, videos: videoIds })) {
-    (issue.severity === "error" ? errors : warnings).push(`${issue.file}: ${issue.message}`);
+  for (const issue of checkFiles({ brand, identity, formats, compositions, purposes, stories, places, time, people, groups, works, photos: photoIds, videos: videoIds, sources })) {
+    (issue.severity === "error" ? errors : warnings).push(at(paths[issue.file] ?? issue.file, issue.line, issue.message));
   }
   return { errors, warnings, counts };
 }

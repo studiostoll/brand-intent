@@ -14,6 +14,7 @@ import { timeEntry, type ParsedTime, type TimeEntry } from './timeParser';
 import { personLabel, hasSomethingToShow, type ParsedPerson } from './personParser';
 import { groupHasSomethingToShow, type ParsedGroup } from './groupParser';
 import { isHexItem, type ParsedWork } from './workParser';
+import { attempt, failedKey, failedWithin, readLines, report } from './recover';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -311,7 +312,8 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
     inPrompt = false;
   }
 
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0;
+  readLines(lines, () => i, n => { i = n; }, () => { for (; i < lines.length; i++) {
     const lineNum = i + 1;
     const raw = lines[i];
     const line = raw.trim();
@@ -487,51 +489,51 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
     }
 
     throw new Error(`${fileName}:${lineNum}: unexpected "${line}"`);
-  }
+  } });
   if (multiKey) {
     const target = currentExamplePage ?? currentPage!;
-    if (!target.texts[multiKey]) throw new Error(`${fileName}:${lines.length}: "${multiKey}:" has no text`);
+    if (!target.texts[multiKey] && !failedKey(multiKey)) report(`${fileName}:${lines.length}: "${multiKey}:" has no text`);
   }
 
-  if (promptLine && promptLines.length === 0) throw new Error(`${fileName}:${promptLine}: "prompt" has no text (write the brief on the following, indented lines)`);
+  if (promptLine && promptLines.length === 0 && !failedWithin(promptLine)) report(`${fileName}:${promptLine}: "prompt" has no text (write the brief on the following, indented lines)`);
 
-  if (!id) throw new Error(`${fileName}: missing story id (add "id:" line)`);
-  if (!format) throw new Error(`${fileName}: missing "format:" line`);
-  if (pages.length === 0) throw new Error(`${fileName}: no pages defined`);
+  if (!id && !failedKey('id')) report(`${fileName}: missing story id (add "id:" line)`);
+  if (!format && !failedKey('format')) report(`${fileName}: missing "format:" line`);
+  if (pages.length === 0 && !failedKey('page')) report(`${fileName}: no pages defined`);
   for (const p of pages) {
-    if (!p.purpose) throw new Error(`${fileName}:${p.line}: page without "purpose:"`);
+    if (!p.purpose && !failedKey('purpose')) report(`${fileName}:${p.line}: page without "purpose:"`);
   }
   for (const p of pages) {
     if (!p.placeholder) continue;
-    if (p.camera) throw new Error(`${fileName}:${p.line}: placeholder: true needs photo or video ids to hold the place; photo: camera has none and asks for a photo by itself`);
-    if (!p.photos?.length && !p.videos?.length) throw new Error(`${fileName}:${p.line}: placeholder: true needs a "photo:" or "video:" on the page: its ids hold the place until a person replaces them`);
+    if (p.camera) report(`${fileName}:${p.line}: placeholder: true needs photo or video ids to hold the place; photo: camera has none and asks for a photo by itself`);
+    if (!p.camera && !p.photos?.length && !p.videos?.length && !failedKey('photo') && !failedKey('video')) report(`${fileName}:${p.line}: placeholder: true needs a "photo:" or "video:" on the page: its ids hold the place until a person replaces them`);
   }
   const lists = pages.filter(p => p.repeat);
-  if (lists.length > 1) throw new Error(`${fileName}:${lists[1].line}: a story has at most one page with "repeat:"`);
+  if (lists.length > 1) report(`${fileName}:${lists[1].line}: a story has at most one page with "repeat:"`);
   for (const p of pages) {
     for (const text of Object.values(p.texts)) {
       const vars = storyTextVariables(text!);
-      if (vars.includes('n') && !p.repeat) throw new Error(`${fileName}:${p.line}: "{n}" only on the page with "repeat:", where it counts the copies`);
-      if (vars.includes('count') && lists.length === 0) throw new Error(`${fileName}:${p.line}: "{count}" needs a page with "repeat:"`);
+      if (vars.includes('n') && !p.repeat) report(`${fileName}:${p.line}: "{n}" only on the page with "repeat:", where it counts the copies`);
+      if (vars.includes('count') && lists.length === 0) report(`${fileName}:${p.line}: "{count}" needs a page with "repeat:"`);
     }
   }
   for (const ex of examples) {
-    if (ex.pages.length === 0) throw new Error(`${fileName}:${ex.line}: example without pages`);
+    if (ex.pages.length === 0 && !failedWithin(ex.line)) report(`${fileName}:${ex.line}: example without pages`);
     // A page list's page may appear once per copy, any other page once
     for (const ep of ex.pages) {
       const page = pages[ep.page - 1];
       const copy = ex.pages.filter(o => o.page === ep.page).indexOf(ep) + 1;
       const at = `${fileName}:${examplePageLines.get(ep)}`;
-      if (page && copy > 1 && !page.repeat) throw new Error(`${at}: duplicate "page ${ep.page}" in example`);
-      if (page?.repeat && copy > page.repeat.max) throw new Error(`${at}: example has more than ${page.repeat.max} copies of page ${ep.page} (repeat: ${page.repeat.min}-${page.repeat.max})`);
+      if (page && copy > 1 && !page.repeat) report(`${at}: duplicate "page ${ep.page}" in example`);
+      if (page?.repeat && copy > page.repeat.max) report(`${at}: example has more than ${page.repeat.max} copies of page ${ep.page} (repeat: ${page.repeat.min}-${page.repeat.max})`);
     }
     for (const ep of ex.pages) {
       const at = `${fileName}:${examplePageLines.get(ep)}`;
       const page = pages[ep.page - 1];
-      if (!page) throw new Error(`${at}: example fills page ${ep.page}, the story has ${pages.length}`);
-      if (Object.keys(ep.texts).length === 0 && !ep.topic && !ep.photo) throw new Error(`${at}: example page ${ep.page} is empty`);
+      if (!page) { report(`${at}: example fills page ${ep.page}, the story has ${pages.length}`); continue; }
+      if (Object.keys(ep.texts).length === 0 && !ep.topic && !ep.photo && !failedWithin(examplePageLines.get(ep)!)) report(`${at}: example page ${ep.page} is empty`);
       for (const slot of Object.keys(ep.texts)) {
-        if (page.texts[slot as SlotId] !== undefined) throw new Error(`${at}: slot "${slot}" is fixed on page ${ep.page} and takes no example text`);
+        if (page.texts[slot as SlotId] !== undefined) report(`${at}: slot "${slot}" is fixed on page ${ep.page} and takes no example text`);
       }
     }
   }

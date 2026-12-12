@@ -49,6 +49,7 @@ import type { ParsedPerson } from './personParser';
 import type { ParsedGroup } from './groupParser';
 import type { ParsedWork } from './workParser';
 import type { ParsedIconDef } from './icons';
+import { attempt, failedKey, failedUnder, mute, problemCount, readLines, report } from './recover';
 
 // ── Parsed type ────────────────────────────────────────────────────────────────
 
@@ -559,6 +560,15 @@ function resolveThemeSlotValue(
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
 
+/** One entry of a list: what it parses to, or nothing when it failed while collecting. */
+function each<T>(line: number, parse: () => T): T[] {
+  let out: T[] = [];
+  attempt(() => { out = [parse()]; }, line);
+  return out;
+}
+
+const muteUnknownColors = () => mute(/unknown brand color|unknown color|unknown theme|not a known|is not a brand color|is not set \(level|requires at least one theme|is not one of the family/);
+
 // ── Parser ─────────────────────────────────────────────────────────────────────
 
 export function parseBrandFile(content: string, fileName: string): ParsedBrand {
@@ -602,7 +612,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   const colorRulesRaw: Record<string, string> = {};
   let colorRulesDeclared = false;
   let tonesDeclared = false;
-  let tonesStepsRaw: { value: string; line: number } | null = null;
+  let tonesStepsRaw = null as { value: string; line: number } | null;
   const tonesRaw: Array<{ name: string; values: string[]; line: number }> = [];
   type RawSlot = { slot: string; value: string; line: number };
   type RawLevel = { name: string; line: number; slots: RawSlot[] };
@@ -621,6 +631,10 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   const themes: Record<string, Record<string, string>> = {};
   const combineRaw: Array<{ value: string; line: number }> = [];
   const themeDescriptions: Record<string, string> = {};
+  /** Where each block starts, for the problems of a whole theme or asset. */
+  const themeLines = new Map<string, number>();
+  const slotLines = new Map<string, number>();
+  const assetLines = new Map<string, number>();
   const spacingRaw: Record<string, string> = {};
   const dividersRaw: Record<string, Record<string, string>> = {};
   const typographiesRaw: Record<string, Record<string, string>> = {};
@@ -648,7 +662,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   const finishesRaw: Array<{ id: string; line: number; props: Record<string, { value: string; line: number }> }> = [];
   const backgroundsRaw: Array<{ id: string; line: number; props: Record<string, { value: string; line: number }>; points?: Array<{ value: string; line: number }>; mesh?: Array<{ value: string; line: number }>; sub?: 'points' | 'mesh' }> = [];
 
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0;
+  readLines(lines, () => i, n => { i = n; }, () => { for (; i < lines.length; i++) {
     const raw = lines[i];
     const lineNum = i + 1;
     const isIndented = raw.startsWith('  ') || raw.startsWith('\t');
@@ -977,6 +992,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
           const comment = commentIdx !== -1 ? rest.slice(commentIdx).replace(/^\s+#\s*/, '') : '';
           if (!themes[currentThemeName]) themes[currentThemeName] = {};
           themes[currentThemeName][slot] = value; // may be $ref — resolved after parsing
+          slotLines.set(`${currentThemeName} ${slot}`, lineNum);
           if (comment && !themeDescriptions[slot]) {
             themeDescriptions[slot] = comment;
           }
@@ -1322,6 +1338,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     const themeMatch = raw.match(/^theme\s+(\S+)/);
     if (themeMatch) {
       currentThemeName = themeMatch[1];
+      themeLines.set(currentThemeName, lineNum);
       activeBlock = 'theme';
       continue;
     }
@@ -1356,6 +1373,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     const assetMatch = raw.match(/^(logo|photo|video|illustration)\s+(\S+)/);
     if (assetMatch) {
       const [, type, id] = assetMatch;
+      assetLines.set(`${type} ${id}`, lineNum);
       currentAssetId = id;
       activeBlock = type as 'logo' | 'photo' | 'video' | 'illustration';
       const arr = type === 'logo' ? logosRaw : type === 'photo' ? photosRaw : type === 'video' ? videosRaw : illustrationsRaw;
@@ -1410,7 +1428,11 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         // Unknown keys silently ignored for forward compatibility
         break;
     }
-  }
+  } });
+
+  // While collecting: what a colour definition that did not parse would have named is unknown for a reason
+  const colorsFrom = problemCount();
+  if (failedUnder(lines, /^(brand-colors|tones|color-families|levels)\b/)) muteUnknownColors();
 
   // ── Finalise grouped brand-colors (v0.8.0+) ────────────────────────────────
   if (colorGroups.length > 0) {
@@ -1419,14 +1441,14 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     const resolvedNames = new Set<string>();
     for (let gi = 0; gi < colorGroups.length; gi++) {
       const group = colorGroups[gi];
-      for (const entry of group.entries) {
+      for (const entry of group.entries) attempt(() => {
         if (!entry.referencedFrom) {
           // Normal entry — ensure its name doesn't collide (important for flat projection).
           if (resolvedNames.has(entry.name)) {
             throw new Error(`${fileName}: duplicate color name "${entry.name}" in brand-colors`);
           }
           resolvedNames.add(entry.name);
-          continue;
+          return;
         }
         // Reference shape: "<group>.<role>"
         const [refGroupKey, refRole] = entry.referencedFrom.split('.');
@@ -1451,7 +1473,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         entry.hex = target.hex;
         entry.name = target.name;
         // Don't add referenced name to resolvedNames — it's already registered under the target.
-      }
+      });
 
       // Apply default selection rule for identity groups.
       if (group.key !== 'neutral' && group.entries.length > 0) {
@@ -1466,7 +1488,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       if (group.key === 'neutral') {
         for (const entry of group.entries) {
           if (entry.role && !NEUTRAL_ROLES.has(entry.role as NeutralRole)) {
-            throw new Error(
+            report(
               `${fileName}: neutral entry "${entry.name}" role "${entry.role}" is not in the fixed vocabulary (light | subtle | mid | muted | dark)`,
             );
           }
@@ -1502,13 +1524,13 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       }
       return n;
     };
-    if (colorRulesRaw.text !== undefined) rules.text = num('text');
-    if (colorRulesRaw.figure !== undefined) rules.figure = num('figure');
+    if (colorRulesRaw.text !== undefined) attempt(() => { rules.text = num('text'); });
+    if (colorRulesRaw.figure !== undefined) attempt(() => { rules.figure = num('figure'); });
     if (colorRulesRaw.avoid !== undefined) {
       for (const combo of colorRulesRaw.avoid.split(',').map(c => c.trim()).filter(Boolean)) {
         const parts = combo.split('+').map(c => c.trim());
         if (parts.length !== 2 || !parts.every(t => TONE_CLASSES.has(t as ToneClass))) {
-          throw new Error(`${fileName}: color-rules avoid "${combo}" must be two of light / mid / dark joined by "+"`);
+          report(`${fileName}: color-rules avoid "${combo}" must be two of light / mid / dark joined by "+"`);
         }
         rules.avoid.push([parts[0] as ToneClass, parts[1] as ToneClass]);
       }
@@ -1516,7 +1538,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     if (colorRulesRaw.tones !== undefined) {
       const t = colorRulesRaw.tones.split(',').map(v => parseFloat(v.trim()));
       if (t.length !== 2 || t.some(isNaN) || t[0] >= t[1]) {
-        throw new Error(`${fileName}: color-rules tones must be two ascending contrast values, e.g. "1.8, 4.5"`);
+        report(`${fileName}: color-rules tones must be two ascending contrast values, e.g. "1.8, 4.5"`);
       }
       rules.tones = [t[0], t[1]];
     }
@@ -1524,8 +1546,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   }
 
   // ── Finalise tones: ladders now, names + anchors after the families joined brandColors ──
-  let tones: Tones | undefined;
-  if (tonesDeclared) {
+  let tones = undefined as Tones | undefined;
+  if (tonesDeclared) attempt(() => {
     if (!tonesStepsRaw) throw new Error(`${fileName}: tones needs a "steps:" line`);
     const stepsLine = tonesStepsRaw.line;
     const steps = tonesStepsRaw.value.split(',').map(s => s.trim()).map(s => /^\d+$/.test(s) ? Number(s) : NaN);
@@ -1533,7 +1555,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       throw new Error(`${fileName}:${stepsLine}: tones steps must be ascending whole numbers, e.g. "10, 20, 30", got "${tonesStepsRaw.value}"`);
     }
     tones = { steps, colors: {} };
-    for (const t of tonesRaw) {
+    for (const t of tonesRaw) attempt(() => {
       if (t.values.length !== steps.length) {
         throw new Error(`${fileName}:${t.line}: tones "$${t.name}" has ${t.values.length} values, steps declares ${steps.length}`);
       }
@@ -1543,20 +1565,20 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         if (!hex || !isHex6(hex)) throw new Error(`${fileName}:${t.line}: tones "$${t.name}" value "${v}" is not a 6-digit hex`);
         ladder[steps[i]] = hex;
       });
-      tones.colors[t.name] = ladder;
-    }
-  }
+      tones!.colors[t.name] = ladder;
+    });
+  });
 
   // ── Finalise color-families: colors + flat projection (pairs later, after themes) ──
   let colorFamilies: ColorFamilies | undefined;
   if (familiesDeclared) {
     const order = (familiesProps.order ?? 'cycle') as FamilyOrder;
-    if (!FAMILY_ORDERS.has(order)) throw new Error(`${fileName}: color-families order must be "cycle" or "sequence", got "${order}"`);
+    if (!FAMILY_ORDERS.has(order)) report(`${fileName}: color-families order must be "cycle" or "sequence", got "${order}"`);
     const borrow = (familiesProps.borrow ?? 'both') as FamilyBorrow;
-    if (!FAMILY_BORROWS.has(borrow)) throw new Error(`${fileName}: color-families borrow must be previous / next / both / none, got "${borrow}"`);
+    if (!FAMILY_BORROWS.has(borrow)) report(`${fileName}: color-families borrow must be previous / next / both / none, got "${borrow}"`);
     const distance = familiesProps.distance !== undefined ? Number(familiesProps.distance) : 1;
-    if (!Number.isInteger(distance) || distance < 1) throw new Error(`${fileName}: color-families distance must be a whole number ≥ 1, got "${familiesProps.distance}"`);
-    if (familiesRaw.length === 0) throw new Error(`${fileName}: color-families declares no family`);
+    if (!Number.isInteger(distance) || distance < 1) report(`${fileName}: color-families distance must be a whole number ≥ 1, got "${familiesProps.distance}"`);
+    if (familiesRaw.length === 0) report(`${fileName}: color-families declares no family`);
 
     /** Comma-separated `$refs` to brand-colors (`shared:`, `photo-fallback:`). */
     const colorRefs = (key: string): Array<{ name: string; hex: string }> =>
@@ -1567,11 +1589,13 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         if (!hex || !isHex6(hex)) throw new Error(`${fileName}: color-families ${key} "${ref}" is not a known 6-digit brand color`);
         return { name: ref.slice(1), hex };
       });
-    const shared = colorRefs('shared');
-    const photoFallback = colorRefs('photo-fallback');
+    let shared: Array<{ name: string; hex: string }> = [];
+    let photoFallback: Array<{ name: string; hex: string }> = [];
+    attempt(() => { shared = colorRefs('shared'); });
+    attempt(() => { photoFallback = colorRefs('photo-fallback'); });
 
     const families: ColorFamily[] = [];
-    for (const raw of familiesRaw) {
+    for (const raw of familiesRaw) attempt(() => {
       const counts: Record<string, number> = {};
       for (const c of raw.colors) counts[c.role] = (counts[c.role] ?? 0) + 1;
       if (counts.core !== 1) throw new Error(`${fileName}:${raw.line}: family "${raw.name}" needs exactly one core color`);
@@ -1608,12 +1632,12 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         brandColors[c.key] = c.hex;
       }
       families.push({ name: raw.name, ...(raw.season ? { season: raw.season } : {}), colors, pairs: [] });
-    }
+    }, raw.line);
     // Families without a season next to seasonal ones are hand-picked contexts: off the cycle, never in season.
     const seasonal = familiesRaw.filter(f => f.season !== undefined);
     for (const f of seasonal) {
       const twin = seasonal.find(o => o !== f && o.season === f.season);
-      if (twin) throw new Error(`${fileName}:${f.line}: families "${twin.name}" and "${f.name}" both name season "${f.season}"`);
+      if (twin) report(`${fileName}:${f.line}: families "${twin.name}" and "${f.name}" both name season "${f.season}"`);
     }
     colorFamilies = { order, borrow, distance, shared, ...(photoFallback.length > 0 ? { photoFallback } : {}), families };
     if (borrow !== 'none' && reachCoversAll(cycleMembers(families).length, { order, borrow, distance })) {
@@ -1624,18 +1648,21 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
 
   // Tones belong to a declared color, and that color's own hex sits on its ladder (the anchor).
   if (tones) {
-    for (const t of tonesRaw) {
+    for (const t of tonesRaw) attempt(() => {
+      if (!tones!.colors[t.name]) return; // its ladder did not parse
       const own = brandColors[t.name] ? normalizeHex(brandColors[t.name]) : null;
       if (!own) throw new Error(`${fileName}:${t.line}: tones "$${t.name}" is not a brand color or family color`);
-      if (!Object.values(tones.colors[t.name]).includes(own)) {
+      if (!Object.values(tones!.colors[t.name]).includes(own)) {
         throw new Error(`${fileName}:${t.line}: tones "$${t.name}" must contain its own hex ${own} on one of its steps`);
       }
-    }
+    });
     result.tones = tones;
   }
 
+  if (problemCount() > colorsFrom) muteUnknownColors();
+
   // ── Finalise levels: every family × level resolves all slots ──────────────
-  if (levelsDeclared) {
+  if (levelsDeclared) attempt(() => {
     if (!colorFamilies) throw new Error(`${fileName}: levels needs a color-families block`);
     if (levelsRaw.length === 0) throw new Error(`${fileName}: levels declares no level`);
     const names = levelsRaw.map(l => l.name);
@@ -1644,8 +1671,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       if (/^(p|a1|a2)$/i.test(l.name)) throw new Error(`${fileName}:${l.line}: level name "${l.name}" is reserved (family shorthand)`);
     }
     const cells: Levels['cells'] = {};
-    colorFamilies.families.forEach((family, index) => {
-      const raw = familiesRaw[index];
+    colorFamilies.families.forEach(family => attempt(() => {
+      const raw = familiesRaw.find(f => f.name === family.name)!;
       for (const o of raw.levels) {
         if (!levelByKey.has(o.name.toLowerCase())) throw new Error(`${fileName}:${o.line}: family "${family.name}" overrides unknown level "${o.name}"`);
       }
@@ -1702,16 +1729,17 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         return hex;
       };
       cells[family.name] = {};
-      for (const level of levelsRaw) {
+      for (const level of levelsRaw) attempt(() => {
         const cell = {} as Record<LevelSlot, string>;
         for (const slot of LEVEL_SLOTS) cell[slot] = resolve(level, slot, []);
         cells[family.name][level.name] = cell;
         if (colorRulesDeclared) colorWarnings.push(...levelRuleViolations(family.name, level.name, cell, rules));
-      }
-    });
+      });
+    }, familiesRaw.find(f => f.name === family.name)!.line));
     result.levels = { names, cells };
-  } else if (familiesRaw.some(f => f.signal || f.levels.length > 0)) {
-    throw new Error(`${fileName}: family signal: / level overrides need a levels block`);
+  });
+  else if (familiesRaw.some(f => f.signal || f.levels.length > 0)) {
+    report(`${fileName}: family signal: / level overrides need a levels block`);
   }
 
   // Store brand colors (flat projection)
@@ -1727,7 +1755,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       if (!STATE_KEYS.has(key)) continue; // forward-compat: ignore unknown
       const hex = normalizeHex(value);
       if (!hex) {
-        throw new Error(`${fileName}: state-colors "${key}" value "${value}" is not a valid hex`);
+        report(`${fileName}: state-colors "${key}" value "${value}" is not a valid hex`);
+        continue;
       }
       (state as Record<string, string>)[key] = hex;
     }
@@ -1756,7 +1785,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   }
 
   // ── Minimum-structure validation for color-mode: guided ───────────────────
-  if (result.colorMode === 'guided' && !(colorFamilies && colorFamilies.families.length >= 2)) {
+  if (result.colorMode === 'guided' && !(colorFamilies && colorFamilies.families.length >= 2)) attempt(() => {
     if (colorGroups.length === 0) {
       throw new Error(
         `${fileName}: color-mode: guided requires grouped brand-colors syntax or a color-families block with at least two families — flat syntax alone is not sufficient.`,
@@ -1780,7 +1809,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     if (primary.entries.length === 0) {
       throw new Error(`${fileName}: color-mode: guided requires primary group to have at least one color`);
     }
-  }
+  });
 
   // Finalise inline tokens — resolve $ref values against brandColors, apply optional alpha.
   //
@@ -1800,7 +1829,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   const neutralText = ['dark', 'light']
     .map(role => neutral?.entries.find(e => e.role === role)?.hex)
     .filter((h): h is string => !!h);
-  for (const [name, theme] of Object.entries(themes)) {
+  for (const [name, theme] of Object.entries(themes)) attempt(() => {
     if (theme['gradient'] !== undefined) {
       const id = theme['gradient'].split('/').pop()?.replace(/\.[a-z]+$/i, '').toLowerCase() || name.toLowerCase();
       throw new Error(`${fileName}: theme "${name}": gradient: is replaced by a background block (v0.61). Write:\n\nbackground ${id}\n  kind:   gradient\n  src:    ${theme['gradient']}\n  themes: ${name}\n`);
@@ -1810,9 +1839,9 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       if (theme[key] !== undefined) { pairRaw[key] = theme[key]; delete theme[key]; }
     }
     for (const [slot, value] of Object.entries(theme)) {
-      theme[slot] = resolveThemeSlotValue(value, brandColors, fileName, slot, tones?.colors);
+      attempt(() => { theme[slot] = resolveThemeSlotValue(value, brandColors, fileName, slot, tones?.colors); }, slotLines.get(`${name} ${slot}`));
     }
-    if (Object.keys(pairRaw).length === 0) continue;
+    if (Object.keys(pairRaw).length === 0) return;
     if (!pairRaw.ground || !pairRaw.figure) {
       throw new Error(`${fileName}: theme "${name}" needs both "ground:" and "figure:" (pair theme), or neither`);
     }
@@ -1835,7 +1864,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     }
     themes[name] = { ...derivePairSlots(ground, figure, text), ...theme };
     themePairs[name] = { ground, figure, text };
-  }
+  }, themeLines.get(name));
 
   // Family pairs → checked; valid ones become themes named `{Family}-{n}` (n = declared position).
   if (colorFamilies) {
@@ -1845,8 +1874,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       return raw ? normalizeHex(raw) ?? undefined : undefined;
     });
     colorFamilies.families.forEach((family, index) => {
-      const raw = familiesRaw[index];
-      raw.pairs.forEach((p, n) => {
+      const raw = familiesRaw.find(f => f.name === family.name)!;
+      raw.pairs.forEach((p, n) => attempt(() => {
         const resolve = (value: string) => {
           const found = value.startsWith('$') ? lookupColorRef(value.slice(1), brandColors, tones?.colors) : value;
           const hex = found ? normalizeHex(found) : null;
@@ -1867,9 +1896,9 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
           family.pairs.push(check);
           colorWarnings.push(`${themeName} (${check.ground} / ${check.figure}) rejected: ${check.reasons.join('; ')}`);
         }
-      });
-      if (raw.strong) {
-        const { value, line } = raw.strong;
+      }, p.line));
+      if (raw.strong) attempt(() => {
+        const { value, line } = raw.strong!;
         const parts = value.split('/').map(p => p.trim());
         if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error(`${fileName}:${line}: family "${family.name}" strong must be "ground / figure", got "${value}"`);
         const [ground, figure] = parts.map(part => {
@@ -1893,7 +1922,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
           if (!pair.textPasses) colorWarnings.push(`${pair.theme}: strong pair text ${figure} on ${ground} is ${ratio.toFixed(2)}:1, below ${rules.text}:1`);
         }
         else colorWarnings.push(`${family.name}: strong: ${value} is not one of the family's valid pairs — ignored`);
-      }
+      }, raw.strong.line);
     });
   }
 
@@ -1906,7 +1935,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
 
   // Backgrounds: a gradient names its themes (its colours are theirs);
   // a pattern takes its one colour from the ground, so it fits any theme.
-  const backgrounds: ParsedBackgroundDef[] = backgroundsRaw.map(({ id, line, props, points, mesh }) => {
+  const backgrounds: ParsedBackgroundDef[] = backgroundsRaw.flatMap(entry => each(entry.line, () => {
+    const { id, line, props, points, mesh } = entry;
     const kind = props['kind']?.value;
     if (kind !== 'gradient' && kind !== 'pattern') throw new Error(`${fileName}:${line}: background "${id}" needs "kind: gradient" or "kind: pattern"${kind ? `, got "${kind}"` : ''}`);
     const known = new Set(kind === 'gradient' ? (points || mesh ? ['label', 'kind', 'themes', 'size', 'motion'] : ['label', 'kind', 'themes', 'src', 'motion']) : ['label', 'kind', 'themes', 'generator', 'tone']);
@@ -1976,11 +2006,12 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       def.tone = tone;
     }
     return def;
-  });
+  }));
 
   // Finishes: grain or an image over the whole page. A page has at most one,
   // so two finishes may not cover the same theme.
-  const finishes: ParsedFinishDef[] = finishesRaw.map(({ id, line, props }) => {
+  const finishes: ParsedFinishDef[] = finishesRaw.flatMap(entry => each(entry.line, () => {
+    const { id, line, props } = entry;
     const kind = props['kind']?.value;
     if (kind !== 'grain' && kind !== 'image') throw new Error(`${fileName}:${line}: finish "${id}" needs "kind: grain" or "kind: image"${kind ? `, got "${kind}"` : ''}`);
     const common = ['label', 'kind', 'themes', 'blend', 'opacity'];
@@ -2035,13 +2066,13 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       }
     }
     return def;
-  });
+  }));
   for (let i = 0; i < finishes.length; i++) {
     for (let j = 0; j < i; j++) {
       const a = finishes[j], b = finishes[i];
       const shared = !a.themes || !b.themes ? (a.themes ?? b.themes ?? Object.keys(themes)) : a.themes.filter(t => b.themes!.includes(t));
-      if (!a.themes && !b.themes) throw new Error(`${fileName}:${finishesRaw[i].line}: finishes "${a.id}" and "${b.id}" both lie on every page; a page has one finish, so give them themes:`);
-      if (shared.length > 0) throw new Error(`${fileName}:${finishesRaw[i].line}: finishes "${a.id}" and "${b.id}" both lie on theme "${shared[0]}"; a page has one finish`);
+      if (!a.themes && !b.themes) report(`${fileName}:${finishesRaw.find(f => f.id === b.id)!.line}: finishes "${a.id}" and "${b.id}" both lie on every page; a page has one finish, so give them themes:`);
+      if (shared.length > 0) report(`${fileName}:${finishesRaw.find(f => f.id === b.id)!.line}: finishes "${a.id}" and "${b.id}" both lie on theme "${shared[0]}"; a page has one finish`);
     }
   }
 
@@ -2063,7 +2094,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
 
   // combine: themes whose grounds and text colors may be put together
   const combined = new Set<string>();
-  const combine = combineRaw.map(({ value, line }) => {
+  const combine = combineRaw.flatMap(({ value, line }) => each(line, () => {
     const names = value.split(',').map(t => t.trim()).filter(Boolean);
     if (names.length < 2) throw new Error(`${fileName}:${line}: combine: needs two or more themes, got "${value}"`);
     for (const t of names) {
@@ -2073,12 +2104,12 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       combined.add(t);
     }
     return names;
-  });
+  }));
   if (combine.length > 0) result.combine = combine;
 
   // color-mode: brand starts pages from a declared theme, so it needs at least one.
   if (result.colorMode === 'brand' && Object.keys(themes).length === 0 && !result.levels) {
-    throw new Error(`${fileName}: color-mode: brand requires at least one theme (a theme block or a valid color-families pair)`);
+    report(`${fileName}: color-mode: brand requires at least one theme (a theme block or a valid color-families pair)`);
   }
 
   if (Object.keys(themes).length > 0) {
@@ -2221,8 +2252,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   for (const [kind, arr] of [['logo', logosRaw], ['video', videosRaw], ['illustration', illustrationsRaw]] as const) {
     for (const key of photoOnly) {
       const a = arr.find(r => r.props[key]);
-      if (a && key === 'group') throw new Error(`${fileName}: ${kind} "${a.id}": group: names a .group and is for photos only; a library section is the subfolder since v0.46`);
-      if (a) throw new Error(`${fileName}: ${kind} "${a.id}": ${key}: is for photos only`);
+      if (a && key === 'group') { report(`${fileName}: ${kind} "${a.id}": group: names a .group and is for photos only; a library section is the subfolder since v0.46`, assetLines.get(`${kind} ${a.id}`)); continue; }
+      if (a) report(`${fileName}: ${kind} "${a.id}": ${key}: is for photos only`, assetLines.get(`${kind} ${a.id}`));
     }
   }
   // The library section is the subfolder, never a key.
@@ -2230,18 +2261,18 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   // found by `photoLibrary` and `videoLibrary`.
   for (const [kind, arr, since, ext] of [['photo', photosRaw, 'v0.46', 'jpg'], ['video', videosRaw, 'v0.52', 'mp4']] as const) {
     for (const p of arr) {
-      if (p.props['src'] !== undefined) throw new Error(`${fileName}: ${kind} "${p.id}": src: is gone since ${since}; the file name is the id, put the file at media/${kind}s/${p.id}.${ext} or in a folder below media/${kind}s/`);
-      if (!/^[a-z][a-z0-9-]*$/.test(p.id)) throw new Error(`${fileName}: ${kind} "${p.id}": the id is the file name and must be lowercase kebab-case`);
+      if (p.props['src'] !== undefined) report(`${fileName}: ${kind} "${p.id}": src: is gone since ${since}; the file name is the id, put the file at media/${kind}s/${p.id}.${ext} or in a folder below media/${kind}s/`, assetLines.get(`${kind} ${p.id}`));
+      if (!/^[a-z][a-z0-9-]*$/.test(p.id)) report(`${fileName}: ${kind} "${p.id}": the id is the file name and must be lowercase kebab-case`, assetLines.get(`${kind} ${p.id}`));
     }
   }
   for (const [kind, arr] of [['logo', logosRaw], ['photo', photosRaw], ['video', videosRaw], ['illustration', illustrationsRaw]] as const) {
     for (const a of arr) {
-      if (a.props['section'] !== undefined) throw new Error(`${fileName}: ${kind} "${a.id}": section: is gone since v0.46; the section is the subfolder, put the file in ${kind === 'illustration' ? 'its folder' : kind === 'logo' ? 'logos' : `media/${kind}s`}/<section>/`);
+      if (a.props['section'] !== undefined) report(`${fileName}: ${kind} "${a.id}": section: is gone since v0.46; the section is the subfolder, put the file in ${kind === 'illustration' ? 'its folder' : kind === 'logo' ? 'logos' : `media/${kind}s`}/<section>/`, assetLines.get(`${kind} ${a.id}`));
       const src = a.props['src'] ?? '';
-      if (src.split('/').length > 3) throw new Error(`${fileName}: ${kind} "${a.id}": src: "${src}" is nested too deep; one subfolder (the section) is the limit`);
+      if (src.split('/').length > 3) report(`${fileName}: ${kind} "${a.id}": src: "${src}" is nested too deep; one subfolder (the section) is the limit`, assetLines.get(`${kind} ${a.id}`));
     }
   }
-  for (const p of photosRaw) {
+  for (const p of photosRaw) attempt(() => {
     // when:, person:, group: and work: name .time, .person, .group and .work entries; `checkBrand` resolves them
     for (const key of ['when', 'person', 'group', 'work'] as const) {
       const value = p.props[key];
@@ -2258,7 +2289,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     for (const v of [...(focus && focus !== 'none' ? focus.split(/\s+/) : []), ...(horizon && horizon !== 'none' ? [horizon] : [])]) {
       if (parsePercent(v) > 100) throw new Error(`${fileName}: photo "${p.id}": ${v} is above 100%`);
     }
-  }
+  }, assetLines.get(`photo ${p.id}`));
 
   if (logosRaw.length > 0 || photosRaw.length > 0 || videosRaw.length > 0 || illustrationsRaw.length > 0) {
     result.assets = {};
@@ -2292,15 +2323,15 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
 
   // Finalise icon set — font glyphs need a declared font (bare `font U+…` → first font).
   if (iconsDeclared) {
-    if (icons.length === 0) throw new Error(`${fileName}: icons block is empty`);
+    if (icons.length === 0 && !failedUnder(lines, /^icons\b/)) report(`${fileName}: icons block is empty`);
     const fontNames = Object.keys(result.fonts ?? {});
     for (const icon of icons) {
       if (icon.source.kind !== 'font') continue;
       if (!icon.source.font) {
-        if (fontNames.length === 0) throw new Error(`${fileName}: icon "${icon.id}" uses a font glyph, but no font block is declared`);
+        if (fontNames.length === 0) report(`${fileName}: icon "${icon.id}" uses a font glyph, but no font block is declared`);
         icon.source.font = fontNames[0];
       } else if (!fontNames.includes(icon.source.font)) {
-        throw new Error(`${fileName}: icon "${icon.id}" references unknown font "$${icon.source.font}"`);
+        report(`${fileName}: icon "${icon.id}" references unknown font "$${icon.source.font}"`);
       }
     }
     result.icons = icons;
@@ -2310,7 +2341,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   if (counterDeclared) {
     const known = new Set(['format', 'typography', 'shape', 'size', 'padding']);
     for (const [key, { line }] of Object.entries(counterRaw)) {
-      if (!known.has(key)) throw new Error(`${fileName}:${line}: unknown counter property "${key}"`);
+      if (!known.has(key)) report(`${fileName}:${line}: unknown counter property "${key}"`);
     }
     const formats: CounterFormat[] = ['1', '01', '1.', '(1)', 'i'];
     const shapes: CounterShape[] = ['none', 'circle', 'square', 'pill'];
@@ -2318,16 +2349,16 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       const entry = counterRaw[key];
       if (!entry) return fallback;
       const m = entry.value.match(/^(\d+(?:\.\d+)?)(?:em)?$/);
-      if (!m) throw new Error(`${fileName}:${entry.line}: counter ${key} must be a number in em (e.g. "1.2em"), got "${entry.value}"`);
+      if (!m) { report(`${fileName}:${entry.line}: counter ${key} must be a number in em (e.g. "1.2em"), got "${entry.value}"`); return fallback; }
       return parseFloat(m[1]);
     };
     const format = counterRaw['format']?.value ?? '1';
     if (!formats.includes(format as CounterFormat)) {
-      throw new Error(`${fileName}:${counterRaw['format'].line}: counter format must be one of ${formats.join(' | ')}, got "${format}"`);
+      report(`${fileName}:${counterRaw['format'].line}: counter format must be one of ${formats.join(' | ')}, got "${format}"`);
     }
     const shape = counterRaw['shape']?.value ?? 'circle';
     if (!shapes.includes(shape as CounterShape)) {
-      throw new Error(`${fileName}:${counterRaw['shape'].line}: counter shape must be one of ${shapes.join(' | ')}, got "${shape}"`);
+      report(`${fileName}:${counterRaw['shape'].line}: counter shape must be one of ${shapes.join(' | ')}, got "${shape}"`);
     }
     const counter: ParsedCounterDef = {
       format: format as CounterFormat,
@@ -2337,7 +2368,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     };
     const typo = counterRaw['typography'];
     if (typo) {
-      if (!result.typographies?.[typo.value]) throw new Error(`${fileName}:${typo.line}: counter typography "${typo.value}" is not a declared typography`);
+      if (!result.typographies?.[typo.value]) report(`${fileName}:${typo.line}: counter typography "${typo.value}" is not a declared typography`);
       counter.typography = typo.value;
     }
     result.counter = counter;
@@ -2347,20 +2378,20 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   if (cameraDeclared) {
     const known = new Set(['facing', 'grid']);
     for (const [key, { line }] of Object.entries(cameraRaw)) {
-      if (!known.has(key)) throw new Error(`${fileName}:${line}: unknown camera property "${key}"`);
+      if (!known.has(key)) report(`${fileName}:${line}: unknown camera property "${key}"`);
     }
     const facing = cameraRaw['facing']?.value ?? 'rear';
     if (facing !== 'front' && facing !== 'rear') {
-      throw new Error(`${fileName}:${cameraRaw['facing'].line}: camera facing must be front | rear, got "${facing}"`);
+      report(`${fileName}:${cameraRaw['facing'].line}: camera facing must be front | rear, got "${facing}"`);
     }
-    const camera: ParsedCameraDef = { facing };
+    const camera: ParsedCameraDef = { facing: facing as ParsedCameraDef['facing'] };
     const g = cameraRaw['grid'];
     if (g) {
       // "3" → 3 × 3, "3 4" → 3 rows × 4 columns
       const nums = g.value.split(/\s+/).map(Number);
       const [rows, cols = rows] = nums;
       if (nums.length > 2 || ![rows, cols].every(n => Number.isInteger(n) && n >= 2 && n <= 12)) {
-        throw new Error(`${fileName}:${g.line}: camera grid must be "N" or "ROWS COLS" (2–12), got "${g.value}"`);
+        report(`${fileName}:${g.line}: camera grid must be "N" or "ROWS COLS" (2–12), got "${g.value}"`);
       }
       camera.grid = { rows, cols };
     }
@@ -2371,34 +2402,35 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   if (locationDeclared) {
     const known = new Set(['name', 'latitude', 'longitude']);
     for (const [key, { line }] of Object.entries(locationRaw)) {
-      if (!known.has(key)) throw new Error(`${fileName}:${line}: unknown location property "${key}"`);
+      if (!known.has(key)) report(`${fileName}:${line}: unknown location property "${key}"`);
     }
     for (const key of known) {
-      if (!locationRaw[key]?.value) throw new Error(`${fileName}: location needs ${key}:`);
+      if (!locationRaw[key]?.value && !failedKey(key)) report(`${fileName}: location needs ${key}:`);
     }
     const degrees = (key: 'latitude' | 'longitude', limit: number) => {
+      if (!locationRaw[key]?.value) return 0;
       const { value, line } = locationRaw[key];
       const n = Number(value);
       if (!/^-?\d+(\.\d+)?$/.test(value) || Math.abs(n) > limit) {
-        throw new Error(`${fileName}:${line}: location ${key} must be decimal degrees (−${limit} to ${limit}), got "${value}"`);
+        report(`${fileName}:${line}: location ${key} must be decimal degrees (−${limit} to ${limit}), got "${value}"`);
       }
       return n;
     };
-    result.location = { name: locationRaw['name'].value, latitude: degrees('latitude', 90), longitude: degrees('longitude', 180) };
+    result.location = { name: locationRaw['name']?.value, latitude: degrees('latitude', 90), longitude: degrees('longitude', 180) };
   }
 
   // Finalise photo treatment
   if (photoLookDeclared) {
     const keys: PhotoLookKey[] = ['saturation', 'contrast', 'warmth', 'fade', 'mono', 'duotone'];
     for (const [key, { line }] of Object.entries(photoLookRaw)) {
-      if (key !== 'fixed' && key !== 'scrim' && key !== 'scrim-padding' && key !== 'scrim-gap' && key !== 'scrim-ground' && key !== 'scrim-opacity' && !keys.includes(key as PhotoLookKey)) throw new Error(`${fileName}:${line}: unknown photo-look property "${key}"`);
+      if (key !== 'fixed' && key !== 'scrim' && key !== 'scrim-padding' && key !== 'scrim-gap' && key !== 'scrim-ground' && key !== 'scrim-opacity' && !keys.includes(key as PhotoLookKey)) report(`${fileName}:${line}: unknown photo-look property "${key}"`);
     }
     const int = (key: string, min: number, max: number): number => {
       const p = photoLookRaw[key];
       if (!p) return 0;
       const n = Number(p.value);
       if (!/^[+-]?\d+$/.test(p.value) || n < min || n > max) {
-        throw new Error(`${fileName}:${p.line}: photo-look ${key} must be an integer from ${min} to ${max}, got "${p.value}"`);
+        report(`${fileName}:${p.line}: photo-look ${key} must be an integer from ${min} to ${max}, got "${p.value}"`);
       }
       return n;
     };
@@ -2412,30 +2444,31 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     };
     const mono = photoLookRaw['mono'];
     if (mono) {
-      if (mono.value !== '') throw new Error(`${fileName}:${mono.line}: photo-look mono is a flag and takes no value`);
+      if (mono.value !== '') report(`${fileName}:${mono.line}: photo-look mono is a flag and takes no value`);
       look.mono = true;
     }
     const duo = photoLookRaw['duotone'];
     if (duo) {
-      if (mono) throw new Error(`${fileName}:${duo.line}: photo-look cannot be both mono and duotone`);
+      if (mono) report(`${fileName}:${duo.line}: photo-look cannot be both mono and duotone`);
       const refs = duo.value.split(/\s+/);
-      if (refs.length !== 2) throw new Error(`${fileName}:${duo.line}: photo-look duotone must be "SHADOW HIGHLIGHT", got "${duo.value}"`);
+      if (refs.length !== 2) report(`${fileName}:${duo.line}: photo-look duotone must be "SHADOW HIGHLIGHT", got "${duo.value}"`);
       const [shadow, highlight] = refs.map(ref => {
         const found = ref.startsWith('$') ? lookupColorRef(ref.slice(1), brandColors, tones?.colors) : ref;
         if (!found) {
-          throw new Error(`${fileName}:${duo.line}: photo-look duotone references unknown brand color "${ref}"`);
+          report(`${fileName}:${duo.line}: photo-look duotone references unknown brand color "${ref}"`);
+          return ref;
         }
         const hex = normalizeHex(found);
-        if (!hex) throw new Error(`${fileName}:${duo.line}: photo-look duotone colors must be $ref or #HEX, got "${ref}"`);
-        return hex;
+        if (!hex) report(`${fileName}:${duo.line}: photo-look duotone colors must be $ref or #HEX, got "${ref}"`);
+        return hex ?? ref;
       });
       look.duotone = { shadow, highlight };
     }
     const fixed = photoLookRaw['fixed'];
     if (fixed) {
       for (const key of fixed.value.split(/\s+/)) {
-        if (!keys.includes(key as PhotoLookKey)) throw new Error(`${fileName}:${fixed.line}: photo-look fixed lists unknown key "${key}"`);
-        if (!photoLookRaw[key]) throw new Error(`${fileName}:${fixed.line}: photo-look fixed lists "${key}", which is not set`);
+        if (!keys.includes(key as PhotoLookKey)) report(`${fileName}:${fixed.line}: photo-look fixed lists unknown key "${key}"`);
+        if (!photoLookRaw[key]) report(`${fileName}:${fixed.line}: photo-look fixed lists "${key}", which is not set`);
         look.fixed.push(key as PhotoLookKey);
       }
     }
@@ -2443,36 +2476,36 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     if (scrim) {
       const m = /^(\d+)%$/.exec(scrim.value);
       if (!m || Number(m[1]) < 1 || Number(m[1]) > 100) {
-        throw new Error(`${fileName}:${scrim.line}: photo-look scrim must be a percentage from 1% to 100%, got "${scrim.value}"`);
+        report(`${fileName}:${scrim.line}: photo-look scrim must be a percentage from 1% to 100%, got "${scrim.value}"`);
       }
-      look.scrim = Number(m[1]);
+      look.scrim = Number(m?.[1]);
     }
     const scrimPadding = photoLookRaw['scrim-padding'];
     if (scrimPadding) {
       const parts = scrimPadding.value.split(/\s+/);
       if (parts.length > 4 || !parts.every(p => /^\d+(\.\d+)?$/.test(p))) {
-        throw new Error(`${fileName}:${scrimPadding.line}: photo-look scrim-padding must be 1 to 4 numbers (top right bottom left, in cqmin), got "${scrimPadding.value}"`);
+        report(`${fileName}:${scrimPadding.line}: photo-look scrim-padding must be 1 to 4 numbers (top right bottom left, in cqmin), got "${scrimPadding.value}"`);
       }
       const n = parts.map(Number);
       look.scrimPadding = [n[0], n[1] ?? n[0], n[2] ?? n[0], n[3] ?? n[1] ?? n[0]];
     }
     const scrimGap = photoLookRaw['scrim-gap'];
     if (scrimGap) {
-      if (!/^\d+(\.\d+)?$/.test(scrimGap.value)) throw new Error(`${fileName}:${scrimGap.line}: photo-look scrim-gap must be a number (cqmin), got "${scrimGap.value}"`);
+      if (!/^\d+(\.\d+)?$/.test(scrimGap.value)) report(`${fileName}:${scrimGap.line}: photo-look scrim-gap must be a number (cqmin), got "${scrimGap.value}"`);
       look.scrimGap = Number(scrimGap.value);
     }
     const scrimGround = photoLookRaw['scrim-ground'];
     if (scrimGround) {
-      if (scrimGround.value !== 'background' && scrimGround.value !== 'figure') throw new Error(`${fileName}:${scrimGround.line}: photo-look scrim-ground must be background or figure, got "${scrimGround.value}"`);
-      look.scrimGround = scrimGround.value;
+      if (scrimGround.value !== 'background' && scrimGround.value !== 'figure') report(`${fileName}:${scrimGround.line}: photo-look scrim-ground must be background or figure, got "${scrimGround.value}"`);
+      look.scrimGround = scrimGround.value as ParsedPhotoLookDef['scrimGround'];
     }
     const scrimOpacity = photoLookRaw['scrim-opacity'];
     if (scrimOpacity) {
       const m = /^(\d+)%$/.exec(scrimOpacity.value);
       if (!m || Number(m[1]) < 1 || Number(m[1]) > 100) {
-        throw new Error(`${fileName}:${scrimOpacity.line}: photo-look scrim-opacity must be a percentage from 1% to 100%, got "${scrimOpacity.value}"`);
+        report(`${fileName}:${scrimOpacity.line}: photo-look scrim-opacity must be a percentage from 1% to 100%, got "${scrimOpacity.value}"`);
       }
-      look.scrimOpacity = Number(m[1]);
+      look.scrimOpacity = Number(m?.[1]);
     }
     result.photoLook = look;
   }
@@ -2482,15 +2515,15 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     const known = new Set(['label', 'horizon', 'description', 'caption', 'goals']);
     result.framings = framingsRaw.map(({ id, line, props }) => {
       for (const [key, { line: l }] of Object.entries(props)) {
-        if (!known.has(key)) throw new Error(`${fileName}:${l}: unknown framing property "${key}"`);
+        if (!known.has(key)) report(`${fileName}:${l}: unknown framing property "${key}"`);
       }
       const h = props['horizon'];
-      if (!h) throw new Error(`${fileName}:${line}: framing "${id}" needs "horizon: N%" or "horizon: none"`);
+      if (!h && !failedKey('horizon')) report(`${fileName}:${line}: framing "${id}" needs "horizon: N%" or "horizon: none"`);
       let horizon: number | null = null;
-      if (h.value !== 'none') {
+      if (h && h.value !== 'none') {
         const m = h.value.match(/^(\d+(?:\.\d+)?)%$/);
         const n = m ? parseFloat(m[1]) : NaN;
-        if (!(n > 0 && n < 100)) throw new Error(`${fileName}:${h.line}: framing horizon must be a percentage between 0% and 100% or "none", got "${h.value}"`);
+        if (!(n > 0 && n < 100)) report(`${fileName}:${h.line}: framing horizon must be a percentage between 0% and 100% or "none", got "${h.value}"`);
         horizon = n;
       }
       const def: ParsedFramingDef = { id, label: props['label']?.value || id, horizon };
@@ -2504,8 +2537,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   // Validate required fields
   const required: (keyof ParsedBrand)[] = ['id', 'name', 'language', 'locale'];
   for (const field of required) {
-    if (!result[field]) {
-      throw new Error(`${fileName}: missing required field "${field}"`);
+    if (!result[field] && !failedKey(field)) {
+      report(`${fileName}: missing required field "${field}"`);
     }
   }
 

@@ -23,6 +23,7 @@ import type { ParsedGroup } from './groupParser';
 import { checkGroup } from './groupParser';
 import type { ParsedWork } from './workParser';
 import { checkWork } from './workParser';
+import { locate } from './locate';
 
 /** A brand's parsed files. A kind the brand has none of is an empty list. */
 export interface BrandFiles {
@@ -43,6 +44,9 @@ export interface BrandFiles {
   photos?: string[];
   /** The video library's ids (`videoLibrary`); default: the ids of the brand's `video` blocks. */
   videos?: string[];
+  /** The files' texts, keyed as `FileIssue.file` names them ("quote.purpose"). With a file's text given,
+   *  its issues carry the line where they have one. */
+  sources?: Record<string, string>;
 }
 
 export interface FileIssue {
@@ -50,6 +54,8 @@ export interface FileIssue {
   severity: 'error' | 'warning';
   /** The file the issue is in, by id: "quote.purpose". */
   file: string;
+  /** 1-based; only with `BrandFiles.sources`, and only where the issue sits on one line. */
+  line?: number;
   message: string;
 }
 
@@ -57,8 +63,13 @@ export interface FileIssue {
 export function checkFiles(files: BrandFiles): FileIssue[] {
   const issues: FileIssue[] = [];
   const { brand, identity, formats, compositions, purposes, stories, places, time, people, groups, works } = files;
-  const error = (file: string, message: string) => issues.push({ severity: 'error', file, message });
-  const warning = (file: string, message: string) => issues.push({ severity: 'warning', file, message });
+  const add = (severity: FileIssue['severity'], file: string, message: string) => {
+    const source = files.sources?.[file];
+    const line = source === undefined ? undefined : locate(source, message);
+    issues.push({ severity, file, ...(line !== undefined ? { line } : {}), message });
+  };
+  const error = (file: string, message: string) => add('error', file, message);
+  const warning = (file: string, message: string) => add('warning', file, message);
   /** The file checks report "file: message"; here the file is its own field. */
   const errorsOf = (file: string, problems: string[]) => problems.forEach(p => error(file, p.startsWith(`${file}: `) ? p.slice(file.length + 2) : p));
 

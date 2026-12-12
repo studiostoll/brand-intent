@@ -7,6 +7,8 @@
  * No visual properties of any kind.
  */
 
+import { attempt, failedKey, failedWithin, readLines, report } from './recover';
+
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
 export interface ParsedIdentity {
@@ -192,6 +194,8 @@ export function parseIdentityFile(content: string, fileName: string): ParsedIden
   const review: ParsedReview = {};
   let reviewDeclared = false;
 
+  /** Where each block starts: "voice", "audience host". */
+  const blockLines = new Map<string, number>();
   let block: Block = 'top';
   let currentAudience = '';
   let currentAntiAudience = '';
@@ -240,7 +244,8 @@ export function parseIdentityFile(content: string, fileName: string): ParsedIden
     if (block === 'image-theme') flushImageTheme();
   }
 
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0;
+  readLines(lines, () => i, n => { i = n; }, () => { for (; i < lines.length; i++) {
     const raw = lines[i];
     const lineNum = i + 1;
 
@@ -473,6 +478,9 @@ export function parseIdentityFile(content: string, fileName: string): ParsedIden
     }
 
     // ── Block headers ──
+    const header = /^(voice|pillars|audience|anti-audience|image-theme)(?:\s+(.+?))?\s*$/.exec(raw);
+    if (header) blockLines.set(header[2] ? `${header[1]} ${header[2]}` : header[1], lineNum);
+
     if (raw.match(/^voice\s*$/)) {
       flushBlock();
       block = 'voice';
@@ -568,55 +576,55 @@ export function parseIdentityFile(content: string, fileName: string): ParsedIden
       continuationKey = null;
       continue;
     }
-  }
+  } });
 
   // Flush the last free-text block
   flushBlock();
 
   // ── Validation ──────────────────────────────────────────────────────────────
 
-  if (!essence) throw new Error(`${fileName}: missing required field "essence:"`);
-  if (!promise) throw new Error(`${fileName}: missing required field "promise:"`);
-  if (!voice.register) throw new Error(`${fileName}: missing required field "voice.register:"`);
-  if (!voice.persona) throw new Error(`${fileName}: missing required field "voice.persona:"`);
-  if (!voice.always?.length) throw new Error(`${fileName}: voice.always must have at least one rule`);
-  if (!voice.never?.length) throw new Error(`${fileName}: voice.never must have at least one rule`);
-  if (!pillars.primary?.length) throw new Error(`${fileName}: pillars.primary must have at least one topic`);
-  if (!pillars.avoid?.length) throw new Error(`${fileName}: pillars.avoid must have at least one topic`);
-  if (Object.keys(audiences).length === 0) throw new Error(`${fileName}: at least one audience block is required`);
+  if (!essence && !failedKey('essence')) report(`${fileName}: missing required field "essence:"`);
+  if (!promise && !failedKey('promise')) report(`${fileName}: missing required field "promise:"`);
+  if (!voice.register && !failedKey('register')) report(`${fileName}: missing required field "voice.register:"`);
+  if (!voice.persona && !failedKey('persona')) report(`${fileName}: missing required field "voice.persona:"`);
+  if (!voice.always?.length && !failedKey('always')) report(`${fileName}: voice.always must have at least one rule`, blockLines.get('voice'));
+  if (!voice.never?.length && !failedKey('never')) report(`${fileName}: voice.never must have at least one rule`, blockLines.get('voice'));
+  if (!pillars.primary?.length && !failedKey('primary')) report(`${fileName}: pillars.primary must have at least one topic`, blockLines.get('pillars'));
+  if (!pillars.avoid?.length && !failedKey('avoid')) report(`${fileName}: pillars.avoid must have at least one topic`, blockLines.get('pillars'));
+  if (Object.keys(audiences).length === 0 && !failedKey('audience')) report(`${fileName}: at least one audience block is required`);
 
   for (const [id, aud] of Object.entries(audiences)) {
-    if (!aud.label) throw new Error(`${fileName}: audience "${id}" missing required field "label:"`);
-    if (!aud.motivation) throw new Error(`${fileName}: audience "${id}" missing required field "motivation:"`);
-    if (!aud.language) throw new Error(`${fileName}: audience "${id}" missing required field "language:"`);
+    if (!aud.label && !failedKey('label')) report(`${fileName}: audience "${id}" missing required field "label:"`, blockLines.get(`audience ${id}`));
+    if (!aud.motivation && !failedKey('motivation')) report(`${fileName}: audience "${id}" missing required field "motivation:"`, blockLines.get(`audience ${id}`));
+    if (!aud.language && !failedKey('language')) report(`${fileName}: audience "${id}" missing required field "language:"`, blockLines.get(`audience ${id}`));
   }
 
   for (const [id, aa] of Object.entries(antiAudiences)) {
-    if (!aa.label) throw new Error(`${fileName}: anti-audience "${id}" missing required field "label:"`);
-    if (!aa.description) throw new Error(`${fileName}: anti-audience "${id}" missing required field "description:"`);
+    if (!aa.label && !failedKey('label')) report(`${fileName}: anti-audience "${id}" missing required field "label:"`, blockLines.get(`anti-audience ${id}`));
+    if (!aa.description && !failedKey('description')) report(`${fileName}: anti-audience "${id}" missing required field "description:"`, blockLines.get(`anti-audience ${id}`));
   }
 
   const narrativeNames = new Set(narratives.map(n => n.name));
   for (const theme of imageThemes) {
     if (theme.narrative && !narrativeNames.has(theme.narrative)) {
-      throw new Error(`${fileName}: image-theme "${theme.name}" references unknown narrative "${theme.narrative}"`);
+      report(`${fileName}: image-theme "${theme.name}" references unknown narrative "${theme.narrative}"`, blockLines.get(`image-theme ${theme.name}`));
     }
   }
 
   let shareTotal = 0;
   for (const [id, goal] of Object.entries(goals)) {
-    if (!goal.label) throw new Error(`${fileName}:${goal.line}: goal "${id}" missing required field "label:"`);
+    if (!goal.label && !failedKey('label')) report(`${fileName}:${goal.line}: goal "${id}" missing required field "label:"`);
     for (const name of goal.narratives ?? []) {
-      if (!narrativeNames.has(name)) throw new Error(`${fileName}:${goal.line}: goal "${id}" references unknown narrative "${name}"`);
+      if (!narrativeNames.has(name)) report(`${fileName}:${goal.line}: goal "${id}" references unknown narrative "${name}"`);
     }
     shareTotal += goal.share ?? 0;
   }
-  if (shareTotal > 100) throw new Error(`${fileName}: goal shares add up to ${shareTotal}%, more than 100%`);
+  if (shareTotal > 100) report(`${fileName}: goal shares add up to ${shareTotal}%, more than 100%`, goals[Object.keys(goals).filter(id => goals[id].share).pop()!]?.line);
 
   // ── Hex value exclusion rule ──
   const hexPattern = /#[0-9A-Fa-f]{3,8}\b/;
   if (hexPattern.test(content.replace(/#.*$/gm, ''))) {
-    throw new Error(`${fileName}: identity files must not contain hex color values`);
+    report(`${fileName}: identity files must not contain hex color values`);
   }
 
   const result: ParsedIdentity = {
