@@ -2,6 +2,11 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.77 · 12 Dec 2026
+
+- **All files.** `brand-intent check` reports every problem of every file with its line, not only the first; the package exports `diagnose(files)` for the same list. A slot with missing or conflicting properties is reported on its own line; an impossible date such as `2026-13-40` gets a message with its line instead of a crash.
+- **Editor.** The VS Code extension underlines each problem on its line as you type.
+
 ## v0.76 · 12 Dec 2026
 
 - **Purpose.** A `goal:` in a purpose or its examples, and a framing's goals, must name a `goal` block of the `.identity`; `palette:` must name a theme or color family of the `.brand`. `brand-intent check` fails otherwise, and warns when three purposes share the same `context`.
