@@ -2,6 +2,12 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.76 · 12 Dec 2026
+
+- **Purpose.** A `goal:` in a purpose or its examples, and a framing's goals, must name a `goal` block of the `.identity`; `palette:` must name a theme or color family of the `.brand`. `brand-intent check` fails otherwise, and warns when three purposes share the same `context`.
+- **Brand.** A subfolder with a `.brand` of its own, such as `lab/`, is a brand folder of its own: `brand-intent check` leaves it out with a warning.
+- **Reference.** Documents keys that already parsed: `illustration NAME` in the `.brand`; `logo:`, `video:` and `bg-prompt:` in a `.purpose`; `columns:` and `gap:` on a flow slot.
+
 ## v0.75 · 6 Dec 2026
 
 - **Brand.** `combine: Theme, Theme, …` names themes whose grounds and text colors may be put together: the `background` slot of one with every other slot of another. A combination reading below the weakest declared theme of its line, or below the `text:` minimum of `color-rules`, does not exist; `brand-intent check` warns about it. A combination has no name: `palette:`, `theme:` and `themes:` can't name it. The key may repeat; a theme stands in one line.
