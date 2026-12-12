@@ -1,6 +1,6 @@
-# Brand Intent / Specification v0.1
+# Brand Intent / The language
 
-This document defines the formal grammar for all Brand Intent file types: the five layers, stories, and the five fact files a story orchestrates: time, place, person, group and work. For the reasoning behind these decisions, see [DESIGN.md](DESIGN.md).
+This document defines the formal grammar for all Brand Intent file types: the five layers, stories, and the five fact files a story orchestrates: time, place, person, group and work. It describes the language as of the newest release of the `brand-intent` package; where something arrived later than the rest, it names the version. What each release added is in the [changelog](CHANGELOG.md).
 
 ---
 
@@ -359,6 +359,7 @@ The brand file encodes derived expression intent: visual language and operationa
 | `logo NAME` | block | No | Brand-declared logo asset (repeatable) |
 | `photo NAME` | block | No | Brand-declared photo asset (repeatable) |
 | `video NAME` | block | No | Brand-declared video asset (repeatable) |
+| `illustration NAME` | block | No | Brand-declared illustration asset (repeatable) |
 
 ### `brand-colors` Block
 
@@ -1194,9 +1195,11 @@ location
 
 One location per brand. A brand whose sites lie in one area keeps that area here and gives each site a `.place` file.
 
-### `logo NAME`, `photo NAME`, `video NAME` Blocks
+### `logo NAME`, `photo NAME`, `video NAME`, `illustration NAME` Blocks
 
-Brand-declared assets — curated logos, photos, and videos that ship with the brand. Each asset has an id (block header), a display label, and, for logos, a source file path.
+Brand-declared assets — curated logos, photos, videos and illustrations that ship with the brand. Each asset has an id (block header), a display label, and, for logos and illustrations, a source file path.
+
+An illustration is a drawing the brand places on a page beside the text: a composition says where ([`illustration:` placement](#illustration-placement)), a purpose's or a story page's `illustration:` says which. An SVG is coloured with the theme's `illustration` slot, a PNG stays as it is.
 
 **The media libraries are two folders: `media/photos/` and `media/videos/`.** Every image below `media/photos/` is a photo, every video file below `media/videos/` a video (`.mp4`, `.mov`, `.webm`). The id is the file name without extension (`media/photos/Tasting/notizen.jpg` → `notizen`), so a file name is lowercase kebab-case and unique across all folders of its library. A `photo` or `video` block names no file: it adds facts (a label, for a photo `work:`, `focus:` …, for a video `loop`) to the file of its id. A file without a block is in the library with its id as label. Folders are the library's structure, named as written, two levels at most: the first is a section (`Tasting`, `Releases`), the second a group within it (`Releases/Nachtfahrt`). Files directly in the library folder come first, then the sections, newest first by the latest one-off `on:` of the [`.work`](#work-work)s their photos show, the rest in order of first appearance; the groups within a section sort the same way. Each library has an `index.json` that lists its files (paths below the folder); `brand-intent media <brand folder>` writes both, `--check` only compares. Consumers resolve the libraries with `photoLibrary(blocks, files)` and `videoLibrary(blocks, files)`, which reject a block without a file, a file name that is no id, two files of one name and a third folder level. Before v0.46 a photo named its file with `src:` and its section with `section:`; before v0.52 the photos lay in `photos/`, the videos in `videos/` with a `src:` on each `video` block. The parser rejects the keys, `brand-intent check` the old folders.
 
@@ -1242,12 +1245,17 @@ photo old-harbour          # media/photos/Harbour/old-harbour.jpg
 video intro                # media/videos/intro.mp4
   label: Intro Clip
   loop
+
+illustration loaf
+  label: Loaf
+  src: illustrations/loaf.svg
+  aspect: 1.4
 ```
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
 | `label:` | string | No | Display label (defaults to block id) |
-| `src:` | string | Yes (logos) | Path to the asset file (relative to brand base). A subfolder below the top folder is the library section, named as written: `logos/Seasonal/mark.svg` sits in "Seasonal". One subfolder at most. Photos and videos take no `src:`: their file is `media/photos/…/<id>.<ext>` or `media/videos/…/<id>.<ext>` (see above) |
+| `src:` | string | Yes (logos, illustrations) | Path to the asset file (relative to brand base). A subfolder below the top folder is the library section, named as written: `logos/Seasonal/mark.svg` sits in "Seasonal". One subfolder at most. Photos and videos take no `src:`: their file is `media/photos/…/<id>.<ext>` or `media/videos/…/<id>.<ext>` (see above) |
 | `aspect:` | float | No | Aspect ratio (width / height) |
 | `scale:` | float | No | Size multiplier when rendered |
 | `lottie:` | string | No | Path to Lottie JSON (for animated assets) |
@@ -1345,8 +1353,11 @@ The purpose file defines a content type through semantic slots and composes AI c
 | `compositions:` | list | Yes | Valid composition IDs for this purpose |
 | `density:` | enum | No | `light` \| `medium` \| `full` |
 | `palette:` | string | No | Color palette strategy (see below) |
+| `logo:` | string | No | Id of the logo a new page of this purpose shows. Absent: the implementation picks one of the brand's |
 | `illustration:` | string list | No | Illustration ids from the `.brand`, comma-separated. A new page shows one of them. A `.story` page's `illustration:` overrides this list |
 | `photo:` | string list | No | Photo ids from the `.brand`, comma-separated. A new page starts with the first one that is [in season](#when-in-season); none in season → no photo. A `.story` page's `photo:` overrides this list |
+| `video:` | string | No | Id of one video in the [video library](#logo-name-photo-name-video-name-illustration-name-blocks). A new page starts with it on a format that takes moving pictures. A `.story` page's `video:` decides for that page |
+| `bg-prompt:` | string | No | Words for a page that has no picture yet, such as `Show us your loaf`. An implementation may show them in the empty place; they are not part of the page's text. Quotes around them are dropped |
 | `scope` | block | No | Narrows the composed upstream |
 | `context` | block | No | Adds purpose-specific AI context |
 | `voice` | block | No | Purpose-specific writing rules (key-value pairs) |
@@ -1696,7 +1707,7 @@ sticky: bottom s
 **Items** (2-space indent + `|` prefix):
 - `| spacer-TOKEN` spacing (TOKEN: `auto`, `xs`, `s`, `m`, `l`, `xl`, `2xl`, `3xl`)
 - `| divider-VARIANT` divider (VARIANT: `ruler`, `hairline`)
-- `| SLOTID ALIGN [VALIGN]` text slot with alignment
+- `| SLOTID ALIGN [VALIGN] [columns:N] [gap:TOKEN]` text slot with alignment. `columns:N` (1-6) sets this slot's running text in N columns, `gap:TOKEN` the space between them (a spacing token of the `.brand`; `m` without one). A `type: list` slot keeps the `columns:` of its own block
 - `| logo ALIGN [SIZE]` logo
 - `| icon ALIGN [SIZE]` icon
 - `| photo ALIGN [SIZE]` the page photo inside the flow, uncropped (ALIGN default `center`, SIZE default `m`). Its width is a share of the flow width (`s` 1/3, `m` 1/2, `l` 2/3), its height follows the photo's aspect; an app may shrink it when the flow runs out of room. The flow photo is the page's image: there is no background photo, so `image:` must not be written, and only a plain `flow:` (no panel or split) takes one. One per flow. Suits cut-outs (packshots) on the ground colour.
@@ -2631,25 +2642,40 @@ The purpose does not filter `.identity` and `.brand` separately. It filters the 
 
 ### Validation
 
-A parser should warn when:
-- A `context` block restates content from `.identity` (voice guidance, tone descriptions)
-- A `context` block restates content from `.brand` (production parameters)
-- The same context text appears in 3+ purpose files (belongs upstream)
-- A `slot` references a `typography` style not defined in `.brand`
-- A `slot` references a `color` not defined as a theme slot
-- An example, photo, story or page `when:` names an entry the `.time` doesn't declare; a `.brand` still has a `windows` block or a colour family `from:` date; a `.time` still has a `weekly` or `date` block (they are works since v0.44); a `.brand` asset still has a library `group:`
-- A colour family names a season the `.time` doesn't declare, or two families name the same season
+[`brand-intent check`](#file-organization) reports the following. A problem fails the check, a warning doesn't.
+
+Problems:
+
+- A file that doesn't parse. This includes a `.time` with a `weekly` or `date` block (they are works since v0.44), a `.brand` asset with a library `group:`, and two colour families naming the same season
+- A `slot` references a `typography` style not defined in `.brand`, or a `color` not defined as a theme slot
+- A purpose's `framing:` or `palette:` names a framing, theme or colour family the `.brand` doesn't have
+- A purpose's, example's or framing's goal is not defined in `.identity`; a `scope.audience` is not in it
+- A `purposes` entry in `.format` references a non-existent `.purpose` file; a purpose's `compositions:` a non-existent `.composition` file
+- Two purposes, compositions or formats share an id
+- A colour family's `season:`, or an example, photo, story, page or work `when:`, names an entry the `.time` doesn't declare
 - A story, page or photo names a person that doesn't exist; a page of a purpose with `person: required` has no person; a person's `photos:` lists a photo whose `person:` is someone else, or a photo's `person:` isn't in that person's `photos:`; a page of a purpose with `person: required` names a person with neither a quote nor a photo
 - A story, page, person or photo names a group that doesn't exist; a group's `members:` lists a person whose `group:` is another group, or a person's `group:` isn't in that group's `members:`; a group's `photos:` and a photo's `group:` disagree; a page of a purpose with `group: required` has no group, or one with neither a quote nor a photo
-- A story, page, example or photo names a work that doesn't exist; a work's `by:` names an id that is neither a person nor a group; a work's `when:` names an entry the `.time` doesn't declare; a work's `photos:` and a photo's `work:` disagree; a page of a purpose with `work: required` has no work; a page names a work whose `until:` has passed
-- An example `goal:` references a goal not defined in `.identity`
-- A `.purpose` still uses deprecated slot `samples:`
-- An `archetypes` entry references a non-existent `.composition` file
-- A `purposes` entry in `.format` references a non-existent `.purpose` file
+- A story, page, example or photo names a work that doesn't exist; a work's `by:` names an id that is neither a person nor a group; a work's `when:` names an entry the `.time` doesn't declare; a work's `photos:` and a photo's `work:` disagree; a page of a purpose with `work: required` has no work
 - A `.story` references a format, purpose or composition that doesn't exist, a composition its purpose doesn't list, or a slot its purpose doesn't declare or fixes with `value:`
 - A fixed or example text in a `.story` exceeds the slot's limits
 - A `.story` names a place that doesn't exist, or uses a place variable without a place (several places and no `place:`), `{address}` without `address:` or an hours variable without `hours`, `{hours NAME}` without that set, `{new-week-hours}` or `{new-hours-from}` without an `hours from` block
 - A `.story` uses a time variable the `.time` can't give (no `founded:`, no `season`, no such `daily` entry), a person variable without a person, a group variable without a group, or a work variable without a work or one the work can't give (`{price}` without `price:`, `{on}` or `{days-until}` without `on:`, `{time}` without `time:`)
+
+Warnings:
+
+- A purpose has no `compositions:`, or a composition is listed by no purpose
+- A composition has `sticky:` in grid mode, two flows that would overlap, or a distance or width for a format the brand doesn't declare
+- Three or more purposes have the same `context` text: it belongs upstream
+- `palette: strong` without a family that names a `strong:` pair, or a `combine:` pair that is left out for its contrast
+- Keys that are deprecated or ignored: slot `samples:`, `icon:` in a purpose, a `windows` block or a colour family's `from:` date in `.brand`
+- What the `.brand` parser warns about, such as a family's `strong:` pair below the `color-rules` minimum
+- A file in `media/photos/` or `media/videos/` that is no photo or video
+
+Not checked:
+
+- Whether a `context` restates `.identity` or `.brand` in other words. Rules 5 and 6 above are for whoever writes it
+- Whether a person's or a work's `until:` has passed. That depends on the day: implementations don't post such a page
+- Whether the ids in a purpose's `logo:`, `photo:`, `video:` and `illustration:` exist, since an implementation may hold assets the `.brand` doesn't declare
 
 ---
 
@@ -2708,8 +2734,5 @@ project/
 
 The `brand-intent` npm package ships example brands under `examples/`. Run `brand-intent init` to copy them into your own project.
 
-**Checking a brand folder.** `brand-intent check <brand folder>` parses every file and checks the files against each other, with the same checks a consumer runs: a story's purpose, composition, format, theme, photo, time entry, person, group and work exist; a format's `purposes:` and a purpose's `compositions:` name files that exist; a purpose's typography, slot `color:` and framing are in the `.brand`, its `scope` audiences in the `.identity`; the variables in a purpose's examples can be filled; people, groups and works name each other correctly; no two purposes, compositions or formats share an id; `media/photos/index.json` and `media/videos/index.json` are current, both libraries resolve, and no `photos/` or `videos/` folder is left beside the `.brand` file. A composition no purpose lists, a purpose without compositions and `sticky:` in a grid-mode composition are warnings. Everything but the media indexes is one function over parsed files, `checkFiles(files)`, which returns each issue with its severity, file and message, so an application that has already loaded a brand runs the same check without a folder. It prints `✗` for each problem and `!` for each warning, and exits 1 on any problem, so it runs as a CI step. Warnings (an ignored key, a file in `media/photos/` that is no image) never fail it.
+**Checking a brand folder.** `brand-intent check <brand folder>` parses every file and checks the files against each other, with the same checks a consumer runs: a story's purpose, composition, format, theme, photo, time entry, person, group and work exist; goals and `palette:` names are defined; a format's `purposes:` and a purpose's `compositions:` name files that exist; a purpose's typography, slot `color:` and framing are in the `.brand`, its `scope` audiences in the `.identity`; the variables in a purpose's examples can be filled; people, groups and works name each other correctly; no two purposes, compositions or formats share an id; `media/photos/index.json` and `media/videos/index.json` are current, both libraries resolve, and no `photos/` or `videos/` folder is left beside the `.brand` file. A composition no purpose lists, a purpose without compositions and `sticky:` in a grid-mode composition are warnings. Everything but the media indexes is one function over parsed files, `checkFiles(files)`, which returns each issue with its severity, file and message, so an application that has already loaded a brand runs the same check without a folder. It prints `✗` for each problem and `!` for each warning, and exits 1 on any problem, so it runs as a CI step. Warnings (an ignored key, a file in `media/photos/` that is no image) never fail it. A subfolder with a `.brand` of its own, such as a draft or an experiment in `lab/`, is a brand folder of its own: it is left out with a warning, and you check it by naming it. A second `.brand` in one of the brand's own folders (`purposes/`, `compositions/` …) is a problem. [Validation](#validation) lists what is checked.
 
----
-
-*Brand Intent Specification v0.1 / April 2026*

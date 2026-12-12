@@ -177,7 +177,7 @@ if (!command || command === '--help' || command === '-h') {
   console.log('  brand-intent init              Install the Brand Intent and Brief skills for your AI agent');
   console.log('  brand-intent install-skills     Same as init (alias)');
   console.log('  brand-intent media [folder…]    Write media/photos/index.json and media/videos/index.json: the files below them (--check: only compare)');
-  console.log('  brand-intent check [folder…]    Check a brand folder: every file parses, every id it names is there');
+  console.log('  brand-intent check [folder…]    Check a brand folder: every file parses and the files fit each other');
   console.log('');
   console.log('Example:');
   console.log('  npx brand-intent init');

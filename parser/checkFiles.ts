@@ -28,8 +28,8 @@ import { checkWork } from './workParser';
 export interface BrandFiles {
   /** Without a brand, the checks that need one (typography, framing, themes, stories) are skipped. */
   brand?: ParsedBrand;
-  /** Without an identity, `scope.audience` is not checked. */
-  identity?: Pick<ParsedIdentity, 'audiences'>;
+  /** Without an identity, `scope.audience` and goal ids are not checked. */
+  identity?: Pick<ParsedIdentity, 'audiences' | 'goals'>;
   formats: Pick<ParsedFormat, 'id' | 'purposes'>[];
   compositions: (Pick<ParsedComposition, 'id' | 'mode' | 'sticky'> & Partial<Pick<ParsedComposition, 'anchoredFlows'>>)[];
   purposes: ParsedPurpose[];
@@ -153,6 +153,50 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
         }
       }
     });
+  }
+
+  // ── Goals: the identity's `goal NAME` blocks ───────────────────────────────
+  if (identity) {
+    const unknownGoal = (id: string | undefined) => !!id && !Object.hasOwn(identity.goals ?? {}, id);
+    for (const purpose of purposes) {
+      const file = `${purpose.id}.purpose`;
+      if (unknownGoal(purpose.goal)) error(file, `goal "${purpose.goal}" is not in the .identity`);
+      purpose.examples.forEach((example, i) => {
+        if (unknownGoal(example.goal)) error(file, `example ${i + 1}: goal "${example.goal}" is not in the .identity`);
+      });
+    }
+    for (const framing of brand?.framings ?? []) {
+      for (const id of framing.goals ?? []) {
+        if (unknownGoal(id)) error(`${brand!.id}.brand`, `framing "${framing.id}": goal "${id}" is not in the .identity`);
+      }
+    }
+  }
+
+  // ── A purpose's `palette:` names themes and color families of the .brand ──
+  if (brand) {
+    const themes = Object.keys(brand.themes ?? {});
+    const familyNames = (brand.colorFamilies?.families ?? []).map(f => f.name);
+    for (const purpose of purposes) {
+      const file = `${purpose.id}.purpose`;
+      const theme = (name: string) => { if (!themes.includes(name)) error(file, `palette: theme "${name}" is not in the .brand`); };
+      const { palette } = purpose;
+      const rotate = palette?.match(/^rotate\s+(.*)$/);
+      const family = palette?.match(/^family\s+(.*)$/);
+      if (rotate) rotate[1].split(',').map(n => n.trim()).filter(Boolean).forEach(theme);
+      else if (family) { if (!familyNames.includes(family[1])) error(file, `palette: color family "${family[1]}" is not in the .brand`); }
+      else if (palette && palette !== 'dynamic' && palette !== 'strong') theme(palette);
+
+    }
+  }
+
+  // ── The same context in three purposes belongs upstream ────────────────────
+  const contexts = new Map<string, string[]>();
+  for (const p of purposes) {
+    const context = p.context?.trim();
+    if (context) contexts.set(context, [...(contexts.get(context) ?? []), `${p.id}.purpose`]);
+  }
+  for (const [first, ...others] of contexts.values()) {
+    if (others.length >= 2) warning(first, `context: the same text is also in ${others.join(', ')}; it belongs upstream, in the .identity or the .brand`);
   }
 
   // ── `palette: strong` needs a strong pair in every family that can be in season ──

@@ -5670,6 +5670,46 @@ function checkFiles(files) {
       }
     });
   }
+  if (identity) {
+    const unknownGoal = (id) => !!id && !Object.hasOwn(identity.goals ?? {}, id);
+    for (const purpose of purposes) {
+      const file = `${purpose.id}.purpose`;
+      if (unknownGoal(purpose.goal)) error(file, `goal "${purpose.goal}" is not in the .identity`);
+      purpose.examples.forEach((example, i) => {
+        if (unknownGoal(example.goal)) error(file, `example ${i + 1}: goal "${example.goal}" is not in the .identity`);
+      });
+    }
+    for (const framing of brand?.framings ?? []) {
+      for (const id of framing.goals ?? []) {
+        if (unknownGoal(id)) error(`${brand.id}.brand`, `framing "${framing.id}": goal "${id}" is not in the .identity`);
+      }
+    }
+  }
+  if (brand) {
+    const themes = Object.keys(brand.themes ?? {});
+    const familyNames = (brand.colorFamilies?.families ?? []).map((f) => f.name);
+    for (const purpose of purposes) {
+      const file = `${purpose.id}.purpose`;
+      const theme = (name) => {
+        if (!themes.includes(name)) error(file, `palette: theme "${name}" is not in the .brand`);
+      };
+      const { palette } = purpose;
+      const rotate = palette?.match(/^rotate\s+(.*)$/);
+      const family = palette?.match(/^family\s+(.*)$/);
+      if (rotate) rotate[1].split(",").map((n) => n.trim()).filter(Boolean).forEach(theme);
+      else if (family) {
+        if (!familyNames.includes(family[1])) error(file, `palette: color family "${family[1]}" is not in the .brand`);
+      } else if (palette && palette !== "dynamic" && palette !== "strong") theme(palette);
+    }
+  }
+  const contexts = /* @__PURE__ */ new Map();
+  for (const p of purposes) {
+    const context = p.context?.trim();
+    if (context) contexts.set(context, [...contexts.get(context) ?? [], `${p.id}.purpose`]);
+  }
+  for (const [first, ...others] of contexts.values()) {
+    if (others.length >= 2) warning(first, `context: the same text is also in ${others.join(", ")}; it belongs upstream, in the .identity or the .brand`);
+  }
   const asking = purposes.filter((p) => p.palette === "strong");
   if (brand && asking.length) {
     const families = brand.colorFamilies?.families ?? [];
@@ -5736,18 +5776,28 @@ function listMedia(mediaDir, extensions, prefix = "", skipped = []) {
 function mediaIndexText(mediaDir, extensions, skipped) {
   return JSON.stringify(listMedia(mediaDir, extensions, "", skipped), null, 2) + "\n";
 }
-function walk(dir, skip = SKIP_DIRS) {
+var BRAND_DIRS = /* @__PURE__ */ new Set(["formats", "purposes", "compositions", "stories", "places", "people", "groups", "works", "media"]);
+var hasBrandFile = (dir) => readdirSync(dir).some((f) => f.endsWith(".brand") && !f.startsWith("."));
+function walk(dir, skip, nested) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    if (e.isDirectory()) return skip.has(e.name) || e.name.startsWith(".") ? [] : walk(join(dir, e.name), skip);
-    return [join(dir, e.name)];
+    const path = join(dir, e.name);
+    if (!e.isDirectory()) return [path];
+    if (skip.has(e.name) || e.name.startsWith(".")) return [];
+    if (nested && !BRAND_DIRS.has(e.name) && hasBrandFile(path)) {
+      nested.push(path);
+      return [];
+    }
+    return walk(path, skip, nested);
   });
 }
 function checkFolder(dir, label = dir, { skip = [] } = {}) {
   const errors = [];
   const warnings = [];
   const counts = {};
-  const files = walk(dir, /* @__PURE__ */ new Set([...SKIP_DIRS, ...skip]));
+  const nested = [];
+  const files = walk(dir, /* @__PURE__ */ new Set([...SKIP_DIRS, ...skip]), existsSync(dir) && hasBrandFile(dir) ? nested : void 0);
   const name = (f) => relative(dir, f);
+  for (const folder of nested) warnings.push(`${name(folder)}/: has its own .brand, so it is a brand folder of its own and is not checked here`);
   const read = (f) => readFileSync(f, "utf8");
   const ofType = (ext) => {
     const list = files.filter((f) => f.endsWith(`.${ext}`));

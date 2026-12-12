@@ -51,21 +51,37 @@ export interface CheckResult {
   counts: Record<string, number>;
 }
 
-function walk(dir: string, skip: ReadonlySet<string> = SKIP_DIRS): string[] {
+/** The folders a brand folder's own files lie in. A `.brand` in one of them is a second brand file, an error. */
+const BRAND_DIRS = new Set(['formats', 'purposes', 'compositions', 'stories', 'places', 'people', 'groups', 'works', 'media']);
+
+const hasBrandFile = (dir: string) => readdirSync(dir).some(f => f.endsWith('.brand') && !f.startsWith('.'));
+
+/** `nested`: when given, a subfolder with its own .brand is a brand folder of its own: left out and listed there. */
+function walk(dir: string, skip: ReadonlySet<string>, nested?: string[]): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(e => {
-    if (e.isDirectory()) return skip.has(e.name) || e.name.startsWith('.') ? [] : walk(join(dir, e.name), skip);
-    return [join(dir, e.name)];
+    const path = join(dir, e.name);
+    if (!e.isDirectory()) return [path];
+    if (skip.has(e.name) || e.name.startsWith('.')) return [];
+    if (nested && !BRAND_DIRS.has(e.name) && hasBrandFile(path)) { nested.push(path); return []; }
+    return walk(path, skip, nested);
   });
 }
 
-/** Check one brand folder. Never throws: every problem lands in `errors` or `warnings`. */
-/** `skip`: more folder names to leave out, besides the ones a brand repo always keeps (e.g. a folder another version of the language reads). */
+/**
+ * Check one brand folder. Never throws: every problem lands in `errors` or `warnings`.
+ *
+ * A brand folder with its .brand at the top is that brand and nothing else: a subfolder that has a .brand of
+ * its own (a draft, a variant, an experiment such as `lab/`) is not part of it and is not read.
+ * `skip`: more folder names to leave out, besides the ones a brand repo always keeps.
+ */
 export function checkFolder(dir: string, label = dir, { skip = [] }: { skip?: string[] } = {}): CheckResult {
   const errors: string[] = [];
   const warnings: string[] = [];
   const counts: Record<string, number> = {};
-  const files = walk(dir, new Set([...SKIP_DIRS, ...skip]));
+  const nested: string[] = [];
+  const files = walk(dir, new Set([...SKIP_DIRS, ...skip]), existsSync(dir) && hasBrandFile(dir) ? nested : undefined);
   const name = (f: string) => relative(dir, f);
+  for (const folder of nested) warnings.push(`${name(folder)}/: has its own .brand, so it is a brand folder of its own and is not checked here`);
   const read = (f: string) => readFileSync(f, 'utf8');
   const ofType = (ext: string) => {
     const list = files.filter(f => f.endsWith(`.${ext}`));

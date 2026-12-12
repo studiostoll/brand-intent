@@ -13,7 +13,9 @@ import { parsePurposeFile } from '../parser/purposeParser';
 import { parseStoryFile } from '../parser/storyParser';
 import { parsePlaceFile } from '../parser/placeParser';
 import { parseWorkFile } from '../parser/workParser';
-import { readFileSync, readdirSync } from 'node:fs';
+import { checkFolder } from '../cli/check';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 let pass = 0;
@@ -154,6 +156,54 @@ test('palette: strong needs families that name a strong pair', () => {
   const system = (...families: ReturnType<typeof family>[]) => ({ order: 'cycle' as const, borrow: 'both' as const, distance: 1, shared: [], families });
   assertEq(added(f => { purpose(f).palette = 'strong'; f.brand!.colorFamilies = system(family('Dawn', 'Dawn-1'), family('Dusk')); }).filter(i => i.includes('strong')), [`warning ${file}: palette: strong, but family Dusk names no strong: pair`]);
   assertEq(added(f => { purpose(f).palette = 'strong'; f.brand!.colorFamilies = system(family('Dawn', 'Dawn-1')); }).filter(i => i.includes('strong')), []);
+});
+
+test('goal ids of purposes, examples and framings are the identity\'s', () => {
+  const p = purpose(base());
+  const b = base().brand!;
+  assertEq(added(f => { purpose(f).goal = 'sales'; }), [`error ${p.id}.purpose: goal "sales" is not in the .identity`]);
+  assertEq(added(f => { purpose(f).examples[0].goal = 'sales'; }), [`error ${p.id}.purpose: example 1: goal "sales" is not in the .identity`]);
+  assertEq(added(f => { f.brand!.framings![0].goals = ['sales']; }), [`error ${b.id}.brand: framing "${b.framings![0].id}": goal "sales" is not in the .identity`]);
+  assertEq(added(f => { purpose(f).goal = 'constructor'; }).length, 1, 'no inherited keys');
+  assertEq(added(f => { f.identity = undefined; purpose(f).goal = 'sales'; }), [], 'without an identity nothing is checked');
+});
+
+test('palette: names themes and color families of the .brand', () => {
+  const file = `${purpose(base()).id}.purpose`;
+  const [one, two] = Object.keys(base().brand!.themes!);
+  const palette = (value: string, more?: (f: BrandFiles) => void) => added(f => { purpose(f).palette = value; more?.(f); });
+  assertEq(palette('dynamic'), []);
+  assertEq(palette(one), []);
+  assertEq(palette(`rotate ${one}, ${two ?? one}`), []);
+  assertEq(palette('Neon'), [`error ${file}: palette: theme "Neon" is not in the .brand`]);
+  assertEq(palette(`rotate ${one}, Neon`), [`error ${file}: palette: theme "Neon" is not in the .brand`]);
+  assertEq(palette('family Frost'), [`error ${file}: palette: color family "Frost" is not in the .brand`]);
+});
+
+test('the same context in three purposes is a warning', () => {
+  const copies = (n: number) => added(f => {
+    purpose(f).context = 'Read on the way to work.';
+    for (let i = 1; i < n; i++) f.purposes.push({ ...purpose(f), id: `copy-${i}` });
+  }).filter(i => i.includes('context'));
+  assertEq(copies(2), []);
+  assertEq(copies(3), [`warning ${purpose(base()).id}.purpose: context: the same text is also in copy-1.purpose, copy-2.purpose; it belongs upstream, in the .identity or the .brand`]);
+});
+
+test('a subfolder with its own .brand is its own brand folder; a second .brand among the files is still an error', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bi-check-'));
+  try {
+    cpSync(DIR, dir, { recursive: true });
+    const own = checkFolder(dir);
+    mkdirSync(join(dir, 'lab'));
+    cpSync(join(DIR, 'krume.brand'), join(dir, 'lab', 'krume.brand'));
+    writeFileSync(join(dir, 'lab', 'draft.purpose'), 'not a purpose\n');
+    const nested = checkFolder(dir);
+    assertEq(nested.errors, own.errors, 'errors');
+    assertEq(nested.counts, own.counts, 'counts');
+    assertEq(nested.warnings.filter(w => !own.warnings.includes(w)), ['lab/: has its own .brand, so it is a brand folder of its own and is not checked here']);
+    cpSync(join(DIR, 'krume.brand'), join(dir, 'purposes', 'old.brand'));
+    assertEq(checkFolder(dir).errors.some(e => e.startsWith('more than one .brand file')), true, 'second .brand');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
