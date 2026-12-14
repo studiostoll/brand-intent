@@ -2789,13 +2789,19 @@ background ${id}
     };
     const roles = {};
     for (const { kind, roles: list, line: kindLine } of rolesRaw) {
-      if (list.every((r) => r.name === "x" || r.name === "logo-height")) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
+      if (list.every((r) => r.name === "x" || r.name === "logo-height" || r.name === "letter-spacing")) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
       roles[kind] = {};
       for (const { name, value, line } of list) {
         if (name === "x") {
           const m = value.match(/^short\/(\d+(?:\.\d+)?)$/);
           if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: roles ${kind}: x is a share of the short side ("x: short/24"), got "${value}"`);
           (result.rolesX ??= {})[kind] = parseFloat(m[1]);
+          continue;
+        }
+        if (name === "letter-spacing") {
+          const m = value.match(/^(-?\d+(?:\.\d+)?)em$/);
+          if (!m) throw new Error(`${fileName}:${line}: roles ${kind}: letter-spacing is a share of the type's size ("letter-spacing: 0.07em"), got "${value}"`);
+          (result.rolesLetterSpacing ??= {})[kind] = parseFloat(m[1]);
           continue;
         }
         if (name === "logo-height") {

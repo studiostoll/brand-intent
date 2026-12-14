@@ -1003,6 +1003,8 @@ A kind may name its own x: `x: short/24`. Its roles' sizes in x (a style's `cap:
 
 A kind may name its own logo height: `logo-height: 3x`, a count of the kind's x, in place of the `print` block's `logo-height:` for its pieces. `logo-height` is no role name.
 
+A kind may space its type: `letter-spacing: 0.07em`, a share of the type's size, for every line of the kind set in the primary face. A role whose face is another of the brand's fonts keeps that style's own spacing. `letter-spacing` is no role name.
+
 ```
 roles social
   x: short/24

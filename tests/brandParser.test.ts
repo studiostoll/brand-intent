@@ -87,6 +87,14 @@ test('roles: a kind\'s own logo height', () => {
   assertThrows(() => withRoles(`roles shelf\n  logo-height: 3x\n`), /names no role/, 'only a height');
 });
 
+test('roles: a kind\'s letter spacing', () => {
+  const out = withRoles(`roles shelf\n  letter-spacing: 0.07em\n  headline: title\n`);
+  assertEq(out.rolesLetterSpacing, { shelf: 0.07 }, 'letter spacing of the kind');
+  assertEq(out.roles?.shelf, { headline: { style: 'title' } }, 'letter-spacing is no role');
+  assertThrows(() => withRoles(`roles shelf\n  letter-spacing: 7%\n  headline: title\n`), /share of the type/, 'in percent');
+  assertThrows(() => withRoles(`roles shelf\n  letter-spacing: 0.07em\n`), /names no role/, 'only a spacing');
+});
+
 test('typography: label and group', () => {
   const out = parseBrandFile(`${HEADER}typography headline-1\n  weight: 400\n  size: 3\n  lineHeight: 1\n  label: Headline 1   # shown\n  group: Narrative\n`, 'test.brand');
   assertEq(out.typographies?.['headline-1'].label, 'Headline 1', 'label');

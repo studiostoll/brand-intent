@@ -128,6 +128,9 @@ export interface ParsedBrand {
   /** A kind of use's own logo height (`logo-height: 3x` in `roles <kind>`): kind → a count of the kind's x, in place of
    *  the `print` block's `logo-height:` for pieces of that kind. */
   rolesLogoHeight?: Record<string, number>;
+  /** A kind of use's letter spacing (`letter-spacing: 0.07em` in `roles <kind>`): kind → em, for every line of the kind
+   *  set in the primary face; a role whose face is another of the brand's fonts keeps its own. */
+  rolesLetterSpacing?: Record<string, number>;
   /** Named typography styles: name → style definition */
   typographies?: Record<string, ParsedTypographyDef>;
   /** Brand-declared assets: curated logos, photos, videos, illustrations with labels and metadata */
@@ -2310,13 +2313,19 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     };
     const roles: Record<string, Record<string, ParsedRole>> = {};
     for (const { kind, roles: list, line: kindLine } of rolesRaw) {
-      if (list.every(r => r.name === 'x' || r.name === 'logo-height')) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
+      if (list.every(r => r.name === 'x' || r.name === 'logo-height' || r.name === 'letter-spacing')) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
       roles[kind] = {};
       for (const { name, value, line } of list) {
         if (name === 'x') {
           const m = value.match(/^short\/(\d+(?:\.\d+)?)$/);
           if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: roles ${kind}: x is a share of the short side ("x: short/24"), got "${value}"`);
           (result.rolesX ??= {})[kind] = parseFloat(m[1]);
+          continue;
+        }
+        if (name === 'letter-spacing') {
+          const m = value.match(/^(-?\d+(?:\.\d+)?)em$/);
+          if (!m) throw new Error(`${fileName}:${line}: roles ${kind}: letter-spacing is a share of the type's size ("letter-spacing: 0.07em"), got "${value}"`);
+          (result.rolesLetterSpacing ??= {})[kind] = parseFloat(m[1]);
           continue;
         }
         if (name === 'logo-height') {
