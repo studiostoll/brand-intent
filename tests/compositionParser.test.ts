@@ -162,6 +162,13 @@ region foot
 `;
 const sign = (edit: (text: string) => string) => parseCompositionFile(edit(SIGN), 'sign.composition');
 
+test('regions mode: gap: Nx is the distance between the slots of a group', () => {
+  const c = sign(t => t.replace('stack: neighbour 1.5x', 'stack: neighbour 1.5x\n  gap: 1x'));
+  assertEq(c.regions?.[1].groupGapX, 1, 'gap');
+  assertThrows(() => sign(t => t.replace('  group: note\n  stack: neighbour 1.5x', '  gap: 1x')), /no "group:"/, 'no group');
+  assertThrows(() => sign(t => t.replace('stack: neighbour 1.5x', 'stack: neighbour 1.5x\n  gap: 1x\n  gap: 1x')), /twice/, 'twice');
+});
+
 test('regions mode: the full example parses', () => {
   const c = parseCompositionFile(SIGN, 'sign.composition');
   assertEq(c.mode, 'regions', 'mode');

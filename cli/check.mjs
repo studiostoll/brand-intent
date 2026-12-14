@@ -5206,8 +5206,12 @@ function parseCompositionFile(content, fileName) {
             break;
           }
           case "gap": {
-            once(region.gap);
-            if (words.length !== 2) throw new Error(`${at}: invalid gap "${value}" (expected the distance inside an item and between two items, e.g. "1l 4l")`);
+            once(region.gap ?? region.groupGapX);
+            if (words.length === 1 && !isLines(words[0])) {
+              region.groupGapX = xOf(words[0], "gap");
+              break;
+            }
+            if (words.length !== 2) throw new Error(`${at}: invalid gap "${value}" (expected the distance between a group's slots, e.g. "1x", or the one inside an item and between two items, e.g. "1l 4l")`);
             region.gap = { within: linesOf(words[0], "gap"), between: linesOf(words[1], "gap") };
             break;
           }
@@ -5587,6 +5591,8 @@ function parseCompositionFile(content, fileName) {
       if (r.balanceRows && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
       if (r.balanceRows && (r.breakEntries || r.breakLines)) throw new Error(`${at}: region "${r.id}": "balance: rows" sets whole items in rows, it breaks none ("break:")`);
       if (r.gap && !r.columns) throw new Error(`${at}: region "${r.id}": "gap:" is the distance between items down its columns, it has none`);
+      if (r.groupGapX !== void 0 && !r.group) throw new Error(`${at}: region "${r.id}": "gap: ${r.groupGapX}x" is the distance between a group's slots, it has no "group:"`);
+      if (r.groupGapX !== void 0 && r.groupGaps) throw new Error(`${at}: region "${r.id}": the distances of its group are named twice ("gap:" and in "group:")`);
       if (r.balanceColumns && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
       if ((r.breakEntries || r.breakLines) && !r.columns) throw new Error(`${at}: region "${r.id}": "break:" is how its items break between its columns, it has none`);
       if (r.columns && (r.fields === "content" || r.fields === "line")) throw new Error(`${at}: region "${r.id}": its items flow down its columns and fill its fields ("fields: rest" or "A-B")`);
@@ -7150,6 +7156,7 @@ function checkFiles(files) {
             if (r.stack && "neighbour" in r.stack && r.stack.gapX !== void 0 && print?.unit !== void 0 && !print.spacers?.includes(r.stack.gapX)) {
               say(`${where}: stack distance ${r.stack.gapX}x is not one of the brand's print spacers`);
             }
+            if (r.groupGapX !== void 0 && print?.unit !== void 0 && !print.spacers?.includes(r.groupGapX)) say(`${where}: group distance ${r.groupGapX}x is not one of the brand's print spacers`);
             for (const size of Object.values(r.sizesGrid ?? {})) if (size.kind === "caps" && size.unit === "lines" && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
             for (const id of [...Object.keys(r.sizesGrid ?? {}), ...r.group ?? [], ...r.baseline ?? [], ...r.fit ?? [], ...Object.keys(r.sizes ?? {}), ...Object.entries(r.sizesLike ?? {}).flat()]) own(id);
           }

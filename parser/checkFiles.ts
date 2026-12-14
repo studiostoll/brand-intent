@@ -334,6 +334,7 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
             if (r.stack && 'neighbour' in r.stack && r.stack.gapX !== undefined && print?.unit !== undefined && !print.spacers?.includes(r.stack.gapX)) {
               say(`${where}: stack distance ${r.stack.gapX}x is not one of the brand's print spacers`);
             }
+            if (r.groupGapX !== undefined && print?.unit !== undefined && !print.spacers?.includes(r.groupGapX)) say(`${where}: group distance ${r.groupGapX}x is not one of the brand's print spacers`);
             for (const size of Object.values(r.sizesGrid ?? {})) if (size.kind === 'caps' && size.unit === 'lines' && !format.baseline) say(`${where}: it counts in lines, format "${format.id}" has no line grid ("baseline:" and "fields:")`);
             for (const id of [...Object.keys(r.sizesGrid ?? {}), ...(r.group ?? []), ...(r.baseline ?? []), ...(r.fit ?? []), ...Object.keys(r.sizes ?? {}), ...Object.entries(r.sizesLike ?? {}).flat()]) own(id);
           }

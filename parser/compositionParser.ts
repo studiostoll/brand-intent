@@ -649,6 +649,9 @@ export interface ParsedRegion {
   /** The distances between the group's lines where the composition names them (`group: title 2l lead`): one per pair
    *  of neighbours, `null` where the spacers rule decides. In lines. */
   groupGaps?: (number | null)[];
+  /** `gap: 1x` on a region that groups: the distance between every two neighbours of the group, one of the print
+   *  spacers, in place of the spacers' rule. In x. */
+  groupGapX?: number;
   /** With `columns:` (`gap: 1l 4l`): the distance inside an item between its slots, and between two items, in lines. */
   gap?: { within: number; between: number };
   /** With `columns:` (`balance: rows`): items stand in rows across the columns, each row's items starting, slot by
@@ -1198,8 +1201,9 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
             break;
           }
           case 'gap': {
-            once(region.gap);
-            if (words.length !== 2) throw new Error(`${at}: invalid gap "${value}" (expected the distance inside an item and between two items, e.g. "1l 4l")`);
+            once(region.gap ?? region.groupGapX);
+            if (words.length === 1 && !isLines(words[0])) { region.groupGapX = xOf(words[0], 'gap'); break; }
+            if (words.length !== 2) throw new Error(`${at}: invalid gap "${value}" (expected the distance between a group's slots, e.g. "1x", or the one inside an item and between two items, e.g. "1l 4l")`);
             region.gap = { within: linesOf(words[0], 'gap'), between: linesOf(words[1], 'gap') };
             break;
           }
@@ -1629,6 +1633,8 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
       if (r.balanceRows && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
       if (r.balanceRows && (r.breakEntries || r.breakLines)) throw new Error(`${at}: region "${r.id}": "balance: rows" sets whole items in rows, it breaks none ("break:")`);
       if (r.gap && !r.columns) throw new Error(`${at}: region "${r.id}": "gap:" is the distance between items down its columns, it has none`);
+      if (r.groupGapX !== undefined && !r.group) throw new Error(`${at}: region "${r.id}": "gap: ${r.groupGapX}x" is the distance between a group's slots, it has no "group:"`);
+      if (r.groupGapX !== undefined && r.groupGaps) throw new Error(`${at}: region "${r.id}": the distances of its group are named twice ("gap:" and in "group:")`);
       if (r.balanceColumns && !r.columns) throw new Error(`${at}: region "${r.id}": "balance:" shares its items out between its columns, it has none`);
       if ((r.breakEntries || r.breakLines) && !r.columns) throw new Error(`${at}: region "${r.id}": "break:" is how its items break between its columns, it has none`);
       if (r.columns && (r.fields === 'content' || r.fields === 'line')) throw new Error(`${at}: region "${r.id}": its items flow down its columns and fill its fields ("fields: rest" or "A-B")`);

@@ -1842,6 +1842,7 @@ region foot
 | `logo: top\|bottom left\|right` | The brand's print logo in that corner of the region. At most one region per composition |
 | `place: SLOT top\|bottom [left\|right] A-B` | The slot stands on the region's top or bottom edge, aligned left (default) or right, across columns A to B (1-based). Repeatable; a slot is placed once |
 | `group: SLOT ...` | Lines that belong together; the distances between them follow the brand's spacers. A grouped slot no `place:` names stands across the region's columns. Needs `stack:` |
+| `gap: Nx` | With `group:`: the distance between every two neighbours of the group, from the upper one's baseline to the capitals of the lower one: one of the print spacers, in place of the spacers rule. Not with distances in `group:` itself, nor with `columns:` |
 | `stack: field N` | The group's first capitals stand on the top edge of the region's field N, counted from its first. Not in a `content` region |
 | `stack: neighbour [Nx]` | The group's last baseline stands above what stands below it in its columns, at the distance the spacers rule gives, or at the named print spacer N x |
 | `baseline: SLOT ...` | The slot's last baseline stands on the region's bottom edge |
