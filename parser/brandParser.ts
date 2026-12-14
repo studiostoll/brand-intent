@@ -125,6 +125,9 @@ export interface ParsedBrand {
    *  (its styles' `cap:`, its autofit heights, the spacers, the logo) are counted in it; a kind without one takes the
    *  `print` block's. The x says how far the piece is read from. */
   rolesX?: Record<string, number>;
+  /** A kind of use's own logo height (`logo-height: 3x` in `roles <kind>`): kind → a count of the kind's x, in place of
+   *  the `print` block's `logo-height:` for pieces of that kind. */
+  rolesLogoHeight?: Record<string, number>;
   /** Named typography styles: name → style definition */
   typographies?: Record<string, ParsedTypographyDef>;
   /** Brand-declared assets: curated logos, photos, videos, illustrations with labels and metadata */
@@ -2307,13 +2310,19 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     };
     const roles: Record<string, Record<string, ParsedRole>> = {};
     for (const { kind, roles: list, line: kindLine } of rolesRaw) {
-      if (list.every(r => r.name === 'x')) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
+      if (list.every(r => r.name === 'x' || r.name === 'logo-height')) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
       roles[kind] = {};
       for (const { name, value, line } of list) {
         if (name === 'x') {
           const m = value.match(/^short\/(\d+(?:\.\d+)?)$/);
           if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: roles ${kind}: x is a share of the short side ("x: short/24"), got "${value}"`);
           (result.rolesX ??= {})[kind] = parseFloat(m[1]);
+          continue;
+        }
+        if (name === 'logo-height') {
+          const m = value.match(/^(\d+(?:\.\d+)?)x$/);
+          if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: roles ${kind}: logo-height is a count of x ("logo-height: 3x"), got "${value}"`);
+          (result.rolesLogoHeight ??= {})[kind] = parseFloat(m[1]);
           continue;
         }
         if (!ID.test(name)) throw new Error(`${fileName}:${line}: roles ${kind}: invalid role name "${name}" (lowercase letters, digits and hyphens, starting with a letter)`);

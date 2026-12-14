@@ -79,6 +79,14 @@ test('roles: a kind\'s own x', () => {
   assertThrows(() => withRoles(`roles social\n  x: short/24\n`), /names no role/, 'only an x');
 });
 
+test('roles: a kind\'s own logo height', () => {
+  const out = withRoles(`roles shelf\n  x: short/28\n  logo-height: 3x\n  headline: title\n`);
+  assertEq(out.rolesLogoHeight, { shelf: 3 }, 'logo height of the kind');
+  assertEq(out.roles?.shelf, { headline: { style: 'title' } }, 'logo-height is no role');
+  assertThrows(() => withRoles(`roles shelf\n  logo-height: 3mm\n  headline: title\n`), /count of x/, 'in mm');
+  assertThrows(() => withRoles(`roles shelf\n  logo-height: 3x\n`), /names no role/, 'only a height');
+});
+
 test('typography: label and group', () => {
   const out = parseBrandFile(`${HEADER}typography headline-1\n  weight: 400\n  size: 3\n  lineHeight: 1\n  label: Headline 1   # shown\n  group: Narrative\n`, 'test.brand');
   assertEq(out.typographies?.['headline-1'].label, 'Headline 1', 'label');

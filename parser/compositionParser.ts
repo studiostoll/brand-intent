@@ -108,10 +108,14 @@ export type ParsedElement = {
        *  write-in field of that slot stands in the line. */
       inline?: InlineField[] }
   /** The brand's print logo, as large as fits the cells, in their corner `v h`. */
-  | { kind: 'logo'; v: 'top' | 'bottom'; h: 'left' | 'center' | 'right'; color?: string }
+  | { kind: 'logo'; v: 'top' | 'bottom'; h: 'left' | 'center' | 'right'; color?: string;
+      /** `size 4x`: that height in x; `size logo`: the brand's logo height for the piece's kind of use. Drawn at it
+       *  in the cells' corner `v h`, which it has to fit. Without: as large as fits the cells. */
+      size?: number | 'logo' }
   /** A drawing of the brand (an SVG: a frame, a stamp, an ornament), as large as fits the cells, centred in them
    *  unless a side (`h`) or an end (`v`) is named; in the page's text colour unless `color` names a brand colour. */
-  | { kind: 'mark'; mark: string; h: 'left' | 'center' | 'right'; v?: 'top' | 'bottom'; color?: string }
+  /** `size 4x`: that height in x, drawn at it in the cells, which it has to fit. */
+  | { kind: 'mark'; mark: string; h: 'left' | 'center' | 'right'; v?: 'top' | 'bottom'; color?: string; size?: number }
   /** The page's items of these kinds, flowing in the cells (`items NAME ...`). */
   | ({ kind: 'items' } & ElementItems)
 );
@@ -226,7 +230,10 @@ function itemsWithin(e: ParsedElement, at: string): void {
 /** A line an element's middle, or a photo's focus, can lie on: the fold, the sheet's middle (`page`), or an edge, the
  *  middle or the focus of an element written before it (`left`, `right` across; `top`, `foot` down; `focus` of a photo
  *  or a cut-out: the point of its picture the story names). */
-export type ElementLine = 'fold' | 'page' | { element: string; at: 'left' | 'right' | 'top' | 'foot' | 'center' | 'focus' };
+export type ElementLine = 'fold' | 'page' | { element: string; at: 'left' | 'right' | 'top' | 'foot' | 'center' | 'focus' }
+  /** `center-y between A B`: halfway between the foot of A and the top of B, each an element written before or a slot a
+   *  region places (there: its capitals and last baseline, as laid out). */
+  | { between: [string, string] };
 
 /** The rules of a grid a composition can declare broken. Ink outside the print area is none of them: the printer's
  *  limit can't be declared away. */
@@ -313,6 +320,13 @@ export function elementLine(line: ElementLine, axis: 'x' | 'y', sheet: { widthMm
   if (line === 'fold') {
     if (sheet.fold === undefined) throw new Error('"center-x fold": the sheet has no fold (a spread, or a page of a format with "fold: inside" and its place in the document)');
     return sheet.fold;
+  }
+  if ('between' in line) {
+    const [a, b] = line.between.map(name => {
+      if (!boxes[name]) throw new Error(`"between ${line.between.join(' ')}": where "${name}" stands only a layout knows`);
+      return boxes[name];
+    });
+    return (a.foot + b.top) / 2;
   }
   const b = boxes[line.element];
   if (line.at === 'focus') {
@@ -403,6 +417,13 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     const key = `${word}-${axis}`, i = words.indexOf(key);
     if (i === -1) continue;
     const first = words[i + 1];
+    if (first === 'between' && key === 'center-y') {
+      const names = words.slice(i + 2, i + 4);
+      if (names.length < 2 || !names.every(n => /^[a-z][a-z0-9-]*$/.test(n))) throw new Error(`${at}: "center-y between A B" names two slots or elements`);
+      center.y = { between: names as [string, string] };
+      words.splice(i, 4);
+      continue;
+    }
     if (first === 'page' || (first === 'fold' && axis === 'x')) { into[axis] = first; words.splice(i, 2); continue; }
     const sides = axis === 'x' ? ['left', 'right', 'center', 'focus'] : ['top', 'foot', 'center', 'focus'], side = words[i + 2];
     const target = earlier(first, `"${key}"`);
@@ -433,7 +454,7 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     rows = words[rowsAt + 2];
     words.splice(rowsAt, 3);
   }
-  if ((center.x || center.y) && kind !== 'photo' && kind !== 'cutout' && kind !== 'color') throw new Error(`${at}: "center-x" and "center-y" move a photo, a cutout or a color; a ${kind} stands on its cells`);
+  if ((center.x || center.y && kind !== 'mark') && kind !== 'photo' && kind !== 'cutout' && kind !== 'color') throw new Error(`${at}: "center-x" and "center-y" move a photo, a cutout or a color; a ${kind} stands on its cells`);
   const relations = { ...(center.x || center.y ? { center } : {}), ...(focusOn.x || focusOn.y ? { focusOn } : {}), ...(baseline ? { baseline } : {}), ...(baselineFacing ? { baselineFacing: true as const } : {}), ...(rows ? { rows } : {}), ...(breaks ? { breaks } : {}) };
   // A reflected element hangs from the other side where its line names none, a turned one from the other end too
   const mirroredSide = <T extends string>(): T | undefined => {
@@ -469,12 +490,21 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     words.splice(i, 2);
     return color;
   };
+  /** `size Nx` of a logo or a mark, and `size logo` of a logo: its height. */
+  const ownSize = (): { size?: number | 'logo' } => {
+    const i = words.indexOf('size');
+    if (i === -1) return {};
+    const word = words[i + 1], n = word?.match(/^(\d+(?:\.\d+)?)x$/);
+    if (!(n && Number(n[1]) > 0) && !(kind === 'logo' && word === 'logo')) throw new Error(`${at}: invalid size "${word ?? ''}" (expected a height in x, "size 4x"${kind === 'logo' ? ', or "size logo"' : ''})`);
+    words.splice(i, 2);
+    return { size: n ? Number(n[1]) : 'logo' };
+  };
   switch (kind) {
     case 'photo': { const photo = id(words.shift(), 'a photo key'); const borderless = edgeless(); done(); return { ...named(photo), kind, photo, ...borderless }; }
     case 'cutout': { const photo = id(words.shift(), 'a photo key'); const own = take('left', 'center', 'right'); if (own) said('h'); const h = own ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'left'; done(); return { ...named(photo), kind, photo, h }; }
     case 'color': { const color = id(words.shift(), 'a brand colour'); const borderless = edgeless(); done(); return { ...named(color), kind, color, ...borderless }; }
-    case 'logo': { const color = ownColor(); const ownV = take('top', 'bottom'), ownH = take('left', 'center', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? reflectedEnd() ?? 'top', h = ownH ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h, ...(color ? { color } : {}) }; }
-    case 'mark': { const mark = id(words.shift(), 'a drawing of the brand'); const color = ownColor(), borderless = edgeless(); const ownV = take('top', 'bottom'), ownH = take('left', 'center', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? reflectedEnd(), h = ownH ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'center'; done(); return { ...named(mark), kind, mark, h, ...(v ? { v } : {}), ...(color ? { color } : {}), ...borderless }; }
+    case 'logo': { const color = ownColor(), size = ownSize(); const ownV = take('top', 'bottom'), ownH = take('left', 'center', 'right'); if (ownV) said('v'); if (ownH) said('h'); const v = ownV ?? reflectedEnd() ?? 'top', h = ownH ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'left'; done(); return { ...named('logo'), kind, v, h, ...(color ? { color } : {}), ...size }; }
+    case 'mark': { const mark = id(words.shift(), 'a drawing of the brand'); const color = ownColor(), size = ownSize() as { size?: number }, borderless = edgeless(); const ownV = take('top', 'bottom'), ownH = take('left', 'center', 'right'); if (ownV) said('v'); if (ownH) said('h'); if (size.size && borderless.borderless) throw new Error(`${at}: a mark is "borderless" or has its size, not both`); if (center.y && ownV) throw new Error(`${at}: "center-y" places the mark's middle, "${ownV}" its end: say one of them`); const v = ownV ?? reflectedEnd(), h = ownH ?? mirroredSide<'left' | 'center' | 'right'>() ?? 'center'; done(); return { ...named(mark), kind, mark, h, ...(v ? { v } : {}), ...(color ? { color } : {}), ...borderless, ...size }; }
     case 'text': {
       let inset: number | undefined;
       const i = words.indexOf('inset');
@@ -1562,6 +1592,14 @@ export function parseCompositionFile(content: string, fileName: string): ParsedC
 
   // Regions mode: inferred from the blocks when no mode line says otherwise
   if ((regions.length || elements.length) && mode === null) mode = 'regions';
+  const regionSlots = new Set<string>(regions.flatMap(r => [...r.places.map(p => p.slot), ...r.group ?? [], ...r.baseline ?? []]));
+  for (const [i, e] of elements.entries()) {
+    const line = e.center?.y;
+    if (!line || typeof line === 'string' || !('between' in line)) continue;
+    for (const name of line.between) {
+      if (!regionSlots.has(name) && !elements.slice(0, i).some(o => o.name === name)) throw new Error(`${fileName}:${elementLines.get(e)}: "center-y between": "${name}" is no element written before it and no slot a region places`);
+    }
+  }
   if (mode === 'regions') {
     if (!regions.length && !elements.length) throw new Error(`${fileName}: "mode: regions" needs a "region" block or an element ("on ...")`);
     if (foreign) throw new Error(`${fileName}:${(foreign as { line: number }).line}: ${(foreign as { what: string }).what} is not allowed in regions mode (a region places its slots itself)`);

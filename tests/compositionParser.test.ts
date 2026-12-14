@@ -545,6 +545,25 @@ test('on: errors of relations and breaks', () => {
   assertThrows(() => ruled('on 1 / 1: color sand center-x page\non mirror sand: color clay\n'), /no cells to mirror/, 'mirror of a centred one');
 });
 
+test('on: a logo and a mark take a height in x', () => {
+  const c = ruled('on 1-6 / 12: logo bottom center size logo\non 1-6 / 1-4: mark wave size 4x\n');
+  assertEq([(c.elements![0] as { size?: unknown }).size, (c.elements![1] as { size?: unknown }).size], ['logo', 4]);
+  assertEq((ruled('on 1 / 1: logo size 2.5x\n').elements![0] as { size?: unknown }).size, 2.5);
+  assertThrows(() => ruled('on 1 / 1: mark wave size logo\n'), /invalid size/, 'size logo on a mark');
+  assertThrows(() => ruled('on 1 / 1: logo size 4mm\n'), /invalid size/, 'size in mm');
+  assertThrows(() => ruled('on 1 / 1: mark wave size 0x\n'), /invalid size/, 'no size');
+});
+
+test('on: center-y between two slots or elements', () => {
+  const c = ruled('region a\n  fields: 1-12\n  place: here top 1-6\n  place: there bottom 1-6\non 1-6 / 3-9: mark wave center-y between here there\n');
+  assertEq(c.elements![0].center, { y: { between: ['here', 'there'] } });
+  assertEq(elementLine({ between: ['a', 'b'] }, 'y', { widthMm: 10, heightMm: 100 }, { a: { left: 0, right: 1, top: 0, foot: 20 }, b: { left: 0, right: 1, top: 60, foot: 70 } }), 40);
+  assertThrows(() => ruled('on 1 / 1: mark wave center-y between here there\n'), /no element written before/, 'unknown names');
+  assertThrows(() => ruled('on 1 / 1: mark wave center-y between here\n'), /two slots or elements/, 'one name');
+  assertThrows(() => ruled('on 1 / 1: mark wave center-y page top\n'), /say one of them/, 'centred and at an end');
+  assertThrows(() => ruled('on 1 / 1: mark wave center-x page\n'), /stands on its cells/, 'a mark is centred down only');
+});
+
 test('on: a photo placed by its focus, and a focus as a line', () => {
   const c = ruled('on 1-12 / 5-9: photo cover focus-x page\non 9-12 / 1-4: cutout jar\non 1-4 / 6: color sand center-y cover focus center-x jar focus\non 1-6 / 10-12: photo detail focus-x sand center focus-y cover focus breaks overlap\n');
   assertEq(c.elements![0].focusOn, { x: 'page' });

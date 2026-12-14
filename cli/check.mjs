@@ -2789,13 +2789,19 @@ background ${id}
     };
     const roles = {};
     for (const { kind, roles: list, line: kindLine } of rolesRaw) {
-      if (list.every((r) => r.name === "x")) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
+      if (list.every((r) => r.name === "x" || r.name === "logo-height")) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
       roles[kind] = {};
       for (const { name, value, line } of list) {
         if (name === "x") {
           const m = value.match(/^short\/(\d+(?:\.\d+)?)$/);
           if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: roles ${kind}: x is a share of the short side ("x: short/24"), got "${value}"`);
           (result.rolesX ??= {})[kind] = parseFloat(m[1]);
+          continue;
+        }
+        if (name === "logo-height") {
+          const m = value.match(/^(\d+(?:\.\d+)?)x$/);
+          if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: roles ${kind}: logo-height is a count of x ("logo-height: 3x"), got "${value}"`);
+          (result.rolesLogoHeight ??= {})[kind] = parseFloat(m[1]);
           continue;
         }
         if (!ID2.test(name)) throw new Error(`${fileName}:${line}: roles ${kind}: invalid role name "${name}" (lowercase letters, digits and hyphens, starting with a letter)`);
@@ -4621,6 +4627,13 @@ function readElement(rest, at, before) {
     const key = `${word}-${axis}`, i = words.indexOf(key);
     if (i === -1) continue;
     const first = words[i + 1];
+    if (first === "between" && key === "center-y") {
+      const names = words.slice(i + 2, i + 4);
+      if (names.length < 2 || !names.every((n) => /^[a-z][a-z0-9-]*$/.test(n))) throw new Error(`${at}: "center-y between A B" names two slots or elements`);
+      center.y = { between: names };
+      words.splice(i, 4);
+      continue;
+    }
     if (first === "page" || first === "fold" && axis === "x") {
       into[axis] = first;
       words.splice(i, 2);
@@ -4655,7 +4668,7 @@ function readElement(rest, at, before) {
     rows = words[rowsAt + 2];
     words.splice(rowsAt, 3);
   }
-  if ((center.x || center.y) && kind !== "photo" && kind !== "cutout" && kind !== "color") throw new Error(`${at}: "center-x" and "center-y" move a photo, a cutout or a color; a ${kind} stands on its cells`);
+  if ((center.x || center.y && kind !== "mark") && kind !== "photo" && kind !== "cutout" && kind !== "color") throw new Error(`${at}: "center-x" and "center-y" move a photo, a cutout or a color; a ${kind} stands on its cells`);
   const relations = { ...center.x || center.y ? { center } : {}, ...focusOn.x || focusOn.y ? { focusOn } : {}, ...baseline ? { baseline } : {}, ...baselineFacing ? { baselineFacing: true } : {}, ...rows ? { rows } : {}, ...breaks ? { breaks } : {} };
   const mirroredSide = () => {
     const h = of && "h" in of ? of.h : void 0;
@@ -4691,6 +4704,14 @@ function readElement(rest, at, before) {
     words.splice(i, 2);
     return color;
   };
+  const ownSize = () => {
+    const i = words.indexOf("size");
+    if (i === -1) return {};
+    const word = words[i + 1], n = word?.match(/^(\d+(?:\.\d+)?)x$/);
+    if (!(n && Number(n[1]) > 0) && !(kind === "logo" && word === "logo")) throw new Error(`${at}: invalid size "${word ?? ""}" (expected a height in x, "size 4x"${kind === "logo" ? ', or "size logo"' : ""})`);
+    words.splice(i, 2);
+    return { size: n ? Number(n[1]) : "logo" };
+  };
   switch (kind) {
     case "photo": {
       const photo = id(words.shift(), "a photo key");
@@ -4713,23 +4734,25 @@ function readElement(rest, at, before) {
       return { ...named(color), kind, color, ...borderless };
     }
     case "logo": {
-      const color = ownColor();
+      const color = ownColor(), size = ownSize();
       const ownV = take("top", "bottom"), ownH = take("left", "center", "right");
       if (ownV) said("v");
       if (ownH) said("h");
       const v = ownV ?? reflectedEnd() ?? "top", h = ownH ?? mirroredSide() ?? "left";
       done();
-      return { ...named("logo"), kind, v, h, ...color ? { color } : {} };
+      return { ...named("logo"), kind, v, h, ...color ? { color } : {}, ...size };
     }
     case "mark": {
       const mark = id(words.shift(), "a drawing of the brand");
-      const color = ownColor(), borderless = edgeless();
+      const color = ownColor(), size = ownSize(), borderless = edgeless();
       const ownV = take("top", "bottom"), ownH = take("left", "center", "right");
       if (ownV) said("v");
       if (ownH) said("h");
+      if (size.size && borderless.borderless) throw new Error(`${at}: a mark is "borderless" or has its size, not both`);
+      if (center.y && ownV) throw new Error(`${at}: "center-y" places the mark's middle, "${ownV}" its end: say one of them`);
       const v = ownV ?? reflectedEnd(), h = ownH ?? mirroredSide() ?? "center";
       done();
-      return { ...named(mark), kind, mark, h, ...v ? { v } : {}, ...color ? { color } : {}, ...borderless };
+      return { ...named(mark), kind, mark, h, ...v ? { v } : {}, ...color ? { color } : {}, ...borderless, ...size };
     }
     case "text": {
       let inset;
@@ -5530,6 +5553,14 @@ function parseCompositionFile(content, fileName) {
     name = id;
   }
   if ((regions.length || elements.length) && mode === null) mode = "regions";
+  const regionSlots = new Set(regions.flatMap((r) => [...r.places.map((p) => p.slot), ...r.group ?? [], ...r.baseline ?? []]));
+  for (const [i, e] of elements.entries()) {
+    const line = e.center?.y;
+    if (!line || typeof line === "string" || !("between" in line)) continue;
+    for (const name2 of line.between) {
+      if (!regionSlots.has(name2) && !elements.slice(0, i).some((o) => o.name === name2)) throw new Error(`${fileName}:${elementLines.get(e)}: "center-y between": "${name2}" is no element written before it and no slot a region places`);
+    }
+  }
   if (mode === "regions") {
     if (!regions.length && !elements.length) throw new Error(`${fileName}: "mode: regions" needs a "region" block or an element ("on ...")`);
     if (foreign) throw new Error(`${fileName}:${foreign.line}: ${foreign.what} is not allowed in regions mode (a region places its slots itself)`);

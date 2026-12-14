@@ -61,7 +61,7 @@
           "name": "keyword.control.brand-intent-composition"
         },
         {
-          "match": "(?<=\\s)(?:borderless|field|radius|ink|center-x|center-y|focus-x|focus-y|baseline|facing|rows(?=\\s+facing)|size|fit|fold(?=\\s+gap)|caps|inset|across|down|columns|gap|balance|rule|break|cutout(?=\\s+item)|photo(?=\\s+item))(?=\\s|$)",
+          "match": "(?<=\\s)(?:borderless|field|radius|ink|center-x|center-y|between|focus-x|focus-y|baseline|facing|rows(?=\\s+facing)|size|fit|fold(?=\\s+gap)|caps|inset|across|down|columns|gap|balance|rule|break|cutout(?=\\s+item)|photo(?=\\s+item))(?=\\s|$)",
           "name": "keyword.other.brand-intent-composition"
         },
         {
