@@ -4683,7 +4683,7 @@ function readElement(rest, at, before) {
     const h = of && "h" in of ? of.h : void 0;
     return h === void 0 ? void 0 : flipped(h);
   };
-  const reflectedEnd = () => of && "v" in of && of.v ? how === "turn" ? flipped(of.v) : of.v : void 0;
+  const reflectedEnd = () => of && "v" in of && of.v && of.v !== "middle" ? how === "turn" ? flipped(of.v) : of.v : void 0;
   const sided = [];
   const said = (side) => {
     sided.push(side);
@@ -4804,8 +4804,9 @@ function readElement(rest, at, before) {
         }
         words.splice(f, n);
       }
-      const end = take("top", "bottom");
+      const end = take("top", "middle", "bottom");
       if (end) said("v");
+      if (field && end === "middle") throw new Error(`${at}: a field's text stands in its middle already, "field" takes no "middle"`);
       if (baseline && end) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${end}"`);
       const v = end ?? (baseline ? void 0 : reflectedEnd()) ?? "top";
       const ownH = take("left", "center", "right");

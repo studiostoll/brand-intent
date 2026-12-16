@@ -65,7 +65,7 @@
           "name": "keyword.other.brand-intent-composition"
         },
         {
-          "match": "(?<=\\s)(?:top|bottom|left|right|center|foot|page|fold|focus|fields?|lines|entries|rows|columns|cells|overlap|item)(?=\\s|$)",
+          "match": "(?<=\\s)(?:top|middle|bottom|left|right|center|foot|page|fold|focus|fields?|lines|entries|rows|columns|cells|overlap|item)(?=\\s|$)",
           "name": "support.constant.brand-intent-composition"
         },
         {

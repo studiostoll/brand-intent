@@ -98,7 +98,7 @@ export type ParsedElement = {
   | { kind: 'color'; color: string }
   /** Slots of the page's purpose, one below the other on the cells' top or foot (`v`), `gaps` lines between two where
    *  named; `inset`: that many lines in from the cells' top and foot. */
-  | { kind: 'text'; slots: SlotId[]; gaps: (number | null)[]; v: 'top' | 'bottom'; h: 'left' | 'center' | 'right'; inset?: number;
+  | { kind: 'text'; slots: SlotId[]; gaps: (number | null)[]; v: 'top' | 'middle' | 'bottom'; h: 'left' | 'center' | 'right'; inset?: number;
       /** What the line says of a slot beyond its name, by its place in `slots` (`null`: nothing); absent where it
        *  says so of none. */
       set?: (ElementSlot | null)[];
@@ -462,7 +462,7 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
     return h === undefined ? undefined : flipped(h) as T;
   };
   // A mirrored one keeps the named element's end, a turned one takes the other
-  const reflectedEnd = (): 'top' | 'bottom' | undefined => of && 'v' in of && of.v ? (how === 'turn' ? flipped(of.v) : of.v) : undefined;
+  const reflectedEnd = (): 'top' | 'bottom' | undefined => of && 'v' in of && of.v && of.v !== 'middle' ? (how === 'turn' ? flipped(of.v) : of.v) : undefined;
   const sided: ('h' | 'v')[] = [];
   const said = (side: 'h' | 'v') => { sided.push(side); };
   const id = (w: string | undefined, what: string): string => {
@@ -547,8 +547,9 @@ function readElement(rest: string, at: string, before: ParsedElement[]): ParsedE
         }
         words.splice(f, n);
       }
-      const end = take('top', 'bottom');
+      const end = take('top', 'middle', 'bottom');
       if (end) said('v');
+      if (field && end === 'middle') throw new Error(`${at}: a field's text stands in its middle already, "field" takes no "middle"`);
       if (baseline && end) throw new Error(`${at}: "baseline" says where the text stands, it takes no "${end}"`);
       const v = end ?? (baseline ? undefined : reflectedEnd()) ?? 'top';
       // A size that fits the columns has no side to mirror

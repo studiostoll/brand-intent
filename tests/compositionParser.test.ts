@@ -656,5 +656,11 @@ test('items: errors', () => {
   assertThrows(() => ruled('on 1-6 / 1-4: items way center-x page\n'), /stands on its cells/, 'centred');
 });
 
+test('a text on cells may stand in their middle', () => {
+  const e = ruled('on 1-6 / 1-4: text title subtitle middle center\n').elements![0];
+  if (e.kind !== 'text' || e.v !== 'middle' || e.h !== 'center') throw new Error(`got ${JSON.stringify(e)}`);
+  assertThrows(() => ruled('on 1-6 / 1-4: text title field middle\n'), /takes no "middle"/, 'a field');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
