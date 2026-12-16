@@ -922,6 +922,7 @@ font primary
 | `autofit-max:` | float | No | Maximum autofit size (cqmin) |
 | `italic` | flag | No | Enable italic |
 | `uppercase` | flag | No | Enable uppercase transform |
+| `figures:` | `tabular` \| `proportional` | No | The figures the text is set in: `tabular` gives every figure the same width, so numbers under each other line up (the font needs them). Default: the font's own |
 | `trim:` | `cap` \| `side` \| `cap side` \| `none` | No | Trim of the text: `cap` top and bottom, see [Vertical trim](#vertical-trim) (since v0.66); `side` left and right, see [Side trim](#side-trim) (since v0.72). Default: `none` |
 | `label:` | string | No | The style's name where the brand's scale is shown (`Headline 1`). Default: the style's id |
 | `group:` | string | No | The group of the scale the style stands in. Styles name the same group by the same words; groups follow in the order they first appear |
