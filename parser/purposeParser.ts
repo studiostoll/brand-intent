@@ -14,6 +14,9 @@ import type { ParsedWork } from './workParser';
 import { parseBalanceShrink, parseLineHeight, parseTextTrim, type TextTrim, type TextWrap } from './brandParser';
 import { attempt, failedKey, failedWithin, readLines, report } from './recover';
 
+/** `name`: a name that may take two lines and never shrinks. `text`: no break after a word ending in a hyphen, none before a hyphen that starts a word, "QR-Code" whole. */
+export type SlotBreaks = 'name' | 'text';
+
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
 export type Density = 'light' | 'medium' | 'full';
@@ -163,6 +166,10 @@ export interface ParsedPurposeSlot {
   editable?: boolean;
   /** `write-in: true`: a person fills this slot (a name, a number). It is empty until then: no example has to fill it. */
   writeIn?: boolean;
+  /** `fit: ROLE` (lab): where the page doesn't hold, the slot may get smaller, down to that role's capitals. The role is one of the purpose's `use:` kind in the `.brand`. */
+  fit?: string;
+  /** `breaks: name | text` (lab): the line breaks the slot's text takes, see {@link SlotBreaks}. */
+  breaks?: SlotBreaks;
   typography: {
     fontFamily: string;
     fontWeight: number;
@@ -955,6 +962,18 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
       if (prop === 'editable' || prop === 'editable: true' || prop === 'editable:true') { currentSlot.editable = true; continue; }
       if (prop === 'editable: false' || prop === 'editable:false') { currentSlot.editable = false; continue; }
       if (prop === 'write-in: true') { currentSlot.writeIn = true; continue; }
+      if (prop.startsWith('fit:')) {
+        const v = prop.slice(4).trim();
+        if (!/^[a-z0-9-]+$/.test(v)) throw new Error(`${fileName}:${lineNum}: invalid slot fit "${v}" — expected the name of a role`);
+        currentSlot.fit = v;
+        continue;
+      }
+      if (prop.startsWith('breaks:')) {
+        const v = prop.slice(7).trim();
+        if (v !== 'name' && v !== 'text') throw new Error(`${fileName}:${lineNum}: invalid slot breaks "${v}" — expected name or text`);
+        currentSlot.breaks = v;
+        continue;
+      }
       if (prop.startsWith('font:')) {
         // "Die Grotesk 800" → family="Die Grotesk", weight=800  (legacy direct path)
         const value = prop.slice(5).trim();

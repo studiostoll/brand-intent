@@ -413,3 +413,14 @@ example
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
+
+test('a slot says how it fits and where its lines break (fit:, breaks:)', () => {
+  const text = (extra: string) => `id: p\ncompositions: panel\nuse: sign\n\nslot primary\n  label: Headline\n  typography: headline\n  maxLength: 40\n${extra}\nexample\n  primary: Welcome\n`;
+  const p = parsePurposeFile(text('  fit: fine # down to the fine print\n  breaks: name\n'), 'p.purpose');
+  assertEq(p.slots[0].fit, 'fine', 'fit');
+  assertEq(p.slots[0].breaks, 'name', 'breaks');
+  assertEq(parsePurposeFile(text('  breaks: text\n'), 'p.purpose').slots[0].breaks, 'text', 'text');
+  assertEq(parsePurposeFile(text(''), 'p.purpose').slots[0].fit, undefined, 'none');
+  assertThrows(() => parsePurposeFile(text('  breaks: words\n'), 'p.purpose'), /p\.purpose:\d+: invalid slot breaks "words" — expected name or text/, 'breaks');
+  assertThrows(() => parsePurposeFile(text('  fit: Fine Print\n'), 'p.purpose'), /invalid slot fit "Fine Print"/, 'fit');
+});

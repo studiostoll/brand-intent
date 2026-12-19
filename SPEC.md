@@ -1522,6 +1522,8 @@ A purpose may also name slots of its own. A slot ID is any name of lowercase let
 | `value:` | string | No | Fixed text, never AI-generated or shuffled. The slot takes no example text. A bare `value:` takes the text on the 4-space lines below it, one line each (since v0.62) |
 | `editable` | bool | No | When `false`, slot is locked (no user editing in any mode). Default: `true` |
 | `write-in: true` | bool | No | A person fills the slot (a name, a date, a number), usually in a [write-in field](#elements-on-cells). It is empty until then: no example has to fill it, and AI never writes it |
+| `fit:` | role name | No | Lab. Where the page doesn't hold, the slot may get smaller, down to the capitals of that role (a role of the kind the purpose's `use:` names, in the `.brand`'s [`roles`](#roles-kind-block)). Absent: the slot keeps its size |
+| `breaks:` | `name` \| `text` | No | Lab. The line breaks the slot's text takes. `text`: no break after a word that ends in a hyphen (`Tier- und`), none before a hyphen that starts a word, `QR-Code` stays whole. `name`: a name that may take two lines and never shrinks: one line where it fits, else two of about equal length, broken at a space, after a hyphen or at a soft hyphen; a line break in the text forces one |
 | `type:` | enum | No | `text` (default) or `list` |
 | `override:` | block | No | Typography property overrides (4-space indent) |
 

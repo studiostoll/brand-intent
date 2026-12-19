@@ -72,7 +72,7 @@ export { parseFormatFile, formatEdges } from './formatParser';
 export type { ParsedFormat, FormatSource, FormatPages, FormatBaseline, FormatEdges } from './formatParser';
 
 export { parsePurposeFile, checkPurpose } from './purposeParser';
-export type { ParsedPurpose, ParsedPurposeSlot, ParsedPurposeItem, ParsedItemTexts, ParsedExample, CountRange, Density, ListMarker } from './purposeParser';
+export type { ParsedPurpose, ParsedPurposeSlot, ParsedPurposeItem, ParsedItemTexts, ParsedExample, CountRange, Density, ListMarker, SlotBreaks } from './purposeParser';
 
 export { parseCompositionFile, elementEdges, borderlessBox, elementLine, placedElements, GRID_RULES, type PlacedOn } from './compositionParser';
 export { markedText, unmarkedText, markCount, TEXT_PARTS } from './textMark';

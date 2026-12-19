@@ -4497,6 +4497,18 @@ ${text}` : text;
           currentSlot.writeIn = true;
           continue;
         }
+        if (prop.startsWith("fit:")) {
+          const v = prop.slice(4).trim();
+          if (!/^[a-z0-9-]+$/.test(v)) throw new Error(`${fileName}:${lineNum}: invalid slot fit "${v}" \u2014 expected the name of a role`);
+          currentSlot.fit = v;
+          continue;
+        }
+        if (prop.startsWith("breaks:")) {
+          const v = prop.slice(7).trim();
+          if (v !== "name" && v !== "text") throw new Error(`${fileName}:${lineNum}: invalid slot breaks "${v}" \u2014 expected name or text`);
+          currentSlot.breaks = v;
+          continue;
+        }
         if (prop.startsWith("font:")) {
           const value = prop.slice(5).trim();
           const lastSpace = value.lastIndexOf(" ");
