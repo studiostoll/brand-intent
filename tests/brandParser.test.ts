@@ -71,6 +71,22 @@ test('roles: every word, in any order', () => {
   assertEq(out.roles?.sign.mixed, { style: 'title', letterSpacing: -0.02, autofit: [2, 4], weight: 600, font: 'display' }, 'any order');
 });
 
+test('roles: the keys of a typography style, in brackets', () => {
+  const out = withRoles(`roles sign\n  head: title [trim: cap side; wrap: balance; balance-shrink: 5%] autofit 1x 2x\n  note: text-3 weight 500 [lineHeight: 120%; italic; uppercase; figures: tabular; strong: 700; opsz: 14; cap: 2x]\n`);
+  assertEq(out.roles?.sign.head, { style: 'title', autofit: [1, 2], trim: 'cap side', wrap: 'balance', balanceShrink: 5 }, 'trim wrap balance-shrink');
+  assertEq(out.roles?.sign.note, { style: 'text-3', weight: 500, opsz: 14, italic: true, uppercase: true, figures: 'tabular', strong: 700, cap: 2, lineHeight: 1.2 }, 'the rest');
+  assertThrows(() => withRoles(`roles sign\n  a: title [trim: middle]\n`), /trim: must be/, 'a bad trim');
+  assertThrows(() => withRoles(`roles sign\n  a: title [colour: red]\n`), /no typography key/, 'an unknown key');
+  assertThrows(() => withRoles(`roles sign\n  a: title [cap: 2mm]\n`), /cap is the height/, 'a bad cap');
+});
+
+test('roles: a style and a role read the same keys the same way', () => {
+  const style = parseBrandFile(`${HEADER}${TYPE}`.replace(/(typography title[^]*?)(\n\n|$)/, '$1\n  trim: cap side\n  wrap: balance\n  balance-shrink: 5%\n  strong: 700\n$2'), 'test.brand');
+  const role = withRoles(`roles sign\n  a: title [trim: cap side; wrap: balance; balance-shrink: 5%; strong: 700]\n`).roles!.sign.a;
+  const t = style.typographies!['title'];
+  assertEq({ trim: role.trim, wrap: role.wrap, balanceShrink: role.balanceShrink, strong: role.strong }, { trim: t.trim, wrap: t.wrap, balanceShrink: t.balanceShrink, strong: t.strong }, 'same values');
+});
+
 test('roles: a kind\'s own x', () => {
   const out = withRoles(`roles social\n  x: short/24\n  headline: title\n`);
   assertEq(out.rolesX, { social: 24 }, 'x of the kind');

@@ -1325,6 +1325,33 @@ function parseBalanceShrink(value) {
   const n = m ? Number(m[1]) : NaN;
   return n <= 15 ? n : void 0;
 }
+var TYPOGRAPHY_EXTRA_KEYS = ["opsz", "italic", "uppercase", "figures", "strong", "cap", "trim", "wrap", "balance-shrink", "lineHeight"];
+function checkTypographyKey(key, value, where) {
+  if (key === "trim" && !parseTextTrim(value)) throw new Error(`${where} trim: must be cap, side, cap side or none, got "${value}"`);
+  if (key === "wrap" && !TEXT_WRAPS.includes(value)) throw new Error(`${where} wrap: must be balance or none, got "${value}"`);
+  if (key === "balance-shrink" && parseBalanceShrink(value) === void 0) throw new Error(`${where} balance-shrink: must be a percentage from 0% to 15%, got "${value}"`);
+  if (key === "figures" && !TEXT_FIGURES.includes(value)) throw new Error(`${where} figures: must be tabular or proportional, got "${value}"`);
+  if (key === "cap") {
+    const m = value.match(/^(\d+(?:\.\d+)?)x$/);
+    if (!m || parseFloat(m[1]) <= 0) throw new Error(`${where}: cap is the height of the capitals in x (e.g. "2x"), got "${value}"`);
+  }
+  if (key === "lineHeight" && isNaN(parseLineHeight(value))) throw new Error(`${where} lineHeight: must be a number or a percentage, got "${value}"`);
+}
+function typographyExtras(raw) {
+  const def = {};
+  if (raw["opsz"] !== void 0) def.opsz = parseFloat(raw["opsz"]);
+  if (raw["italic"] === "true" || raw["italic"] === "") def.italic = true;
+  if (raw["uppercase"] === "true" || raw["uppercase"] === "") def.uppercase = true;
+  if (raw["figures"] !== void 0) def.figures = raw["figures"];
+  if (raw["strong"] !== void 0) def.strong = parseInt(raw["strong"], 10);
+  if (raw["cap"] !== void 0) def.cap = parseFloat(raw["cap"]);
+  const trim = parseTextTrim(raw["trim"] ?? "");
+  if (trim && trim !== "none") def.trim = trim;
+  if (raw["wrap"] === "balance") def.wrap = "balance";
+  const balanceShrink = parseBalanceShrink(raw["balance-shrink"] ?? "");
+  if (balanceShrink) def.balanceShrink = balanceShrink;
+  return def;
+}
 var GROUP_KEYWORDS = /* @__PURE__ */ new Set(["primary", "secondary", "accent", "neutral"]);
 var NEUTRAL_ROLES = /* @__PURE__ */ new Set(["light", "subtle", "mid", "muted", "dark"]);
 var STATE_KEYS = /* @__PURE__ */ new Set(["problem", "warning", "success", "info", "inactive"]);
@@ -1840,10 +1867,7 @@ function parseBrandFile(content, fileName) {
           if (colonIdx2 !== -1) {
             const key2 = trimmed.slice(0, colonIdx2).trim();
             const value2 = trimmed.slice(colonIdx2 + 1).replace(/\s+#.*$/, "").trim();
-            if (key2 === "trim" && !parseTextTrim(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap, side, cap side or none, got "${value2}"`);
-            if (key2 === "wrap" && !TEXT_WRAPS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value2}"`);
-            if (key2 === "balance-shrink" && parseBalanceShrink(value2) === void 0) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" balance-shrink: must be a percentage from 0% to 15%, got "${value2}"`);
-            if (key2 === "figures" && !TEXT_FIGURES.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" figures: must be tabular or proportional, got "${value2}"`);
+            if (key2 !== "cap") checkTypographyKey(key2, value2, `${fileName}:${lineNum}: typography "${currentTypographyName}"`);
             typographiesRaw[currentTypographyName][key2] = value2;
           } else if (trimmed === "italic" || trimmed === "uppercase") {
             typographiesRaw[currentTypographyName][trimmed] = "true";
@@ -2935,21 +2959,11 @@ background ${id}
       }
       const def = { weight, size, lineHeight };
       if (raw["font"] !== void 0) def.font = raw["font"].replace(/^\$/, "");
-      if (raw["opsz"] !== void 0) def.opsz = parseFloat(raw["opsz"]);
       if (raw["letterSpacing"] !== void 0) def.letterSpacing = parseFloat(raw["letterSpacing"]);
-      if (raw["italic"] === "true" || raw["italic"] === "") def.italic = true;
-      if (raw["uppercase"] === "true" || raw["uppercase"] === "") def.uppercase = true;
-      if (raw["figures"] !== void 0) def.figures = raw["figures"];
-      if (raw["strong"] !== void 0) def.strong = parseInt(raw["strong"], 10);
       if (raw["autofit-min"] !== void 0) def.autofitMin = parseFloat(raw["autofit-min"]);
       if (raw["autofit-max"] !== void 0) def.autofitMax = parseFloat(raw["autofit-max"]);
-      if (raw["cap"] !== void 0) {
-        const m = raw["cap"].match(/^(\d+(?:\.\d+)?)x$/);
-        if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}: typography "${name}": cap is the height of the capitals in x (e.g. "2x"), got "${raw["cap"]}"`);
-        def.cap = parseFloat(m[1]);
-      }
-      const trim = parseTextTrim(raw["trim"] ?? "");
-      if (trim && trim !== "none") def.trim = trim;
+      if (raw["cap"] !== void 0) checkTypographyKey("cap", raw["cap"], `${fileName}: typography "${name}"`);
+      Object.assign(def, typographyExtras(raw));
       if (raw["label"] !== void 0) {
         if (!raw["label"]) throw new Error(`${fileName}: typography "${name}": label: names the style, got nothing`);
         def.label = raw["label"];
@@ -2958,9 +2972,6 @@ background ${id}
         if (!raw["group"]) throw new Error(`${fileName}: typography "${name}": group: names a group of the scale, got nothing`);
         def.group = raw["group"];
       }
-      if (raw["wrap"] === "balance") def.wrap = "balance";
-      const balanceShrink = parseBalanceShrink(raw["balance-shrink"] ?? "");
-      if (balanceShrink) def.balanceShrink = balanceShrink;
       typographies[name] = def;
     }
     result.typographies = typographies;
@@ -2997,7 +3008,20 @@ background ${id}
         }
         if (!ID2.test(name)) throw new Error(`${fileName}:${line}: roles ${kind}: invalid role name "${name}" (lowercase letters, digits and hyphens, starting with a letter)`);
         if (roles[kind][name]) throw new Error(`${fileName}:${line}: roles ${kind}: duplicate role "${name}"`);
-        const words = value.split(/\s+/).filter(Boolean);
+        const extraRaw = {};
+        const rest = value.replace(/\[([^\]]*)\]/g, (_m, inner) => {
+          for (const part of inner.split(";").map((x) => x.trim()).filter(Boolean)) {
+            const ci = part.indexOf(":");
+            const k = ci === -1 ? part : part.slice(0, ci).trim();
+            const v = ci === -1 ? "true" : part.slice(ci + 1).trim();
+            if (!TYPOGRAPHY_EXTRA_KEYS.includes(k)) throw new Error(`${fileName}:${line}: roles ${kind}: "${name}": "${k}" is no typography key a role takes (${TYPOGRAPHY_EXTRA_KEYS.join(", ")})`);
+            if ((k === "italic" || k === "uppercase") && ci !== -1 && v !== "true") throw new Error(`${fileName}:${line}: roles ${kind}: "${name}": ${k} is a flag`);
+            checkTypographyKey(k, v, `${fileName}:${line}: roles ${kind}: "${name}"`);
+            extraRaw[k] = v;
+          }
+          return " ";
+        });
+        const words = rest.split(/\s+/).filter(Boolean);
         const style = words.shift();
         if (!style) throw new Error(`${fileName}:${line}: roles ${kind}: "${name}" names no style`);
         if (!result.typographies?.[style]) throw new Error(`${fileName}:${line}: roles ${kind}: "${name}": style "${style}" is no typography of the brand`);
@@ -3021,6 +3045,8 @@ background ${id}
             throw new Error(`${fileName}:${line}: roles ${kind}: "${name}": unknown word "${word}" (expected font, weight, spacing or autofit)`);
           }
         }
+        Object.assign(role, typographyExtras(extraRaw));
+        if (extraRaw["lineHeight"] !== void 0) role.lineHeight = parseLineHeight(extraRaw["lineHeight"]);
         roles[kind][name] = role;
       }
     }

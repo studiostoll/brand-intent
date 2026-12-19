@@ -1013,7 +1013,7 @@ roles social
   headline: headline-1 autofit 1x 2x
 ```
 
-A line is `ROLE: STYLE`, then in any order `font KEY`, `weight N`, `spacing N` (letter spacing in em) and `autofit A B` (two heights in x, the smaller first). `KIND` and `ROLE` are lowercase letters, digits and hyphens. A style that is no `typography` of the brand, a `font` that is no font of the brand, an unknown word and a malformed `autofit` are parser errors.
+A line is `ROLE: STYLE`, then in any order `font KEY`, `weight N`, `spacing N` (letter spacing in em) and `autofit A B` (two heights in x, the smaller first). A role may also carry the keys a `typography` style takes, in square brackets and parted by `;`: `[trim: cap side; wrap: balance; balance-shrink: 5%; lineHeight: 120%; strong: 700; opsz: 14; figures: tabular; italic; uppercase; cap: 2x]`. They are read and checked by the same functions as the style's own keys, so a value that is an error in a style is one in a role, and the role's value replaces the style's. Any other key in the brackets is a parser error. `KIND` and `ROLE` are lowercase letters, digits and hyphens. A style that is no `typography` of the brand, a `font` that is no font of the brand, an unknown word and a malformed `autofit` are parser errors.
 
 ### `spacing KIND` Block
 
