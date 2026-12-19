@@ -10,6 +10,7 @@
  */
 
 import type { ZoneInsets } from './types';
+import { attempt, failedKey, readLines, report } from './recover';
 
 // ── Parsed types ───────────────────────────────────────────────────────────────
 
@@ -145,7 +146,8 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
   let comfortIsMm = false;
   let purposes: string[] | undefined;
 
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0;
+  readLines(lines, () => i, n => { i = n; }, () => { for (; i < lines.length; i++) {
     const lineNum = i + 1;
     // Inline comments ("grid: 5 4   # rows × cols") are allowed; no format value contains "#"
     const line = lines[i].trim().replace(/\s+#.*$/, '');
@@ -323,13 +325,13 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
       default:
         throw new Error(`${fileName}:${lineNum}: unknown key "${key}"`);
     }
-  }
+  } });
 
   // ── Validation ───────────────────────────────────────────────────────────────
-  if (!id)       throw new Error(`${fileName}: missing required field "id"`);
-  if (!label)    throw new Error(`${fileName}: missing required field "label"`);
-  if (!sublabel) throw new Error(`${fileName}: missing required field "sublabel"`);
-  if (!category) throw new Error(`${fileName}: missing required field "category"`);
+  if (!id && !failedKey('id')) report(`${fileName}: missing required field "id"`);
+  if (!label && !failedKey('label')) report(`${fileName}: missing required field "label"`);
+  if (!sublabel && !failedKey('sublabel')) report(`${fileName}: missing required field "sublabel"`);
+  if (!category && !failedKey('category')) report(`${fileName}: missing required field "category"`);
 
   if (pages && category !== 'print') throw new Error(`${fileName}:${pagesLine}: pages is for a print format, category is ${category}`);
 
@@ -376,8 +378,8 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
     heightPx = Math.round((heightMm + 2 * bleed) * pxPerMm);
   }
 
-  if (widthPx === undefined || heightPx === undefined)
-    throw new Error(`${fileName}: missing required field "size"`);
+  if ((widthPx === undefined || heightPx === undefined) && !failedKey('size'))
+    report(`${fileName}: missing required field "size"`);
 
   // ── Convert zone insets from mm to px for physical formats ──────────────────────
   if (category === 'print' || category === 'signage') {
@@ -398,8 +400,8 @@ export function parseFormatFile(content: string, fileName: string): ParsedFormat
   }
 
   return {
-    id, name, label, sublabel, category, post,
-    widthPx, heightPx,
+    id: id!, name, label: label!, sublabel: sublabel!, category: category!, post,
+    widthPx: widthPx!, heightPx: heightPx!,
     widthMm, heightMm,
     dpi: dpi ?? (category === 'print' || category === 'signage' ? effectiveDpi : undefined),
     bleedMm,

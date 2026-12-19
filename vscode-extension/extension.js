@@ -1,8 +1,13 @@
 // @ts-check
 const vscode = require('vscode');
+const { registerDiagnostics } = require('./diagnostics');
+// Built from the package's parsers: `npm run build:ext` (vsce publish runs it)
+const { diagnose } = require('./diagnose');
 
 /** @param {vscode.ExtensionContext} context */
 function activate(context) {
+  registerDiagnostics(vscode, context, diagnose);
+
   // ── Composition file completions ─────────────────────────────────────────
   const compositionProvider = vscode.languages.registerCompletionItemProvider(
     [{ language: 'brand-intent-composition' }],

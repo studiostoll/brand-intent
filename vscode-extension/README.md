@@ -26,6 +26,7 @@ This extension adds:
 - **Syntax coloring** -- keywords, values, slot names, rows, columns, hex colors
 - **Autocomplete** -- context-sensitive suggestions as you type
 - **Hover documentation** -- inline docs for every keyword in all file types
+- **Diagnostics** -- every line that does not parse is underlined, with the message the parser gives, as you type. These are the problems of one file; whether the files of a brand fit together is `npx brand-intent check path/to/brand`
 
 ---
 
@@ -40,6 +41,8 @@ Place the extension folder at `.vscode/brand-intent-lang/` in your project root.
 ```bash
 cp -r path/to/brand-intent-lang ~/.vscode/extensions/brand-intent-lang
 ```
+
+From a clone of the repository, run `npm run build:ext` first: it writes `diagnose.js`, which the extension loads.
 
 Then reload VS Code (`Cmd+Shift+P` / `Ctrl+Shift+P` -> "Reload Window").
 
@@ -216,6 +219,10 @@ flow: split bottom 1/2
 ```
 
 ## Editing the extension
+
+### Diagnostics -- `diagnostics.js`
+
+Runs the package's `diagnose` on each open Brand Intent file. `diagnose.js` is that function bundled from `parser/` (`npm run build:ext`, run by `vsce publish`); it is not committed.
 
 ### Syntax grammars -- `syntaxes/*.tmLanguage.json`
 

@@ -11,6 +11,7 @@
  */
 
 import { isDate, isDateOrYear } from './timeParser';
+import { attempt, eachLine, failedKey, failedWithin, report } from './recover';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -55,7 +56,7 @@ export function parsePersonFile(content: string, fileName: string): ParsedPerson
   const quotes: Array<{ lines: string[]; line: number }> = [];
   let quote: (typeof quotes)[number] | null = null;
 
-  content.split('\n').forEach((rawLine, i) => {
+  eachLine(content, (rawLine, i) => {
     const lineNum = i + 1;
     const indent = rawLine.length - rawLine.trimStart().length;
     const line = rawLine.trim();
@@ -88,28 +89,28 @@ export function parsePersonFile(content: string, fileName: string): ParsedPerson
     quote.lines.push(line);
   });
 
-  if (!raw['id']) throw new Error(`${fileName}: missing person id (add "id:" line)`);
-  if (!NAME.test(raw['id'].value)) throw new Error(`${fileName}:${raw['id'].line}: person id must be lowercase kebab-case, got "${raw['id'].value}"`);
-  if (!raw['role']) throw new Error(`${fileName}: person needs role: (who they are to the brand, as a post would say it)`);
-  if (raw['since'] && !isDateOrYear(raw['since'].value)) throw new Error(`${fileName}:${raw['since'].line}: since must be a date YYYY-MM-DD or a year YYYY, got "${raw['since'].value}"`);
-  if (raw['place'] && !NAME.test(raw['place'].value)) throw new Error(`${fileName}:${raw['place'].line}: place must be a place id, got "${raw['place'].value}"`);
-  if (raw['group'] && !NAME.test(raw['group'].value)) throw new Error(`${fileName}:${raw['group'].line}: group must be a group id, got "${raw['group'].value}"`);
+  if (!raw['id'] && !failedKey('id')) report(`${fileName}: missing person id (add "id:" line)`);
+  if (raw['id'] && !NAME.test(raw['id'].value)) report(`${fileName}:${raw['id'].line}: person id must be lowercase kebab-case, got "${raw['id'].value}"`);
+  if (!raw['role'] && !failedKey('role')) report(`${fileName}: person needs role: (who they are to the brand, as a post would say it)`);
+  if (raw['since'] && !isDateOrYear(raw['since'].value)) report(`${fileName}:${raw['since'].line}: since must be a date YYYY-MM-DD or a year YYYY, got "${raw['since'].value}"`);
+  if (raw['place'] && !NAME.test(raw['place'].value)) report(`${fileName}:${raw['place'].line}: place must be a place id, got "${raw['place'].value}"`);
+  if (raw['group'] && !NAME.test(raw['group'].value)) report(`${fileName}:${raw['group'].line}: group must be a group id, got "${raw['group'].value}"`);
   for (const key of ['consent', 'until'] as const) {
-    if (raw[key] && !isDate(raw[key].value)) throw new Error(`${fileName}:${raw[key].line}: ${key} must be a date YYYY-MM-DD, got "${raw[key].value}"`);
+    if (raw[key] && !isDate(raw[key].value)) report(`${fileName}:${raw[key].line}: ${key} must be a date YYYY-MM-DD, got "${raw[key].value}"`);
   }
-  if (raw['consent'] && raw['until'] && raw['until'].value <= raw['consent'].value) {
-    throw new Error(`${fileName}:${raw['until'].line}: until ${raw['until'].value} is not after consent ${raw['consent'].value}`);
+  if (raw['consent'] && raw['until'] && isDate(raw['until'].value) && isDate(raw['consent'].value) && raw['until'].value <= raw['consent'].value) {
+    report(`${fileName}:${raw['until'].line}: until ${raw['until'].value} is not after consent ${raw['consent'].value}`);
   }
   let photos: string[] | undefined;
   if (raw['photos']) {
     photos = raw['photos'].value.split(',').map(p => p.trim()).filter(Boolean);
     for (const p of photos) {
-      if (!NAME.test(p)) throw new Error(`${fileName}:${raw['photos'].line}: photos must be photo ids, got "${p}"`);
-      if (photos.indexOf(p) !== photos.lastIndexOf(p)) throw new Error(`${fileName}:${raw['photos'].line}: photo "${p}" is listed twice`);
+      if (!NAME.test(p)) report(`${fileName}:${raw['photos'].line}: photos must be photo ids, got "${p}"`);
+      if (photos.indexOf(p) !== photos.lastIndexOf(p)) report(`${fileName}:${raw['photos'].line}: photo "${p}" is listed twice`);
     }
   }
   for (const q of quotes) {
-    if (q.lines.length === 0) throw new Error(`${fileName}:${q.line}: empty quote (the person's words go on the following 2-space lines)`);
+    if (q.lines.length === 0 && !failedWithin(q.line)) report(`${fileName}:${q.line}: empty quote (the person's words go on the following 2-space lines)`);
   }
 
   return {

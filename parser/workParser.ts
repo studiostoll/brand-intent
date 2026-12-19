@@ -16,6 +16,7 @@
 
 import { isDate, isMonthDay, isInSeason, timeEntryNames, parseTimeSpan, parseDayList, daysBetween, localDate, type ParsedTime, type TimeSpan } from './timeParser';
 import { WEEKDAYS, type Weekday } from './placeParser';
+import { attempt, eachLine, failedKey, failedWithin, report } from './recover';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
 
@@ -133,7 +134,7 @@ export function parseWorkFile(content: string, fileName: string): ParsedWork {
   const reviews: ReviewDraft[] = [];
   let review: ReviewDraft | null = null;
 
-  content.split('\n').forEach((rawLine, i) => {
+  eachLine(content, (rawLine, i) => {
     const lineNum = i + 1;
     const indent = rawLine.length - rawLine.trimStart().length;
     const line = rawLine.trim();
@@ -213,17 +214,17 @@ export function parseWorkFile(content: string, fileName: string): ParsedWork {
   });
 
   const at = (key: string) => `${fileName}:${raw[key].line}`;
-  if (!raw['id']) throw new Error(`${fileName}: missing work id (add "id:" line)`);
-  if (!NAME.test(raw['id'].value)) throw new Error(`${at('id')}: work id must be lowercase kebab-case, got "${raw['id'].value}"`);
-  if (!raw['title']) throw new Error(`${fileName}: work needs title: (the title as posts write it)`);
-  if (!raw['kind']) throw new Error(`${fileName}: work needs kind: (what it is, in the brand's own word: bread, album, class, event)`);
+  if (!raw['id'] && !failedKey('id')) report(`${fileName}: missing work id (add "id:" line)`);
+  if (raw['id'] && !NAME.test(raw['id'].value)) report(`${at('id')}: work id must be lowercase kebab-case, got "${raw['id'].value}"`);
+  if (!raw['title'] && !failedKey('title')) report(`${fileName}: work needs title: (the title as posts write it)`);
+  if (!raw['kind'] && !failedKey('kind')) report(`${fileName}: work needs kind: (what it is, in the brand's own word: bread, album, class, event)`);
 
   const idList = (key: 'by' | 'photos', what: string): string[] | undefined => {
     if (!raw[key]) return undefined;
     const ids = raw[key].value.split(',').map(p => p.trim()).filter(Boolean);
     for (const id of ids) {
-      if (!NAME.test(id)) throw new Error(`${at(key)}: ${key} must be ${what} ids, got "${id}"`);
-      if (ids.indexOf(id) !== ids.lastIndexOf(id)) throw new Error(`${at(key)}: "${id}" is listed twice in ${key}`);
+      if (!NAME.test(id)) report(`${at(key)}: ${key} must be ${what} ids, got "${id}"`);
+      if (ids.indexOf(id) !== ids.lastIndexOf(id)) report(`${at(key)}: "${id}" is listed twice in ${key}`);
     }
     return ids;
   };
@@ -237,61 +238,62 @@ export function parseWorkFile(content: string, fileName: string): ParsedWork {
     const yearly = !!m && m[1].length === 5;
     const valid = (d: string) => (yearly ? isMonthDay(d) : isDate(d));
     if (!m || !valid(m[1]) || (m[2] && (m[2].length !== m[1].length || !valid(m[2])))) {
-      throw new Error(`${at('on')}: on must be "MM-DD", "MM-DD..MM-DD", "YYYY-MM-DD" or "YYYY-MM-DD..YYYY-MM-DD", got "${onValue}"`);
+      report(`${at('on')}: on must be "MM-DD", "MM-DD..MM-DD", "YYYY-MM-DD" or "YYYY-MM-DD..YYYY-MM-DD", got "${onValue}"`);
+    } else {
+      const to = m[2] ?? m[1];
+      if (!yearly && to < m[1]) report(`${at('on')}: on ends before it starts (${onValue})`);
+      on = { from: m[1], to, yearly };
     }
-    const to = m[2] ?? m[1];
-    if (!yearly && to < m[1]) throw new Error(`${at('on')}: on ends before it starts (${onValue})`);
-    on = { from: m[1], to, yearly };
   }
   let days: Weekday[] | undefined;
   if (raw['days']) {
     days = parseDayList(raw['days'].value) ?? undefined;
-    if (!days) throw new Error(`${at('days')}: days must be weekdays like sat, thu-fri or mon, wed, got "${raw['days'].value}"`);
+    if (!days) report(`${at('days')}: days must be weekdays like sat, thu-fri or mon, wed, got "${raw['days'].value}"`);
   }
   let time: TimeSpan | undefined;
   if (raw['time']) {
     time = parseTimeSpan(raw['time'].value) ?? undefined;
-    if (!time) throw new Error(`${at('time')}: time must be "HH:MM-HH:MM" or "HH:MM", got "${raw['time'].value}"`);
+    if (!time) report(`${at('time')}: time must be "HH:MM-HH:MM" or "HH:MM", got "${raw['time'].value}"`);
   }
   let lead = DEFAULT_LEAD;
   if (raw['lead']) {
-    if (!/^\d+$/.test(raw['lead'].value)) throw new Error(`${at('lead')}: lead must be a whole number of days, got "${raw['lead'].value}"`);
-    if (!on) throw new Error(`${at('lead')}: lead counts the days before on:, which the work doesn't have`);
+    if (!/^\d+$/.test(raw['lead'].value)) report(`${at('lead')}: lead must be a whole number of days, got "${raw['lead'].value}"`);
+    if (!raw['on'] && !failedKey('on')) report(`${at('lead')}: lead counts the days before on:, which the work doesn't have`);
     lead = Number(raw['lead'].value);
   }
-  if (raw['until'] && !isDate(raw['until'].value)) throw new Error(`${at('until')}: until must be a date YYYY-MM-DD, got "${raw['until'].value}"`);
-  if (raw['until'] && on && !on.yearly && raw['until'].value < on.from) throw new Error(`${at('until')}: until ${raw['until'].value} is before on ${on.from}`);
+  if (raw['until'] && !isDate(raw['until'].value)) report(`${at('until')}: until must be a date YYYY-MM-DD, got "${raw['until'].value}"`);
+  if (raw['until'] && isDate(raw['until'].value) && on && !on.yearly && raw['until'].value < on.from) report(`${at('until')}: until ${raw['until'].value} is before on ${on.from}`);
   for (const key of ['when', 'place'] as const) {
-    if (raw[key] && !NAME.test(raw[key].value)) throw new Error(`${at(key)}: ${key} must be ${key === 'when' ? 'the name of a .time window or season' : 'a place id'}, got "${raw[key].value}"`);
+    if (raw[key] && !NAME.test(raw[key].value)) report(`${at(key)}: ${key} must be ${key === 'when' ? 'the name of a .time window or season' : 'a place id'}, got "${raw[key].value}"`);
   }
   let links: string[] | undefined;
   if (raw['links']) {
     links = raw['links'].value.split(',').map(l => l.trim()).filter(Boolean);
     for (const l of links) {
-      if (!LINK.test(l)) throw new Error(`${at('links')}: links must be https links, got "${l}"`);
+      if (!LINK.test(l)) report(`${at('links')}: links must be https links, got "${l}"`);
     }
   }
   const factsBlock = facts as { lines: string[]; line: number } | null;
-  if (factsBlock && factsBlock.lines.length === 0) throw new Error(`${fileName}:${factsBlock.line}: empty facts (the facts go on the following 2-space lines)`);
+  if (factsBlock && factsBlock.lines.length === 0 && !failedWithin(factsBlock.line)) report(`${fileName}:${factsBlock.line}: empty facts (the facts go on the following 2-space lines)`);
   const itemsBlock = items as { list: Array<WorkItem & { line: number }>; line: number; cycle: boolean } | null;
   if (itemsBlock) {
-    if (itemsBlock.list.length === 0) throw new Error(`${fileName}:${itemsBlock.line}: empty items (one item per 2-space line: "VALUE  Name")`);
-    if (!on || on.yearly) throw new Error(`${fileName}:${itemsBlock.line}: items count from the work's start, which needs a one-off on: YYYY-MM-DD`);
+    if (itemsBlock.list.length === 0 && !failedWithin(itemsBlock.line)) report(`${fileName}:${itemsBlock.line}: empty items (one item per 2-space line: "VALUE  Name")`);
+    if ((!raw['on'] && !failedKey('on')) || on?.yearly) report(`${fileName}:${itemsBlock.line}: items count from the work's start, which needs a one-off on: YYYY-MM-DD`);
     itemsBlock.list.forEach((item, i) => {
       for (const other of itemsBlock.list.slice(0, i)) {
-        if (other.value.toLowerCase() === item.value.toLowerCase()) throw new Error(`${fileName}:${item.line}: item "${item.value}" repeats line ${other.line}`);
+        if (other.value.toLowerCase() === item.value.toLowerCase()) report(`${fileName}:${item.line}: item "${item.value}" repeats line ${other.line}`);
         if (isHexItem(item.value) && isHexItem(other.value) && colorDistance(item.value, other.value) < NEAR_DUPLICATE) {
-          throw new Error(`${fileName}:${item.line}: item ${item.value} looks the same as ${other.value} on line ${other.line} (closer than ${NEAR_DUPLICATE} in OKLab)`);
+          report(`${fileName}:${item.line}: item ${item.value} looks the same as ${other.value} on line ${other.line} (closer than ${NEAR_DUPLICATE} in OKLab)`);
         }
       }
     });
   }
 
   for (const r of reviews) {
-    if (!r.keys['by']) throw new Error(`${fileName}:${r.line}: review needs by: (who wrote it where, as a post credits it)`);
-    if (r.lines.length === 0) throw new Error(`${fileName}:${r.line}: empty review (the critic's words go on the 2-space lines after by:, on: and link:)`);
-    if (r.keys['on'] !== undefined && !isDate(r.keys['on'])) throw new Error(`${fileName}:${r.line}: review on must be a date YYYY-MM-DD, got "${r.keys['on']}"`);
-    if (r.keys['link'] !== undefined && !LINK.test(r.keys['link'])) throw new Error(`${fileName}:${r.line}: review link must be an https link, got "${r.keys['link']}"`);
+    if (!r.keys['by'] && !failedKey('by')) report(`${fileName}:${r.line}: review needs by: (who wrote it where, as a post credits it)`);
+    if (r.lines.length === 0 && !failedWithin(r.line)) report(`${fileName}:${r.line}: empty review (the critic's words go on the 2-space lines after by:, on: and link:)`);
+    if (r.keys['on'] !== undefined && !isDate(r.keys['on'])) report(`${fileName}:${r.line}: review on must be a date YYYY-MM-DD, got "${r.keys['on']}"`);
+    if (r.keys['link'] !== undefined && !LINK.test(r.keys['link'])) report(`${fileName}:${r.line}: review link must be an https link, got "${r.keys['link']}"`);
   }
 
   return {

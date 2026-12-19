@@ -19,3 +19,5 @@ docs/
 
 # Built parser (npm run build:lib, built in prepack)
 dist/
+# Built for the extension (npm run build:ext, built in vscode:prepublish)
+vscode-extension/diagnose.js
