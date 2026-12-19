@@ -95,6 +95,24 @@ test('roles: a kind\'s letter spacing', () => {
   assertThrows(() => withRoles(`roles shelf\n  letter-spacing: 0.07em\n`), /names no role/, 'only a spacing');
 });
 
+test('spacing KIND: a kind\'s tokens in x', () => {
+  const out = withRoles(`spacing social\n  xs: 0.35x\n  m: 0.75x   # a step\n  xl: 2x\n\nroles social\n  headline: title\n`);
+  assertEq(out.spacingByKind, { social: { xs: 0.35, m: 0.75, xl: 2 } }, 'tokens');
+  assertEq(out.spacing, undefined, 'the brand\'s own scale is untouched');
+  assertThrows(() => withRoles(`spacing social\n  m: 0.75\n`), /count of x/, 'without x');
+  assertThrows(() => withRoles(`spacing social\n`), /names no token/, 'no token');
+  assertThrows(() => withRoles(`spacing social\n  m: 1x\n  m: 2x\n`), /duplicate token "m"/, 'twice');
+  assertThrows(() => withRoles(`spacing social\n  m: 1x\n\nspacing social\n  l: 2x\n`), /duplicate "spacing social"/, 'block twice');
+  assertThrows(() => withRoles(`spacing Social\n  m: 1x\n`), /invalid kind/, 'kind name');
+  assertThrows(() => withRoles(`spacing social\n  m 1x\n`), /expected "token: Nx"/, 'no colon');
+});
+
+test('spacing KIND: only steps of the print spacers', () => {
+  const PRINT = `print\n  x: short/24\n  spacers: 0.5x, 1x, 2x\n`;
+  assertEq(withRoles(`${PRINT}\nspacing social\n  m: 1x\n`).spacingByKind, { social: { m: 1 } }, 'a step');
+  assertThrows(() => withRoles(`${PRINT}\nspacing social\n  m: 0.75x\n`), /test\.brand:\d+: spacing social: "m": 0.75x is no step of the print spacers \(0\.5x, 1x, 2x\)/, 'between steps');
+});
+
 test('typography: label and group', () => {
   const out = parseBrandFile(`${HEADER}typography headline-1\n  weight: 400\n  size: 3\n  lineHeight: 1\n  label: Headline 1   # shown\n  group: Narrative\n`, 'test.brand');
   assertEq(out.typographies?.['headline-1'].label, 'Headline 1', 'label');

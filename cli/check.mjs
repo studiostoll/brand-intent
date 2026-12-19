@@ -1439,6 +1439,7 @@ function parseBrandFile(content, fileName) {
   let currentTypographyName = "";
   let currentFontName = "";
   let currentRolesKind = "";
+  const kindSpacingRaw = [];
   const rolesRaw = [];
   const brandColors = {};
   const brandColorPrint = {};
@@ -1857,6 +1858,14 @@ function parseBrandFile(content, fileName) {
           rolesRaw[rolesRaw.length - 1].roles.push({ name: trimmed.slice(0, colonIdx2).trim(), value: trimmed.slice(colonIdx2 + 1).replace(/\s+#.*$/, "").trim(), line: lineNum });
           continue;
         }
+        if (activeBlock === "kind-spacing" && kindSpacingRaw.length) {
+          const trimmed = raw.trim();
+          if (trimmed === "") continue;
+          const kind = kindSpacingRaw[kindSpacingRaw.length - 1].kind, colonIdx2 = trimmed.indexOf(":");
+          if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: spacing ${kind}: expected "token: Nx", got "${trimmed}"`);
+          kindSpacingRaw[kindSpacingRaw.length - 1].tokens.push({ name: trimmed.slice(0, colonIdx2).trim(), value: trimmed.slice(colonIdx2 + 1).replace(/\s+#.*$/, "").trim(), line: lineNum });
+          continue;
+        }
         if (activeBlock === "font" && currentFontName) {
           const colonIdx2 = raw.indexOf(":");
           if (colonIdx2 !== -1) {
@@ -2149,6 +2158,14 @@ function parseBrandFile(content, fileName) {
         currentRolesKind = rolesMatch[1];
         rolesRaw.push({ kind: currentRolesKind, line: lineNum, roles: [] });
         activeBlock = "roles";
+        continue;
+      }
+      const kindSpacingMatch = raw.match(/^spacing\s+(\S+)\s*$/);
+      if (kindSpacingMatch) {
+        if (!/^[a-z][a-z0-9-]*$/.test(kindSpacingMatch[1])) throw new Error(`${fileName}:${lineNum}: invalid kind "${kindSpacingMatch[1]}" (lowercase letters, digits and hyphens, starting with a letter)`);
+        if (kindSpacingRaw.some((r) => r.kind === kindSpacingMatch[1])) throw new Error(`${fileName}:${lineNum}: duplicate "spacing ${kindSpacingMatch[1]}"`);
+        kindSpacingRaw.push({ kind: kindSpacingMatch[1], line: lineNum, tokens: [] });
+        activeBlock = "kind-spacing";
         continue;
       }
       const fontBlockMatch = raw.match(/^font(?:\s+(\S+))?$/);
@@ -3009,6 +3026,23 @@ background ${id}
     }
     result.roles = roles;
   }
+  const kindSpacingLine = {};
+  if (kindSpacingRaw.length > 0) {
+    const byKind = {};
+    for (const { kind, tokens, line: kindLine } of kindSpacingRaw) {
+      if (!tokens.length) throw new Error(`${fileName}:${kindLine}: spacing ${kind} names no token`);
+      byKind[kind] = {};
+      for (const { name, value, line } of tokens) {
+        if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`${fileName}:${line}: spacing ${kind}: invalid token "${name}" (lowercase letters, digits and hyphens, starting with a letter)`);
+        if (name in byKind[kind]) throw new Error(`${fileName}:${line}: spacing ${kind}: duplicate token "${name}"`);
+        const m = value.match(/^(\d+(?:\.\d+)?)x$/);
+        if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: spacing ${kind}: "${name}" is a count of x ("${name}: 0.75x"), got "${value}"`);
+        byKind[kind][name] = parseFloat(m[1]);
+        kindSpacingLine[`${kind} ${name}`] = line;
+      }
+    }
+    result.spacingByKind = byKind;
+  }
   const parsePercent = (v) => parseFloat(v);
   const toAssetDef = (raw) => {
     const def = { id: raw.id, label: raw.props["label"] ?? raw.id, src: raw.props["src"] ?? "" };
@@ -3224,6 +3258,11 @@ background ${id}
       if (first) throw new Error(`${fileName}:${first[1].line}: print ${first[0]} is in x, the block names no x (e.g. "x: short/30")`);
     }
     result.print = print;
+  }
+  if (result.spacingByKind && result.print?.spacers) {
+    for (const [kind, tokens] of Object.entries(result.spacingByKind)) for (const [name, step] of Object.entries(tokens)) {
+      if (!result.print.spacers.includes(step)) throw new Error(`${fileName}:${kindSpacingLine[`${kind} ${name}`]}: spacing ${kind}: "${name}": ${step}x is no step of the print spacers (${result.print.spacers.map((v) => `${v}x`).join(", ")})`);
+    }
   }
   const capped = Object.entries(result.typographies ?? {}).find(([, t]) => t.cap !== void 0);
   if (capped && result.print?.unit === void 0) throw new Error(`${fileName}: typography "${capped[0]}": cap is in x, the brand has no print block with an x (e.g. "x: short/30")`);

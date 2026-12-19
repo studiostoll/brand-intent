@@ -1015,6 +1015,21 @@ roles social
 
 A line is `ROLE: STYLE`, then in any order `font KEY`, `weight N`, `spacing N` (letter spacing in em) and `autofit A B` (two heights in x, the smaller first). `KIND` and `ROLE` are lowercase letters, digits and hyphens. A style that is no `typography` of the brand, a `font` that is no font of the brand, an unknown word and a malformed `autofit` are parser errors.
 
+### `spacing KIND` Block
+
+A kind of use (the kinds of [`roles KIND`](#roles-kind-block)) may name its own spacing tokens, the names the compositions use for gaps and dividers (`xs`, `s`, `m`, `l`, `xl`), as counts of the kind's x:
+
+```
+spacing social
+  xs: 0.35x
+  s: 0.5x
+  m: 0.75x
+  l: 1.5x
+  xl: 2x
+```
+
+A line is `TOKEN: Nx`. `KIND` and `TOKEN` are lowercase letters, digits and hyphens. The block is no [`spacing:`](#spacing-block) scale: that one is the brand's own and is written with the colon. When the [`print`](#print-block) block names `spacers:`, a token is one of its steps, nothing in between. A malformed count, a token twice, a kind twice, an empty block and a step that is none of the spacers are parser errors.
+
 ### `spacing:` Block
 
 ```yaml

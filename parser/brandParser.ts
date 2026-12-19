@@ -132,6 +132,9 @@ export interface ParsedBrand {
   /** A kind of use's letter spacing (`letter-spacing: 0.07em` in `roles <kind>`): kind → em, for every line of the kind
    *  set in the primary face; a role whose face is another of the brand's fonts keeps its own. */
   rolesLetterSpacing?: Record<string, number>;
+  /** A kind of use's spacing tokens (`spacing <kind>`): kind → token (`xs`, `s`, `m`, `l`, `xl` …) → a step of the
+   *  kind's x (`m: 0.75x` → 0.75). The tokens are the names the compositions use for gaps and dividers. */
+  spacingByKind?: Record<string, Record<string, number>>;
   /** Named typography styles: name → style definition */
   typographies?: Record<string, ParsedTypographyDef>;
   /** Brand-declared assets: curated logos, photos, videos, illustrations with labels and metadata */
@@ -656,13 +659,14 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
 
   const result: Partial<ParsedBrand> = {};
 
-  type ActiveBlock = 'none' | 'brand-colors' | 'state-colors' | 'color-bounds' | 'color-adherence' | 'color-rules' | 'tones' | 'levels' | 'color-families' | 'theme' | 'spacing' | 'divider' | 'typography' | 'font' | 'logo' | 'photo' | 'video' | 'illustration' | 'label' | 'cta' | 'icons' | 'counter' | 'framing' | 'camera' | 'photo-look' | 'windows' | 'location' | 'print' | 'roles' | 'background' | 'finish';
+  type ActiveBlock = 'none' | 'brand-colors' | 'state-colors' | 'color-bounds' | 'color-adherence' | 'color-rules' | 'tones' | 'levels' | 'color-families' | 'theme' | 'spacing' | 'divider' | 'typography' | 'font' | 'logo' | 'photo' | 'video' | 'illustration' | 'label' | 'cta' | 'icons' | 'counter' | 'framing' | 'camera' | 'photo-look' | 'windows' | 'location' | 'print' | 'roles' | 'kind-spacing' | 'background' | 'finish';
   let activeBlock: ActiveBlock = 'none';
   let currentThemeName = '';
   let currentDividerName = '';
   let currentTypographyName = '';
   let currentFontName = '';
   let currentRolesKind = '';
+  const kindSpacingRaw: Array<{ kind: string; line: number; tokens: Array<{ name: string; value: string; line: number }> }> = [];
   const rolesRaw: Array<{ kind: string; line: number; roles: Array<{ name: string; value: string; line: number }> }> = [];
   const brandColors: Record<string, string> = {};
   const brandColorPrint: Record<string, BrandColorPrintSpec> = {};
@@ -1121,6 +1125,14 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         rolesRaw[rolesRaw.length - 1].roles.push({ name: trimmed.slice(0, colonIdx).trim(), value: trimmed.slice(colonIdx + 1).replace(/\s+#.*$/, '').trim(), line: lineNum });
         continue;
       }
+      if (activeBlock === 'kind-spacing' && kindSpacingRaw.length) {
+        const trimmed = raw.trim();
+        if (trimmed === '') continue;
+        const kind = kindSpacingRaw[kindSpacingRaw.length - 1].kind, colonIdx = trimmed.indexOf(':');
+        if (colonIdx === -1) throw new Error(`${fileName}:${lineNum}: spacing ${kind}: expected "token: Nx", got "${trimmed}"`);
+        kindSpacingRaw[kindSpacingRaw.length - 1].tokens.push({ name: trimmed.slice(0, colonIdx).trim(), value: trimmed.slice(colonIdx + 1).replace(/\s+#.*$/, '').trim(), line: lineNum });
+        continue;
+      }
       if (activeBlock === 'font' && currentFontName) {
         const colonIdx = raw.indexOf(':');
         if (colonIdx !== -1) {
@@ -1467,6 +1479,16 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       currentRolesKind = rolesMatch[1];
       rolesRaw.push({ kind: currentRolesKind, line: lineNum, roles: [] });
       activeBlock = 'roles';
+      continue;
+    }
+
+    // spacing <kind> — starts a block of spacing tokens for one kind of use (`spacing:` alone is the brand's scale)
+    const kindSpacingMatch = raw.match(/^spacing\s+(\S+)\s*$/);
+    if (kindSpacingMatch) {
+      if (!/^[a-z][a-z0-9-]*$/.test(kindSpacingMatch[1])) throw new Error(`${fileName}:${lineNum}: invalid kind "${kindSpacingMatch[1]}" (lowercase letters, digits and hyphens, starting with a letter)`);
+      if (kindSpacingRaw.some(r => r.kind === kindSpacingMatch[1])) throw new Error(`${fileName}:${lineNum}: duplicate "spacing ${kindSpacingMatch[1]}"`);
+      kindSpacingRaw.push({ kind: kindSpacingMatch[1], line: lineNum, tokens: [] });
+      activeBlock = 'kind-spacing';
       continue;
     }
 
@@ -2405,6 +2427,25 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     result.roles = roles;
   }
 
+  // Finalise spacing by kind of use: each token a count of the kind's x
+  const kindSpacingLine: Record<string, number> = {};
+  if (kindSpacingRaw.length > 0) {
+    const byKind: Record<string, Record<string, number>> = {};
+    for (const { kind, tokens, line: kindLine } of kindSpacingRaw) {
+      if (!tokens.length) throw new Error(`${fileName}:${kindLine}: spacing ${kind} names no token`);
+      byKind[kind] = {};
+      for (const { name, value, line } of tokens) {
+        if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`${fileName}:${line}: spacing ${kind}: invalid token "${name}" (lowercase letters, digits and hyphens, starting with a letter)`);
+        if (name in byKind[kind]) throw new Error(`${fileName}:${line}: spacing ${kind}: duplicate token "${name}"`);
+        const m = value.match(/^(\d+(?:\.\d+)?)x$/);
+        if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: spacing ${kind}: "${name}" is a count of x ("${name}: 0.75x"), got "${value}"`);
+        byKind[kind][name] = parseFloat(m[1]);
+        kindSpacingLine[`${kind} ${name}`] = line;
+      }
+    }
+    result.spacingByKind = byKind;
+  }
+
   // Finalise brand-declared assets
   const parsePercent = (v: string): number => parseFloat(v);
   const toAssetDef = (raw: { id: string; props: Record<string, string> }): ParsedAssetDef => {
@@ -2629,6 +2670,12 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       if (first) throw new Error(`${fileName}:${first[1].line}: print ${first[0]} is in x, the block names no x (e.g. "x: short/30")`);
     }
     result.print = print;
+  }
+  // A kind's spacing names steps of the brand's one spacer scale, nothing in between
+  if (result.spacingByKind && result.print?.spacers) {
+    for (const [kind, tokens] of Object.entries(result.spacingByKind)) for (const [name, step] of Object.entries(tokens)) {
+      if (!result.print.spacers.includes(step)) throw new Error(`${fileName}:${kindSpacingLine[`${kind} ${name}`]}: spacing ${kind}: "${name}": ${step}x is no step of the print spacers (${result.print.spacers.map(v => `${v}x`).join(', ')})`);
+    }
   }
   const capped = Object.entries(result.typographies ?? {}).find(([, t]) => t.cap !== undefined);
   if (capped && result.print?.unit === undefined) throw new Error(`${fileName}: typography "${capped[0]}": cap is in x, the brand has no print block with an x (e.g. "x: short/30")`);
