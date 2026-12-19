@@ -137,6 +137,8 @@ export interface ParsedBrand {
   /** A kind of use's spacing tokens (`spacing <kind>`): kind → token (`xs`, `s`, `m`, `l`, `xl` …) → a step of the
    *  kind's x (`m: 0.75x` → 0.75). The tokens are the names the compositions use for gaps and dividers. */
   spacingByKind?: Record<string, Record<string, number>>;
+  /** Lab: a `roles KIND` or `spacing KIND` block that is refused is left out of `roles` / `spacingByKind` and named here with its line and message; the rest of the file reads as it is. */
+  kindProblems?: Array<{ block: 'roles' | 'spacing'; kind: string; line: number; message: string }>;
   /** Named typography styles: name → style definition */
   typographies?: Record<string, ParsedTypographyDef>;
   /** Brand-declared assets: curated logos, photos, videos, illustrations with labels and metadata */
@@ -702,8 +704,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   let currentTypographyName = '';
   let currentFontName = '';
   let currentRolesKind = '';
-  const kindSpacingRaw: Array<{ kind: string; line: number; tokens: Array<{ name: string; value: string; line: number }> }> = [];
-  const rolesRaw: Array<{ kind: string; line: number; roles: Array<{ name: string; value: string; line: number }> }> = [];
+  const kindSpacingRaw: Array<{ kind: string; line: number; problem?: string; tokens: Array<{ name: string; value: string; line: number }> }> = [];
+  const rolesRaw: Array<{ kind: string; line: number; problem?: string; roles: Array<{ name: string; value: string; line: number }> }> = [];
   const brandColors: Record<string, string> = {};
   const brandColorPrint: Record<string, BrandColorPrintSpec> = {};
   let currentBrandColorName = '';
@@ -1154,7 +1156,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         const trimmed = raw.trim();
         if (trimmed === '') continue;
         const colonIdx = trimmed.indexOf(':');
-        if (colonIdx === -1) throw new Error(`${fileName}:${lineNum}: roles ${currentRolesKind}: expected "role: style", got "${trimmed}"`);
+        if (colonIdx === -1) { rolesRaw[rolesRaw.length - 1].problem ??= `${fileName}:${lineNum}: roles ${currentRolesKind}: expected "role: style", got "${trimmed}"`; continue; }
         rolesRaw[rolesRaw.length - 1].roles.push({ name: trimmed.slice(0, colonIdx).trim(), value: trimmed.slice(colonIdx + 1).replace(/\s+#.*$/, '').trim(), line: lineNum });
         continue;
       }
@@ -1162,7 +1164,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         const trimmed = raw.trim();
         if (trimmed === '') continue;
         const kind = kindSpacingRaw[kindSpacingRaw.length - 1].kind, colonIdx = trimmed.indexOf(':');
-        if (colonIdx === -1) throw new Error(`${fileName}:${lineNum}: spacing ${kind}: expected "token: Nx", got "${trimmed}"`);
+        if (colonIdx === -1) { kindSpacingRaw[kindSpacingRaw.length - 1].problem ??= `${fileName}:${lineNum}: spacing ${kind}: expected "token: Nx", got "${trimmed}"`; continue; }
         kindSpacingRaw[kindSpacingRaw.length - 1].tokens.push({ name: trimmed.slice(0, colonIdx).trim(), value: trimmed.slice(colonIdx + 1).replace(/\s+#.*$/, '').trim(), line: lineNum });
         continue;
       }
@@ -2384,6 +2386,12 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
     result.typographies = typographies;
   }
 
+  const kindProblem = (block: 'roles' | 'spacing', kind: string, kindLine: number, err: unknown): void => {
+    const message = err instanceof Error ? err.message : String(err);
+    const at = /^[^:\n]*:(\d+): /.exec(message);
+    (result.kindProblems ??= []).push({ block, kind, line: at ? Number(at[1]) : kindLine, message });
+  };
+
   // Finalise roles: a role is a name of the use, a style is a size of the brand's scale
   if (rolesRaw.length > 0) {
     const ID = /^[a-z][a-z0-9-]*$/;
@@ -2393,7 +2401,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       return n;
     };
     const roles: Record<string, Record<string, ParsedRole>> = {};
-    for (const { kind, roles: list, line: kindLine } of rolesRaw) {
+    for (const { kind, roles: list, line: kindLine, problem } of rolesRaw) try {
+      if (problem) throw new Error(problem);
       if (list.every(r => r.name === 'x' || r.name === 'logo-height' || r.name === 'letter-spacing')) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
       roles[kind] = {};
       for (const { name, value, line } of list) {
@@ -2459,15 +2468,20 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         if (extraRaw['lineHeight'] !== undefined) role.lineHeight = parseLineHeight(extraRaw['lineHeight']);
         roles[kind][name] = role;
       }
+    } catch (err) {
+      // A kind that is refused is left out and named (`kindProblems`): the file and every other kind stay readable
+      delete roles[kind];
+      for (const own of [result.rolesX, result.rolesLetterSpacing, result.rolesLogoHeight]) if (own) delete own[kind];
+      kindProblem('roles', kind, kindLine, err);
     }
     result.roles = roles;
   }
 
   // Finalise spacing by kind of use: each token a count of the kind's x
-  const kindSpacingLine: Record<string, number> = {};
   if (kindSpacingRaw.length > 0) {
     const byKind: Record<string, Record<string, number>> = {};
-    for (const { kind, tokens, line: kindLine } of kindSpacingRaw) {
+    for (const { kind, tokens, line: kindLine, problem } of kindSpacingRaw) try {
+      if (problem) throw new Error(problem);
       if (!tokens.length) throw new Error(`${fileName}:${kindLine}: spacing ${kind} names no token`);
       byKind[kind] = {};
       for (const { name, value, line } of tokens) {
@@ -2476,8 +2490,10 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         const m = value.match(/^(\d+(?:\.\d+)?)x$/);
         if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: spacing ${kind}: "${name}" is a count of x ("${name}: 0.75x"), got "${value}"`);
         byKind[kind][name] = parseFloat(m[1]);
-        kindSpacingLine[`${kind} ${name}`] = line;
       }
+    } catch (err) {
+      delete byKind[kind];
+      kindProblem('spacing', kind, kindLine, err);
     }
     result.spacingByKind = byKind;
   }
@@ -2706,12 +2722,6 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       if (first) throw new Error(`${fileName}:${first[1].line}: print ${first[0]} is in x, the block names no x (e.g. "x: short/30")`);
     }
     result.print = print;
-  }
-  // A kind's spacing names steps of the brand's one spacer scale, nothing in between
-  if (result.spacingByKind && result.print?.spacers) {
-    for (const [kind, tokens] of Object.entries(result.spacingByKind)) for (const [name, step] of Object.entries(tokens)) {
-      if (!result.print.spacers.includes(step)) throw new Error(`${fileName}:${kindSpacingLine[`${kind} ${name}`]}: spacing ${kind}: "${name}": ${step}x is no step of the print spacers (${result.print.spacers.map(v => `${v}x`).join(', ')})`);
-    }
   }
   const capped = Object.entries(result.typographies ?? {}).find(([, t]) => t.cap !== undefined);
   if (capped && result.print?.unit === undefined) throw new Error(`${fileName}: typography "${capped[0]}": cap is in x, the brand has no print block with an x (e.g. "x: short/30")`);

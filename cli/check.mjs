@@ -1878,7 +1878,10 @@ function parseBrandFile(content, fileName) {
           const trimmed = raw.trim();
           if (trimmed === "") continue;
           const colonIdx2 = trimmed.indexOf(":");
-          if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: roles ${currentRolesKind}: expected "role: style", got "${trimmed}"`);
+          if (colonIdx2 === -1) {
+            rolesRaw[rolesRaw.length - 1].problem ??= `${fileName}:${lineNum}: roles ${currentRolesKind}: expected "role: style", got "${trimmed}"`;
+            continue;
+          }
           rolesRaw[rolesRaw.length - 1].roles.push({ name: trimmed.slice(0, colonIdx2).trim(), value: trimmed.slice(colonIdx2 + 1).replace(/\s+#.*$/, "").trim(), line: lineNum });
           continue;
         }
@@ -1886,7 +1889,10 @@ function parseBrandFile(content, fileName) {
           const trimmed = raw.trim();
           if (trimmed === "") continue;
           const kind = kindSpacingRaw[kindSpacingRaw.length - 1].kind, colonIdx2 = trimmed.indexOf(":");
-          if (colonIdx2 === -1) throw new Error(`${fileName}:${lineNum}: spacing ${kind}: expected "token: Nx", got "${trimmed}"`);
+          if (colonIdx2 === -1) {
+            kindSpacingRaw[kindSpacingRaw.length - 1].problem ??= `${fileName}:${lineNum}: spacing ${kind}: expected "token: Nx", got "${trimmed}"`;
+            continue;
+          }
           kindSpacingRaw[kindSpacingRaw.length - 1].tokens.push({ name: trimmed.slice(0, colonIdx2).trim(), value: trimmed.slice(colonIdx2 + 1).replace(/\s+#.*$/, "").trim(), line: lineNum });
           continue;
         }
@@ -2976,6 +2982,11 @@ background ${id}
     }
     result.typographies = typographies;
   }
+  const kindProblem = (block2, kind, kindLine, err) => {
+    const message = err instanceof Error ? err.message : String(err);
+    const at = /^[^:\n]*:(\d+): /.exec(message);
+    (result.kindProblems ??= []).push({ block: block2, kind, line: at ? Number(at[1]) : kindLine, message });
+  };
   if (rolesRaw.length > 0) {
     const ID2 = /^[a-z][a-z0-9-]*$/;
     const num = (v, what, kind, name, line) => {
@@ -2984,7 +2995,8 @@ background ${id}
       return n;
     };
     const roles = {};
-    for (const { kind, roles: list, line: kindLine } of rolesRaw) {
+    for (const { kind, roles: list, line: kindLine, problem } of rolesRaw) try {
+      if (problem) throw new Error(problem);
       if (list.every((r) => r.name === "x" || r.name === "logo-height" || r.name === "letter-spacing")) throw new Error(`${fileName}:${kindLine}: roles ${kind} names no role`);
       roles[kind] = {};
       for (const { name, value, line } of list) {
@@ -3049,13 +3061,17 @@ background ${id}
         if (extraRaw["lineHeight"] !== void 0) role.lineHeight = parseLineHeight(extraRaw["lineHeight"]);
         roles[kind][name] = role;
       }
+    } catch (err) {
+      delete roles[kind];
+      for (const own of [result.rolesX, result.rolesLetterSpacing, result.rolesLogoHeight]) if (own) delete own[kind];
+      kindProblem("roles", kind, kindLine, err);
     }
     result.roles = roles;
   }
-  const kindSpacingLine = {};
   if (kindSpacingRaw.length > 0) {
     const byKind = {};
-    for (const { kind, tokens, line: kindLine } of kindSpacingRaw) {
+    for (const { kind, tokens, line: kindLine, problem } of kindSpacingRaw) try {
+      if (problem) throw new Error(problem);
       if (!tokens.length) throw new Error(`${fileName}:${kindLine}: spacing ${kind} names no token`);
       byKind[kind] = {};
       for (const { name, value, line } of tokens) {
@@ -3064,8 +3080,10 @@ background ${id}
         const m = value.match(/^(\d+(?:\.\d+)?)x$/);
         if (!m || parseFloat(m[1]) <= 0) throw new Error(`${fileName}:${line}: spacing ${kind}: "${name}" is a count of x ("${name}: 0.75x"), got "${value}"`);
         byKind[kind][name] = parseFloat(m[1]);
-        kindSpacingLine[`${kind} ${name}`] = line;
       }
+    } catch (err) {
+      delete byKind[kind];
+      kindProblem("spacing", kind, kindLine, err);
     }
     result.spacingByKind = byKind;
   }
@@ -3284,11 +3302,6 @@ background ${id}
       if (first) throw new Error(`${fileName}:${first[1].line}: print ${first[0]} is in x, the block names no x (e.g. "x: short/30")`);
     }
     result.print = print;
-  }
-  if (result.spacingByKind && result.print?.spacers) {
-    for (const [kind, tokens] of Object.entries(result.spacingByKind)) for (const [name, step] of Object.entries(tokens)) {
-      if (!result.print.spacers.includes(step)) throw new Error(`${fileName}:${kindSpacingLine[`${kind} ${name}`]}: spacing ${kind}: "${name}": ${step}x is no step of the print spacers (${result.print.spacers.map((v) => `${v}x`).join(", ")})`);
-    }
   }
   const capped = Object.entries(result.typographies ?? {}).find(([, t]) => t.cap !== void 0);
   if (capped && result.print?.unit === void 0) throw new Error(`${fileName}: typography "${capped[0]}": cap is in x, the brand has no print block with an x (e.g. "x: short/30")`);

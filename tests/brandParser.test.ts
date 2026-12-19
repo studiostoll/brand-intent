@@ -61,6 +61,11 @@ console.log('\nRoles:');
 
 const TYPE = `font display\n  name: Fraunces\n\nfont\n  name: Inter\n\ntypography title\n  weight: 700\n  size: 8\n  lineHeight: 1.1\n\ntypography text-3\n  weight: 400\n  size: 3\n  lineHeight: 1.4\n\n`;
 const withRoles = (roles: string) => parseBrandFile(`${HEADER}${TYPE}${roles}`, 'test.brand');
+/** A refused kind is left out and named, with its line; the file reads. */
+const assertRefused = (roles: string, matcher: RegExp, label: string) => {
+  const problems = withRoles(roles).kindProblems ?? [];
+  if (!problems.some(p => matcher.test(p.message) && p.line > 0)) throw new Error(`${label}: expected a refused kind matching ${matcher}, got ${JSON.stringify(problems)}`);
+};
 
 test('roles: every word, in any order', () => {
   const out = withRoles(`roles sign\n  statement: title\n  heading: text-3 font display weight 400\n  display: title autofit 1.5x 3x\n  label: text-3 spacing 0.08   # small\n  mixed: title spacing -0.02 autofit 2x 4x weight 600 font display\n`);
@@ -75,9 +80,9 @@ test('roles: the keys of a typography style, in brackets', () => {
   const out = withRoles(`roles sign\n  head: title [trim: cap side; wrap: balance; balance-shrink: 5%] autofit 1x 2x\n  note: text-3 weight 500 [lineHeight: 120%; italic; uppercase; figures: tabular; strong: 700; opsz: 14; cap: 2x]\n`);
   assertEq(out.roles?.sign.head, { style: 'title', autofit: [1, 2], trim: 'cap side', wrap: 'balance', balanceShrink: 5 }, 'trim wrap balance-shrink');
   assertEq(out.roles?.sign.note, { style: 'text-3', weight: 500, opsz: 14, italic: true, uppercase: true, figures: 'tabular', strong: 700, cap: 2, lineHeight: 1.2 }, 'the rest');
-  assertThrows(() => withRoles(`roles sign\n  a: title [trim: middle]\n`), /trim: must be/, 'a bad trim');
-  assertThrows(() => withRoles(`roles sign\n  a: title [colour: red]\n`), /no typography key/, 'an unknown key');
-  assertThrows(() => withRoles(`roles sign\n  a: title [cap: 2mm]\n`), /cap is the height/, 'a bad cap');
+  assertRefused(`roles sign\n  a: title [trim: middle]\n`, /trim: must be/, 'a bad trim');
+  assertRefused(`roles sign\n  a: title [colour: red]\n`, /no typography key/, 'an unknown key');
+  assertRefused(`roles sign\n  a: title [cap: 2mm]\n`, /cap is the height/, 'a bad cap');
 });
 
 test('roles: a style and a role read the same keys the same way', () => {
@@ -91,42 +96,50 @@ test('roles: a kind\'s own x', () => {
   const out = withRoles(`roles social\n  x: short/24\n  headline: title\n`);
   assertEq(out.rolesX, { social: 24 }, 'x of the kind');
   assertEq(out.roles?.social, { headline: { style: 'title' } }, 'x is no role');
-  assertThrows(() => withRoles(`roles social\n  x: 24\n  headline: title\n`), /share of the short side/, 'x without short/');
-  assertThrows(() => withRoles(`roles social\n  x: short/24\n`), /names no role/, 'only an x');
+  assertRefused(`roles social\n  x: 24\n  headline: title\n`, /share of the short side/, 'x without short/');
+  assertRefused(`roles social\n  x: short/24\n`, /names no role/, 'only an x');
 });
 
 test('roles: a kind\'s own logo height', () => {
   const out = withRoles(`roles shelf\n  x: short/28\n  logo-height: 3x\n  headline: title\n`);
   assertEq(out.rolesLogoHeight, { shelf: 3 }, 'logo height of the kind');
   assertEq(out.roles?.shelf, { headline: { style: 'title' } }, 'logo-height is no role');
-  assertThrows(() => withRoles(`roles shelf\n  logo-height: 3mm\n  headline: title\n`), /count of x/, 'in mm');
-  assertThrows(() => withRoles(`roles shelf\n  logo-height: 3x\n`), /names no role/, 'only a height');
+  assertRefused(`roles shelf\n  logo-height: 3mm\n  headline: title\n`, /count of x/, 'in mm');
+  assertRefused(`roles shelf\n  logo-height: 3x\n`, /names no role/, 'only a height');
 });
 
 test('roles: a kind\'s letter spacing', () => {
   const out = withRoles(`roles shelf\n  letter-spacing: 0.07em\n  headline: title\n`);
   assertEq(out.rolesLetterSpacing, { shelf: 0.07 }, 'letter spacing of the kind');
   assertEq(out.roles?.shelf, { headline: { style: 'title' } }, 'letter-spacing is no role');
-  assertThrows(() => withRoles(`roles shelf\n  letter-spacing: 7%\n  headline: title\n`), /share of the type/, 'in percent');
-  assertThrows(() => withRoles(`roles shelf\n  letter-spacing: 0.07em\n`), /names no role/, 'only a spacing');
+  assertRefused(`roles shelf\n  letter-spacing: 7%\n  headline: title\n`, /share of the type/, 'in percent');
+  assertRefused(`roles shelf\n  letter-spacing: 0.07em\n`, /names no role/, 'only a spacing');
 });
 
 test('spacing KIND: a kind\'s tokens in x', () => {
   const out = withRoles(`spacing social\n  xs: 0.35x\n  m: 0.75x   # a step\n  xl: 2x\n\nroles social\n  headline: title\n`);
   assertEq(out.spacingByKind, { social: { xs: 0.35, m: 0.75, xl: 2 } }, 'tokens');
   assertEq(out.spacing, undefined, 'the brand\'s own scale is untouched');
-  assertThrows(() => withRoles(`spacing social\n  m: 0.75\n`), /count of x/, 'without x');
-  assertThrows(() => withRoles(`spacing social\n`), /names no token/, 'no token');
-  assertThrows(() => withRoles(`spacing social\n  m: 1x\n  m: 2x\n`), /duplicate token "m"/, 'twice');
+  assertRefused(`spacing social\n  m: 0.75\n`, /count of x/, 'without x');
+  assertRefused(`spacing social\n`, /names no token/, 'no token');
+  assertRefused(`spacing social\n  m: 1x\n  m: 2x\n`, /duplicate token "m"/, 'twice');
   assertThrows(() => withRoles(`spacing social\n  m: 1x\n\nspacing social\n  l: 2x\n`), /duplicate "spacing social"/, 'block twice');
   assertThrows(() => withRoles(`spacing Social\n  m: 1x\n`), /invalid kind/, 'kind name');
-  assertThrows(() => withRoles(`spacing social\n  m 1x\n`), /expected "token: Nx"/, 'no colon');
+  assertRefused(`spacing social\n  m 1x\n`, /expected "token: Nx"/, 'no colon');
 });
 
-test('spacing KIND: only steps of the print spacers', () => {
+test('spacing KIND: any x value, whatever the print spacers name', () => {
   const PRINT = `print\n  x: short/24\n  spacers: 0.5x, 1x, 2x\n`;
-  assertEq(withRoles(`${PRINT}\nspacing social\n  m: 1x\n`).spacingByKind, { social: { m: 1 } }, 'a step');
-  assertThrows(() => withRoles(`${PRINT}\nspacing social\n  m: 0.75x\n`), /test\.brand:\d+: spacing social: "m": 0.75x is no step of the print spacers \(0\.5x, 1x, 2x\)/, 'between steps');
+  assertEq(withRoles(`${PRINT}\nspacing social\n  m: 1x\n  s: 0.36x\n`).spacingByKind, { social: { m: 1, s: 0.36 } }, 'a step and a value between steps');
+  assertEq(withRoles(`${PRINT}\nspacing social\n  m: 1x\n`).kindProblems, undefined, 'nothing refused');
+});
+
+test('roles and spacing: a refused kind is named and left out, the rest of the file reads', () => {
+  const out = withRoles(`roles bad\n  head: nostyle\n\nroles good\n  head: title\n\nspacing bad\n  m: 0.75\n\nspacing good\n  m: 1x\n`);
+  assertEq(Object.keys(out.roles ?? {}), ['good'], 'only the good kind');
+  assertEq(Object.keys(out.spacingByKind ?? {}), ['good'], 'only the good spacing');
+  assertEq((out.kindProblems ?? []).map(p => [p.block, p.kind, p.line]), [['roles', 'bad', 22], ['spacing', 'bad', 28]], 'named, with their lines');
+  assertEq(out.typographies?.['title'].size, 8, 'the rest of the file');
 });
 
 test('typography: label and group', () => {
@@ -149,16 +162,16 @@ test('roles: two kinds, none without a block', () => {
 });
 
 test('roles: errors', () => {
-  assertThrows(() => withRoles(`roles sign\n  a: nope\n`), /style "nope" is no typography of the brand/, 'style');
-  assertThrows(() => withRoles(`roles sign\n  a: title colour red\n`), /unknown word "colour"/, 'word');
-  assertThrows(() => withRoles(`roles sign\n  a: title autofit 2 3x\n`), /autofit is two heights in x/, 'autofit unit');
-  assertThrows(() => withRoles(`roles sign\n  a: title autofit 3x 2x\n`), /autofit is two heights in x/, 'autofit order');
-  assertThrows(() => withRoles(`roles sign\n  a: title autofit 2x\n`), /autofit is two heights in x/, 'autofit one');
-  assertThrows(() => withRoles(`roles sign\n  a: title font ghost\n`), /font "ghost" is not a font of the brand/, 'font');
-  assertThrows(() => withRoles(`roles sign\n  a: title weight bold\n`), /weight is a number/, 'weight');
-  assertThrows(() => withRoles(`roles sign\n  Big_Title: title\n`), /invalid role name "Big_Title"/, 'role name');
+  assertRefused(`roles sign\n  a: nope\n`, /style "nope" is no typography of the brand/, 'style');
+  assertRefused(`roles sign\n  a: title colour red\n`, /unknown word "colour"/, 'word');
+  assertRefused(`roles sign\n  a: title autofit 2 3x\n`, /autofit is two heights in x/, 'autofit unit');
+  assertRefused(`roles sign\n  a: title autofit 3x 2x\n`, /autofit is two heights in x/, 'autofit order');
+  assertRefused(`roles sign\n  a: title autofit 2x\n`, /autofit is two heights in x/, 'autofit one');
+  assertRefused(`roles sign\n  a: title font ghost\n`, /font "ghost" is not a font of the brand/, 'font');
+  assertRefused(`roles sign\n  a: title weight bold\n`, /weight is a number/, 'weight');
+  assertRefused(`roles sign\n  Big_Title: title\n`, /invalid role name "Big_Title"/, 'role name');
   assertThrows(() => withRoles(`roles Sign\n  a: title\n`), /invalid kind "Sign"/, 'kind name');
-  assertThrows(() => withRoles(`roles sign\n  a: title\n  a: text-3\n`), /duplicate role "a"/, 'duplicate');
+  assertRefused(`roles sign\n  a: title\n  a: text-3\n`, /duplicate role "a"/, 'duplicate');
 });
 
 // ── Flat syntax still works (regression) ─────────────────────────────────────

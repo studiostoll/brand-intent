@@ -1028,7 +1028,7 @@ spacing social
   xl: 2x
 ```
 
-A line is `TOKEN: Nx`. `KIND` and `TOKEN` are lowercase letters, digits and hyphens. The block is no [`spacing:`](#spacing-block) scale: that one is the brand's own and is written with the colon. When the [`print`](#print-block) block names `spacers:`, a token is one of its steps, nothing in between. A malformed count, a token twice, a kind twice, an empty block and a step that is none of the spacers are parser errors.
+A line is `TOKEN: Nx`. `KIND` and `TOKEN` are lowercase letters, digits and hyphens. The block is no [`spacing:`](#spacing-block) scale: that one is the brand's own and is written with the colon. A token is any count of x, as the brand's own `spacing:` values are free numbers: the `print` block's `spacers:` are the steps a brand may choose, not a check. A duplicate `roles KIND` or `spacing KIND` and an invalid kind name are parser errors of the file. Any other fault of a kind's block (a malformed count, a token or role twice, an empty block, an unknown word, a style that is none of the brand's) leaves that kind out and names it in `kindProblems` (`block`, `kind`, `line`, `message`): the rest of the file reads as it is.
 
 ### `spacing:` Block
 
