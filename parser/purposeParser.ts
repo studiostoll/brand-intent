@@ -160,8 +160,10 @@ export interface ParsedPurposeSlot {
   listLabels?: 'none' | 'above' | 'below';
   /** Label size relative to the item text, with `labels: above` or `below`. Default: 0.7 */
   labelSize?: number;
-  /** With `labels: below`: the step from the name's last baseline to the label's first baseline, in the name's
-   *  size (a multiple of the item text's size, as lineHeight is). Without it the step is the line height, like every other. */
+  /** With `labels: below`: the step from the name's last baseline to the label's first baseline, in the name's size (a
+   *  multiple of the item text's size, as lineHeight is). Without it the step is the line height, like every other.
+   *  A step below the line height does nothing: the parser doesn't know the line height, so the reader that does (the
+   *  Atelier) says so; the step is the stated one whatever `labelSize` is. */
   labelStep?: number;
   /** Line between grid columns (list slots with `columns:` 2 or more). */
   listDivider?: 'none' | 'hairline';
