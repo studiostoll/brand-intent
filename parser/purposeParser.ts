@@ -160,6 +160,9 @@ export interface ParsedPurposeSlot {
   listLabels?: 'none' | 'above' | 'below';
   /** Label size relative to the item text, with `labels: above` or `below`. Default: 0.7 */
   labelSize?: number;
+  /** With `labels: below`: the step from the name's last baseline to the label's first baseline, in the name's
+   *  size (a multiple of the item text's size, as lineHeight is). Without it the step is the line height, like every other. */
+  labelStep?: number;
   /** Line between grid columns (list slots with `columns:` 2 or more). */
   listDivider?: 'none' | 'hairline';
   /** When false, this slot is locked — users cannot edit it in any mode. Default: true (editable). */
@@ -309,6 +312,7 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
     }
     if (s.listColumns && s.listColumns > 1 && s.listDirection === 'horizontal') throw new Error(`${fileName}:${lineNum}: slot "${s.id}": columns needs a vertical list`);
     if (s.iconSize !== undefined && s.marker !== 'icon' && !s.iconOnly) throw new Error(`${fileName}:${lineNum}: slot "${s.id}": iconSize needs "marker: icon"`);
+    if (s.labelStep !== undefined && s.listLabels !== 'below') throw new Error(`${fileName}:${lineNum}: slot "${s.id}": labelStep needs "labels: below"`);
     if (s.labelSize !== undefined && s.listLabels !== 'above' && s.listLabels !== 'below') throw new Error(`${fileName}:${lineNum}: slot "${s.id}": labelSize needs "labels: above" or "below"`);
     if (s.listDivider === 'hairline' && !(s.listColumns && s.listColumns > 1)) throw new Error(`${fileName}:${lineNum}: slot "${s.id}": divider needs "columns:" 2 or more`);
     if (s.defaultIcon && s.marker !== 'icon') throw new Error(`${fileName}:${lineNum}: slot "${s.id}": defaultIcon needs "marker: icon"`);
@@ -866,6 +870,12 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
           const n = parseFloat(prop.slice(10).trim());
           if (isNaN(n) || n <= 0 || n > 1) throw new Error(`${fileName}:${lineNum}: invalid labelSize "${prop.slice(10).trim()}" — must be above 0 and at most 1`);
           currentSlot.labelSize = n;
+          continue;
+        }
+        if (prop.startsWith('labelStep:')) {
+          const n = parseFloat(prop.slice(10).trim());
+          if (isNaN(n) || n <= 0 || n > 4) throw new Error(`${fileName}:${lineNum}: invalid labelStep "${prop.slice(10).trim()}" — must be above 0 and at most 4`);
+          currentSlot.labelStep = n;
           continue;
         }
         if (prop.startsWith('divider:')) {

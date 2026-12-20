@@ -259,6 +259,17 @@ test('list grid: columns, labels above, labelSize, divider', () => {
   assertThrows(() => facts('    columns: 2\n    labels: above\n', 'Hours: Mon–Fri 8–18\n    Sat 9–14'), /needs a label/, 'not in a grid');
 });
 
+test('list labelStep: the step from the name to the label below it', () => {
+  const facts = (props: string) => withExamples(`example\n  primary: B\n  detail:\n    12 June, Harbour: **Summer Fair**\n`,
+    `slot primary\n  label: Headline\n  typography: headline\n  maxLength: 40\n\nslot detail\n  label: Events\n  typography: body\n  type: list\n    maxItems: 6\n    maxLength: 60\n${props}`).slots[1];
+  assertEq(facts('    labels: below\n    labelStep: 1.3\n').labelStep, 1.3, 'parsed');
+  assertEq(facts('    labels: below\n').labelStep, undefined, 'absent');
+  assertThrows(() => facts('    labelStep: 1.3\n'), /labelStep needs "labels: below"/, 'labelStep alone');
+  assertThrows(() => facts('    labels: above\n    labelStep: 1.3\n'), /labelStep needs "labels: below"/, 'above');
+  assertThrows(() => facts('    labels: below\n    labelStep: 0\n'), /invalid labelStep/, 'zero');
+  assertThrows(() => facts('    labels: below\n    labelStep: 5\n'), /invalid labelStep/, 'too large');
+});
+
 test('list icon size: iconSize in em, icon markers only', () => {
   const facts = (props: string) => withExamples(`example\n  primary: B\n  detail:\n    Wind: 4 Bft\n`,
     `slot primary\n  label: Headline\n  typography: headline\n  maxLength: 40\n\nslot detail\n  label: Facts\n  typography: body\n  type: list\n    maxItems: 6\n    maxLength: 40\n${props}`).slots[1];
