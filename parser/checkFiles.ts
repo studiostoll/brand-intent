@@ -155,7 +155,7 @@ export function checkFiles(files: BrandFiles): FileIssue[] {
       for (const [slotId, text] of Object.entries(example.texts)) {
         for (const v of new Set(storyTextVariables(text ?? ''))) {
           const problem = variableProblem(v, {
-            location: brand && !!brand.location, places, place, time, work,
+            location: brand && !!brand.location, places, place, storyPlaces: places.map(p => p.id), example: true, time, work,
             named: { person: false, group: false, work: !!example.work },
             checked: { person: true, group: true, work: true },
             nameIt: { person: 'a person, which a purpose example cannot name', group: 'a group, which a purpose example cannot name', work: 'a work: on the example' },

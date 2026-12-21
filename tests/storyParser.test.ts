@@ -4,8 +4,8 @@
  * Run: npm test
  */
 
-import { parseStoryFile, checkStory, storyPlace, storyTextVariables } from '../parser/storyParser';
-import { addressStreet, type ParsedPlace } from '../parser/placeParser';
+import { parseStoryFile, checkStory, storyPlace, variablePlace, storyTextVariables, parseStoryVariable } from '../parser/storyParser';
+import { addressStreet, parsePlaceFile, type ParsedPlace } from '../parser/placeParser';
 import { parsePurposeFile } from '../parser/purposeParser';
 import { parseTimeFile } from '../parser/timeParser';
 import { parsePersonFile } from '../parser/personParser';
@@ -115,10 +115,10 @@ test('{weekday} and {date} in page texts', () => {
 });
 
 test('{NAME short}: the short form of the weekday and the dates', () => {
-  const s = parse('page\n  purpose: notice\n  primary: {weekday short}, {date short}, {opening short}, {on short}\n');
-  assertEq(s.pages[0].texts.primary, '{weekday short}, {date short}, {opening short}, {on short}', 'texts');
+  const s = parse('page\n  purpose: notice\n  primary: {weekday short}, {date short}, {place short}, {opening short}, {on short}\n');
+  assertEq(s.pages[0].texts.primary, '{weekday short}, {date short}, {place short}, {opening short}, {on short}', 'texts');
   assertEq(storyTextVariables('{weekday short}, {date}'), ['weekday short', 'date'], 'names with their second word');
-  assertThrows(() => parse('page\n  purpose: notice\n  primary: {weather short}\n'), '"{weather short}": {weather} has no short form ({weekday short}, {date short}, {opening short}, {new-hours-from short}, {on short})');
+  assertThrows(() => parse('page\n  purpose: notice\n  primary: {weather short}\n'), '"{weather short}": {weather} has no short form ({weekday short}, {date short}, {place short}, {opening short}, {new-hours-from short}, {on short})');
   assertThrows(() => parse('page\n  purpose: notice\n  primary: {date long}\n'), '"{date long}": the only word after a variable\'s name is "short"');
   assertThrows(() => parse('page\n  purpose: notice\n  primary: {clock short}\n'), 'unknown variable "{clock short}"');
   assertEq(parse('page\n  purpose: notice\n  primary: {date:short}\n').pages[0].texts.primary, '{date:short}', 'a colon: plain text');
@@ -471,6 +471,129 @@ test('{week-hours} counts as one line per group of days', () => {
   // A later week of three short lines does not hide the one long line of the week before it
   const weeks = { ...QUAY, hoursFrom: [{ from: '2027-03-02', hours: { tue: [{ from: '10:00', to: '12:00' }], thu: [{ from: '11:00', to: '12:00' }], sat: [{ from: '12:00', to: '13:00' }] } }] };
   assertEq(checkStory(s, { ...BRAND, places: [weeks] }, 's.story'), ['s.story: page 1: slot "detail" has 3 items, maxItems is 2', ...Array(3).fill('s.story: page 1: slot "detail" is 44 characters long, maxLength is 12')], 'most lines and longest line of any week');
+});
+
+console.log('\nseveral places:');
+
+const CAFE: ParsedPlace = parsePlaceFile(`id: harbour
+name: Harbour Café
+short: Harbour
+address: Quay 3, Harbour Town
+latitude: 54.32
+longitude: 10.14
+opening: 2026-11-28
+
+hours
+  mon-fri: 08:00-18:00
+
+hours christmas
+  2026-12-24: 10:00-14:00
+  2026-12-25..2026-12-26: closed
+`, 'harbour.place');
+const MILL: ParsedPlace = parsePlaceFile(`id: mill
+name: The Old Mill
+
+hours
+  sat: 10:00-16:00
+
+hours christmas
+  2026-12-31: closed
+`, 'mill.place');
+const BOTH = [CAFE, MILL];
+const WIDE = parsePurposeFile(`id: wide
+compositions: stack
+
+slot primary
+  label: Headline
+  typography: headline
+  maxLength: 200
+
+slot detail
+  label: Days
+  typography: body
+  maxLength: 60
+  type: list
+    maxItems: 12
+    labels: beside
+    divider: rows
+
+example
+  primary: Open
+  detail:
+    Today: open
+`, 'wide.purpose');
+const TWO = { ...BRAND, purposes: [PURPOSE, WIDE], places: BOTH };
+const days = (place: string, text: string, maxLength = 60, extra = '') => {
+  const s = parse(`${place}page\n  purpose: wide\n  detail:\n    ${text.split('\n').join('\n    ')}\n${extra}`);
+  const purpose = { ...WIDE, slots: WIDE.slots.map(slot => (slot.id === 'detail' ? { ...slot, maxLength } : slot)) };
+  return checkStory(s, { ...TWO, purposes: [purpose] }, 's.story');
+};
+
+test('place: takes one id or a list', () => {
+  const one = parse('place: harbour\npage\n  purpose: notice\n');
+  assertEq([one.place, one.places], ['harbour', ['harbour']], 'one');
+  const two = parse('place: harbour, mill\npage\n  purpose: notice\n');
+  assertEq([two.place, two.places], [undefined, ['harbour', 'mill']], 'two');
+  assertEq([storyPlace(one, BOTH)?.id, storyPlace(two, BOTH), storyPlace(two, [CAFE])], ['harbour', undefined, undefined], 'storyPlace');
+  assertEq(parse('page\n  purpose: notice\n').places, undefined, 'none');
+  assertThrows(() => parse('place: harbour, Mill\npage\n  purpose: notice\n'), 'invalid place "Mill"');
+  assertThrows(() => parse('place: harbour,\npage\n  purpose: notice\n'), 'invalid place ""');
+  assertThrows(() => parse('place: mill, mill\npage\n  purpose: notice\n'), 'named twice');
+  assertEq(checkStory(parse('place: harbour, pier\npage\n  purpose: notice\n'), TWO, 's.story'), ['s.story: place "pier" does not exist'], 'unknown in the list');
+});
+
+test('a variable names its place with "of"', () => {
+  const s = parse('place: harbour, mill\npage\n  purpose: wide\n  primary: {place of harbour} {place short of harbour} {week-hours of mill} {hours christmas of harbour} {hours christmas short of mill} {opening short of harbour} {opens of mill}\n');
+  assertEq(checkStory(s, TWO, 's.story'), [], 'all fill');
+  assertEq(storyTextVariables(s.pages[0].texts.primary!)[4], 'hours christmas short of mill', 'as written');
+  assertEq(parseStoryVariable('hours christmas short of mill'), { key: 'hours', short: true, of: 'mill', name: 'christmas' }, 'taken apart');
+  assertEq(parseStoryVariable('hours short'), { key: 'hours', short: false, name: 'short' }, 'the set named short');
+  assertEq([variablePlace('hours of mill', s, BOTH)?.id, variablePlace('hours', s, BOTH), variablePlace('sunrise', s, BOTH), variablePlace('hours of mill', parse('place: harbour\npage\n  purpose: notice\n'), BOTH), variablePlace('hours of mill', null, BOTH)?.id], ['mill', undefined, undefined, undefined, 'mill'], 'variablePlace');
+});
+
+test('"of" must name a place of the story, and with several places it is needed', () => {
+  const at = (head: string, text: string) => checkStory(parse(`${head}page\n  purpose: wide\n  primary: ${text}\n`), TWO, 's.story');
+  assertEq(at('place: harbour\n', '{hours of mill}'), [`s.story: page 1: variable "{hours of mill}": the story's "place:" doesn't name "mill"`], 'not named');
+  assertEq(at('', '{place of mill}'), [`s.story: page 1: variable "{place of mill}": the story's "place:" doesn't name "mill"`], 'no place:');
+  assertEq(at('place: harbour\n', '{hours of harbour} {place}'), [], 'one named place');
+  assertEq(at('place: harbour, mill\n', '{hours}'), ['s.story: page 1: variable "{hours}": say which place: {hours of harbour}'], 'which');
+  assertThrows(() => parse('page\n  purpose: notice\n  primary: {date of harbour}\n'), 'only a place variable takes "of"');
+  assertThrows(() => parse('page\n  purpose: notice\n  primary: {sunrise of harbour}\n'), 'only a place variable takes "of"');
+  assertThrows(() => parse('page\n  purpose: notice\n  primary: {weather of harbour}\n'), 'only a place variable takes "of"');
+  assertEq(storyTextVariables('{a cup of tea} {Tea} {hours christmas of harbour}'), ['hours christmas of harbour'], 'other braces stay text');
+});
+
+test('with several places sky and weather use the brand location', () => {
+  const s = parse('place: harbour, mill\npage\n  purpose: wide\n  primary: {sunrise}\n');
+  assertEq(checkStory(s, { ...TWO, location: false }, 's.story'), ['s.story: page 1: variable "{sunrise}" needs a location block in the .brand'], 'no location');
+  assertEq(checkStory(s, { ...TWO, location: true }, 's.story'), [], 'location');
+});
+
+test('{place short} shows short: and needs it', () => {
+  const s = parse('place: harbour, mill\npage\n  purpose: notice\n  primary: {place short of mill}\n');
+  assertEq(checkStory(s, TWO, 's.story'), ['s.story: page 1: variable "{place short of mill}" needs a short: in place "mill"'], 'missing');
+  const long = parse('place: harbour\npage\n  purpose: notice\n  primary: {place short} {place short} {place short}\n');
+  assertEq(checkStory(long, TWO, 's.story'), ['s.story: page 1: slot "primary" is 23 characters long, maxLength is 20'], 'length of short:');
+});
+
+test('{hours NAME short} counts its date part at 8 or 17, plus the times', () => {
+  const s = parse('place: harbour\npage\n  purpose: notice\n  detail: {hours christmas short}\n');
+  // "31.12.26 " + 17, and "31.12.26–31.12.27 " + "geschlossen"
+  assertEq(checkStory(s, TWO, 's.story'), ['s.story: page 1: slot "detail" is 26 characters long, maxLength is 12', 's.story: page 1: slot "detail" is 29 characters long, maxLength is 12'], 'lengths');
+  assertThrows(() => parse('page\n  purpose: notice\n  primary: {hours christmas long}\n'), 'after the name of a set comes only "short"');
+});
+
+test('labels: beside takes days as label and times as value', () => {
+  assertEq(days('place: harbour\n', '{hours christmas}'), [], 'set');
+  assertEq(days('place: harbour, mill\n', '{hours christmas short of harbour}\n{week-hours of mill}\nRing: the bell'), [], 'mixed');
+  // One character more than in another slot, for the colon
+  assertEq(days('place: harbour\n', '{hours christmas}', 37), ['s.story: page 1: slot "detail" is 38 characters long, maxLength is 37'], 'colon counted');
+  assertEq(days('place: harbour\n', '{week-hours}', 25), ['s.story: page 1: slot "detail" is 26 characters long, maxLength is 25'], 'week');
+  for (const text of ['{hours}', '{place}', 'Open all week', '{hours christmas} only']) {
+    const problems = days('place: harbour\n', text);
+    if (!problems.some(p => p.includes('every item needs a label'))) throw new Error(`${text}: ${JSON.stringify(problems)}`);
+  }
+  assertEq(days('place: harbour\n', 'Today: {hours}'), [], 'written label');
 });
 
 const FENSTER = parseGroupFile('id: fenster\nname: Fenster\nrole: Band on the label\nsince: 2021\nwhere: Leipzig\nmembers: lena\n\nquote\n  No festivals that don\'t pay the opening act.\n', 'fenster.group');

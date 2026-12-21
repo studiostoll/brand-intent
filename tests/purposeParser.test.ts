@@ -229,6 +229,24 @@ test('list grid: columns, labels above, labelSize, divider', () => {
   assertThrows(() => facts('    columns: 2\n    labels: above\n', 'Hours: Mon–Fri 8–18\n    Sat 9–14'), /needs a label/, 'not in a grid');
 });
 
+test('list lines: divider rows, and labels beside', () => {
+  const facts = (props: string, item = 'Day: open', slot = '') => withExamples(`example\n  primary: B\n  detail:\n    ${item}\n`,
+    `slot primary\n  label: Headline\n  typography: headline\n  maxLength: 40\n\nslot detail\n  label: Facts\n  typography: body\n${slot}  type: list\n    maxItems: 6\n    maxLength: 40\n${props}`).slots[1];
+  const s = facts('    labels: beside\n    divider: rows\n');
+  assertEq([s.listLabels, s.listDivider], ['beside', 'rows'], 'parsed');
+  assertEq(facts('    columns: 1\n    divider: rows\n').listDivider, 'rows', 'one column');
+  assertEq(facts('    columns: 2\n    divider: rows\n').listDivider, 'rows', 'grid');
+  assertThrows(() => facts('    direction: horizontal\n    divider: rows\n'), /"divider: rows" needs a vertical list/, 'rows horizontal');
+  assertThrows(() => facts('    divider: hairline\n'), /divider needs "columns:"/, 'hairline still needs columns');
+  assertThrows(() => facts('    columns: 2\n    labels: beside\n'), /needs "columns: 1"/, 'beside in a grid');
+  assertThrows(() => facts('    direction: horizontal\n    labels: beside\n'), /needs a vertical list/, 'beside horizontal');
+  assertThrows(() => facts('    labels: beside\n    labelSize: 0.6\n'), /labelSize needs "labels: above"/, 'labelSize');
+  assertThrows(() => facts('    labels: beside\n', 'Day: open\n    closed'), /item "closed" needs a label .* "labels: beside"/, 'every item');
+  facts('    labels: beside\n', '{hours christmas short of harbour}\n    {week-hours}');
+  assertThrows(() => facts('    labels: beside\n', '{hours}'), /needs a label/, '{hours} brings none');
+  assertThrows(() => facts('    labels: beside\n', 'Day: open', '  value: closed\n'), /item "closed" needs a label/, 'fixed value');
+});
+
 test('example validation errors', () => {
   const full = '  label: A\n  primary: B\n  detail:\n    C\n';
   assertThrows(() => withExamples(`example\n${full}  secondary: X\n`), /does not declare/, 'undeclared slot');

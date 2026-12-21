@@ -58,6 +58,8 @@ export interface ParsedPlace {
   id: string;
   /** Name, as people say it. */
   name: string;
+  /** `short:`: the name where the brand is already named: "Harbour" for "Harbour Café". */
+  short?: string;
   /** Header comment, if any. */
   description: string;
   /** Decimal degrees, north positive. With `longitude`, or neither. */
@@ -97,11 +99,13 @@ export interface OpeningDays {
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const KEYS = new Set(['id', 'name', 'address', 'latitude', 'longitude', 'maps', 'context', 'opening']);
+const KEYS = new Set(['id', 'name', 'short', 'address', 'latitude', 'longitude', 'maps', 'context', 'opening']);
 const CAPACITY_KEYS = new Set(['indoor', 'outdoor']);
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$|^24:00$/;
 const RANGE = /^(?:(.+?)\s+)?(\d{2}:\d{2})-(\d{2}:\d{2})$/;
 const SET_NAME = /^[a-z][a-z0-9-]*$/;
+/** Words that mean something else in `hours …` or in a story's `{hours …}`. */
+const RESERVED_SET_NAMES = new Set(['from', 'of']);
 
 /** `mon`, `mon-fri` or `fri-mon` (wraps over the week end) → the weekdays, Monday first. */
 export function parseDays(spec: string): Weekday[] | null {
@@ -180,6 +184,7 @@ export function parsePlaceFile(content: string, fileName: string): ParsedPlace {
           block = { week };
           return;
         }
+        if (RESERVED_SET_NAMES.has(head[1]) && head[1] !== 'from') throw new Error(`${fileName}:${lineNum}: a set of special days can't be called "${head[1]}" (from and of are reserved)`);
         if (head[1] === 'from' || !SET_NAME.test(head[1])) {
           throw new Error(`${fileName}:${lineNum}: expected "hours", "hours from YYYY-MM-DD" or "hours NAME" (lowercase, e.g. hours christmas), got "${line}"`);
         }
@@ -276,6 +281,7 @@ export function parsePlaceFile(content: string, fileName: string): ParsedPlace {
   return {
     id: raw['id'].value,
     name: raw['name'].value,
+    ...(raw['short'] ? { short: raw['short'].value } : {}),
     description,
     ...(raw['address'] ? { address: raw['address'].value } : {}),
     ...(raw['latitude'] ? { latitude: degrees('latitude', 90), longitude: degrees('longitude', 180) } : {}),

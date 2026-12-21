@@ -17,7 +17,7 @@
       "name": "comment.line.number-sign.brand-intent-place"
     },
     "top-field": {
-      "match": "^(id|name|address|latitude|longitude|maps|context|opening)(:)\\s+(.*)",
+      "match": "^(id|name|short|address|latitude|longitude|maps|context|opening)(:)\\s+(.*)",
       "captures": {
         "1": { "name": "keyword.control.brand-intent-place" },
         "2": { "name": "punctuation.separator.brand-intent-place" },
@@ -32,7 +32,7 @@
     },
     "hours-header": {
       "comment": "hours from 2027-03-02 (a new week) and hours christmas (a set of special days)",
-      "match": "^(hours)\\s+(?:(from)\\s+(\\d{4}-\\d{2}-\\d{2})|([a-z][a-z0-9-]*))\\s*(#.*)?$",
+      "match": "^(hours)\\s+(?:(from)\\s+(\\d{4}-\\d{2}-\\d{2})|((?!of(?:\\s|$))[a-z][a-z0-9-]*))\\s*(#.*)?$",
       "captures": {
         "1": { "name": "keyword.control.brand-intent-place" },
         "2": { "name": "keyword.other.brand-intent-place" },
@@ -78,7 +78,7 @@
     },
     "keyword-partial": {
       "comment": "Fallback: color the keyword token on incomplete lines (while typing)",
-      "match": "^(id|name|address|latitude|longitude|maps|context|opening|hours|capacity)(?=:|\\s|$)",
+      "match": "^(id|name|short|address|latitude|longitude|maps|context|opening|hours|capacity)(?=:|\\s|$)",
       "captures": {
         "1": { "name": "keyword.control.brand-intent-place" }
       }

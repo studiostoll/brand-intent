@@ -14,6 +14,7 @@ import { timeEntry, type ParsedTime, type TimeEntry } from './timeParser';
 import { personLabel, hasSomethingToShow, type ParsedPerson } from './personParser';
 import { groupHasSomethingToShow, type ParsedGroup } from './groupParser';
 import { isHexItem, type ParsedWork } from './workParser';
+import { splitLabelledItem } from './icons';
 import { attempt, failedKey, failedWithin, readLines, report } from './recover';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
@@ -40,8 +41,10 @@ export type StoryVariable =
  *  `work` likewise, with `groupNeeds` and `workNeeds`.
  *  A `maxLength` of 0 means the variable counts at the length of the fact it shows (see `checkStory`).
  *  `{daily NAME}` is written with its moment's name; the table lists it as `daily`. `{hours NAME}` is a
- *  place's set of special days and is listed with `hours`.
- *  `shortMaxLength`: the variable has a short form, written `{NAME short}`, and this is its longest. */
+ *  place's set of special days and is listed with `hours`; `{hours NAME short}` writes it with numeric dates.
+ *  A `place` variable may name its place with `of ID` at the end.
+ *  `shortMaxLength`: the variable has a short form, written `{NAME short}`, and this is its longest;
+ *  0 as for `maxLength`, so test it against undefined. */
 export const STORY_VARIABLES: Record<StoryVariable, { maxLength: number; shortMaxLength?: number; location?: true; place?: true; needs?: 'address' | 'hours' | 'opening' | 'hoursFrom'; time?: 'seasons' | 'founded' | 'daily'; person?: true; personNeeds?: 'since' | 'reason'; group?: true; groupNeeds?: 'where' | 'since'; work?: true; workNeeds?: 'price' | 'on' | 'time' | 'items'; list?: true }> = {
   weekday: { maxLength: 10, shortMaxLength: 3 },    // "Donnerstag", short "Thu"
   date: { maxLength: 13, shortMaxLength: 7 },       // "30. September", short "30. Sep"
@@ -53,7 +56,7 @@ export const STORY_VARIABLES: Record<StoryVariable, { maxLength: number; shortMa
   wind: { maxLength: 6, location: true },           // "12 Bft"
   'wind-direction': { maxLength: 18, location: true }, // "from the northwest"
   weather: { maxLength: 13, location: true },       // "teils bewölkt"
-  place: { maxLength: 0, place: true },
+  place: { maxLength: 0, shortMaxLength: 0, place: true },  // short: the place's short:
   address: { maxLength: 0, place: true, needs: 'address' },
   street: { maxLength: 0, place: true, needs: 'address' },
   hours: { maxLength: 0, place: true, needs: 'hours' },
@@ -100,6 +103,10 @@ const HOURS_CLOSED_LENGTH = 11;
 const SPECIAL_DAY_LENGTH = 12;
 /** Longest part of a `{hours NAME}` line for a run of days, with its space: "Thu 30. Sep – Sat 30. Sep ". */
 const SPECIAL_RUN_LENGTH = 26;
+/** Longest date part of a `{hours NAME short}` line, with its space: "31.12.26 ". */
+const SHORT_DAY_LENGTH = 9;
+/** The same for a run of days: "31.12.26–31.12.27 ". */
+const SHORT_RUN_LENGTH = 18;
 /** The word between two names in `{by}`, with its spaces: " and " / " und ". */
 const BY_AND_LENGTH = 5;
 
@@ -113,8 +120,11 @@ export interface ParsedStory {
   topic?: string;
   /** `scrim: none`: no scrim under the story's text, whatever the brand and purposes declare. */
   scrim?: 'none';
-  /** Place id the story speaks for. Undefined = the brand's only place, if it has exactly one. */
+  /** The place id `place:` names, when it names exactly one. Without `place:` the story speaks for the
+   *  brand's only place, if it has exactly one; with several `places` this is undefined. */
   place?: string;
+  /** Every place id `place:` names, as written. With several, place variables say which: `{hours of ID}`. */
+  places?: string[];
   /** Name of a `.time` entry the story fits: a window or a season. Undefined = all year. */
   when?: string;
   /** Person id the story speaks about. Person variables resolve from it on every page that doesn't name its own. */
@@ -198,30 +208,75 @@ export interface ParsedStoryExamplePage {
 
 const VALID_SLOTS = new Set<string>(SLOT_IDS);
 const ID = /^[a-z][a-z0-9-]*$/;
-const VARIABLE = /\{([a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)?)\}/g;
+/** Lowercase words in braces: `{name}`, `{name word}`, `{hours NAME short of ID}`. */
+const VARIABLE = /\{([a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)*)\}/g;
 
-/** Variable names in a text, in order of appearance, each with its second word: `{daily oven}` gives
- *  "daily oven", `{date short}` gives "date short". */
+/** Whether braces hold a variable: one or two words always, more only when the first is a variable's name
+ *  (so a slip in a long one is reported), and `{a cup of tea}` stays plain text. */
+function isVariable(name: string): boolean {
+  const words = name.split(' ');
+  return words.length <= 2 || Object.hasOwn(STORY_VARIABLES, words[0]);
+}
+
+/** Variable names in a text, in order of appearance, each as written between the braces: `{daily oven}`
+ *  gives "daily oven", `{hours of harbour}` "hours of harbour". `parseStoryVariable` takes one apart. */
 export function storyTextVariables(text: string): string[] {
-  return [...text.matchAll(VARIABLE)].map(m => m[1]);
+  return [...text.matchAll(VARIABLE)].map(m => m[1]).filter(isVariable);
 }
 
-/** The table key of a variable name: its first word, so "daily" for "daily oven" and "date" for "date short". */
-function variableKey(name: string): StoryVariable | undefined {
-  const key = name.split(' ')[0];
-  return key in STORY_VARIABLES ? (key as StoryVariable) : undefined;
+/** A variable name taken apart. */
+export interface ParsedStoryVariable {
+  key: StoryVariable;
+  /** The moment of `{daily NAME}` or the set of special days of `{hours NAME}`. */
+  name?: string;
+  /** `{date short}`, `{hours christmas short}`: the short form. In `{daily short}` and `{hours short}`
+   *  the word is the name. */
+  short: boolean;
+  /** `{… of ID}`: the place the variable reads. */
+  of?: string;
 }
 
-/** Whether a variable name carries a name of the brand's own as its second word: `{daily oven}`, a moment
- *  of the .time, and `{hours christmas}`, a place's set of special days. */
-function isNamed(name: string): boolean {
-  return name.startsWith('daily ') || name.startsWith('hours ');
+/** A variable name taken apart, or what is wrong with how it is written. */
+function readVariable(v: string): ParsedStoryVariable | { error: string } {
+  const words = v.split(' ');
+  const of = words.length > 2 && words[words.length - 2] === 'of' ? words.splice(-2)[1] : undefined;
+  const [first, ...rest] = words;
+  if (!Object.hasOwn(STORY_VARIABLES, first)) {
+    return { error: `unknown variable "{${v}}" (expected ${Object.keys(STORY_VARIABLES).map(k => (k === 'daily' ? '{daily NAME}' : k === 'hours' ? '{hours}, {hours NAME}' : `{${k}}`)).join(', ')})` };
+  }
+  const key = first as StoryVariable;
+  const variable = STORY_VARIABLES[key];
+  if (of && !variable.place) return { error: `"{${v}}": only a place variable takes "of" ({${key}} is none)` };
+  const parsed: ParsedStoryVariable = { key, short: false, ...(of ? { of } : {}) };
+  if (key === 'hours') {
+    if (rest.length > 1 && (rest.length > 2 || rest[1] !== 'short')) return { error: `"{${v}}": after the name of a set comes only "short" or "of ID"` };
+    return { ...parsed, ...(rest.length ? { name: rest[0] } : {}), short: rest.length === 2 };
+  }
+  if (key === 'daily') {
+    if (rest.length !== 1) return { error: rest.length ? `"{${v}}": a moment has one name, e.g. {daily oven}` : `"{daily}" needs the moment's name, e.g. {daily oven}` };
+    return { ...parsed, name: rest[0] };
+  }
+  if (!rest.length) return parsed;
+  const shortForms = Object.entries(STORY_VARIABLES).filter(([, d]) => d.shortMaxLength !== undefined).map(([k]) => `{${k} short}`).join(', ');
+  if (rest.length > 1 || rest[0] !== 'short') return { error: `"{${v}}": the only word after a variable's name is "short" (${shortForms})` };
+  if (variable.shortMaxLength === undefined) return { error: `"{${v}}": {${key}} has no short form (${shortForms})` };
+  return { ...parsed, short: true };
 }
 
-/** Whether a variable name asks for the short form: "date short". `{daily short}` is the moment named
- *  "short", `{hours short}` the set of special days. */
-function isShort(name: string): boolean {
-  return name.endsWith(' short') && !isNamed(name);
+/** A variable name (as `storyTextVariables` gives it) taken apart; undefined when it is none or is
+ *  written wrongly. */
+export function parseStoryVariable(v: string): ParsedStoryVariable | undefined {
+  const read = readVariable(v);
+  return 'error' in read ? undefined : read;
+}
+
+/** Whether a line of a slot text is one variable that writes days with their times: `{week-hours}`,
+ *  `{new-week-hours}` or `{hours NAME}`, with `short` or `of ID` as they come. In a `labels: beside` list
+ *  each line it writes is an item, the days its label and the times its value. */
+export function isDaysLine(line: string): boolean {
+  const m = /^\{([^{}]+)\}$/.exec(line.trim());
+  const parsed = m ? parseStoryVariable(m[1]) : undefined;
+  return !!parsed && (parsed.key === 'week-hours' || parsed.key === 'new-week-hours' || (parsed.key === 'hours' && !!parsed.name));
 }
 
 // ── Main parser ───────────────────────────────────────────────────────────────
@@ -235,7 +290,7 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
   let format = '';
   let topic: string | undefined;
   let scrim: 'none' | undefined;
-  let place: string | undefined;
+  let places: string[] | undefined;
   let when: string | undefined;
   let person: string | undefined;
   let group: string | undefined;
@@ -293,14 +348,8 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
   function checkVariables(text: string, lineNum: number, allowed: boolean) {
     for (const v of storyTextVariables(text)) {
       if (!allowed) throw new Error(`${fileName}:${lineNum}: variable "{${v}}" in an example — examples are sample texts, variables belong in page texts`);
-      if (v === 'daily') throw new Error(`${fileName}:${lineNum}: "{daily}" needs the moment's name, e.g. {daily oven}`);
-      const key = variableKey(v);
-      if (!key) throw new Error(`${fileName}:${lineNum}: unknown variable "{${v}}" (expected ${Object.keys(STORY_VARIABLES).map(k => (k === 'daily' ? '{daily NAME}' : k === 'hours' ? '{hours}, {hours NAME}' : `{${k}}`)).join(', ')})`);
-      if (!isNamed(v) && v !== key) {
-        const short = Object.entries(STORY_VARIABLES).filter(([, d]) => d.shortMaxLength).map(([k]) => `{${k} short}`).join(', ');
-        if (!isShort(v)) throw new Error(`${fileName}:${lineNum}: "{${v}}": the only word after a variable's name is "short" (${short})`);
-        if (!STORY_VARIABLES[key].shortMaxLength) throw new Error(`${fileName}:${lineNum}: "{${v}}": {${key}} has no short form (${short})`);
-      }
+      const read = readVariable(v);
+      if ('error' in read) throw new Error(`${fileName}:${lineNum}: ${read.error}`);
     }
   }
 
@@ -390,7 +439,15 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
         if (key === 'id') id = value;
         else if (key === 'name') name = value;
         else if (key === 'format') format = value;
-        else if (key === 'place') place = value;
+        else if (key === 'place') {
+          places = value.includes(',') ? value.split(',').map(p => p.trim()) : [value];
+          if (places.length > 1) {
+            const bad = places.find(p => !ID.test(p));
+            if (bad !== undefined) throw new Error(`${fileName}:${lineNum}: invalid place "${bad}" in the list (expected ids of .place files, comma-separated)`);
+            const twice = places.find((p, n) => places!.indexOf(p) !== n);
+            if (twice) throw new Error(`${fileName}:${lineNum}: place "${twice}" is named twice`);
+          }
+        }
         else topic = value;
         continue;
       }
@@ -547,7 +604,8 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
     format,
     topic,
     ...(scrim ? { scrim } : {}),
-    ...(place ? { place } : {}),
+    ...(places?.length === 1 ? { place: places[0] } : {}),
+    ...(places ? { places } : {}),
     ...(when ? { when } : {}),
     ...(person ? { person } : {}),
     ...(group ? { group } : {}),
@@ -567,10 +625,28 @@ export function parseStoryFile(content: string, fileName: string): ParsedStory {
 
 // ── Cross-file checks ─────────────────────────────────────────────────────────
 
-/** The place a story speaks for: the one its `place:` names, else the brand's only place. */
-export function storyPlace(story: Pick<ParsedStory, 'place'>, places: ParsedPlace[]): ParsedPlace | undefined {
-  if (story.place) return places.find(p => p.id === story.place);
+/** The ids a story's `place:` names. */
+function namedPlaces(story: Pick<ParsedStory, 'place' | 'places'>): string[] {
+  return story.places ?? (story.place ? [story.place] : []);
+}
+
+/** The one place a story speaks for: the one its `place:` names, else the brand's only place. Undefined
+ *  when `place:` names several: then each variable names its own (`variablePlace`). */
+export function storyPlace(story: Pick<ParsedStory, 'place' | 'places'>, places: ParsedPlace[]): ParsedPlace | undefined {
+  const named = namedPlaces(story);
+  if (named.length > 1) return undefined;
+  if (named.length) return places.find(p => p.id === named[0]);
   return places.length === 1 ? places[0] : undefined;
+}
+
+/** The place a variable of a page text reads (`v` as `storyTextVariables` gives it): the one its `of ID`
+ *  names among the story's places, else `storyPlace`. For sky and weather this is the place whose
+ *  coordinates count; undefined = the brand's `location`. `story: null` is a purpose's example text,
+ *  where `of` names any of the brand's places. */
+export function variablePlace(v: string, story: Pick<ParsedStory, 'place' | 'places'> | null, places: ParsedPlace[]): ParsedPlace | undefined {
+  const of = parseStoryVariable(v)?.of;
+  if (!of) return storyPlace(story ?? {}, places);
+  return !story || namedPlaces(story).includes(of) ? places.find(p => p.id === of) : undefined;
 }
 
 /** What a text's variables resolve from. A list that is undefined is not checked. */
@@ -578,10 +654,14 @@ export interface VariableSources {
   /** Whether the .brand has a `location` block. */
   location?: boolean;
   places?: ParsedPlace[];
-  /** The place the text's variables read. */
+  /** The place a variable without `of` reads. */
   place?: ParsedPlace;
   /** A place was named that does not exist: reported where it is named, not per variable. */
   placeUnknown?: boolean;
+  /** The place ids `of` may name: the story's `place:`; for a purpose's example, the brand's places. */
+  storyPlaces?: string[];
+  /** The text is a purpose's example, not a story's page. */
+  example?: boolean;
   time?: ParsedTime | null;
   person?: ParsedPerson;
   group?: ParsedGroup;
@@ -596,18 +676,23 @@ export interface VariableSources {
 
 /** Why a variable (as `storyTextVariables` gives it) cannot be filled from these sources, or undefined. */
 export function variableProblem(v: string, src: VariableSources): string | undefined {
-  const key = variableKey(v);
-  if (!key) return `unknown variable "{${v}}"`;
-  const variable = STORY_VARIABLES[key];
+  const read = readVariable(v);
+  if ('error' in read) return Object.hasOwn(STORY_VARIABLES, v.split(' ')[0]) ? read.error : `unknown variable "{${v}}"`;
+  const variable = STORY_VARIABLES[read.key];
   const needs = (what: string) => `variable "{${v}}" needs ${what}`;
-  const { place, time } = src;
+  const { time } = src;
+  const named = src.storyPlaces ?? [];
+  if (read.of && !named.includes(read.of)) return `variable "{${v}}": ${src.example ? `no place "${read.of}"` : `the story's "place:" doesn't name "${read.of}"`}`;
+  const place = read.of ? src.places?.find(p => p.id === read.of) : src.place;
+  if (variable.place && !read.of && named.length > 1) return `variable "{${v}}": say which place: {${v} of ${named[0]}}`;
   if (variable.location && src.location === false && place?.latitude === undefined) return needs('a location block in the .brand');
-  if (variable.place && src.places && !src.placeUnknown) {
+  // A place `of` names but no file holds is reported where `place:` names it
+  if (variable.place && src.places && !(read.of ? !place : src.placeUnknown)) {
     if (!place) return needs(`a place: ${src.places.length > 1 ? 'name it with "place:"' : 'add a .place file'}`);
-    if (v.startsWith('hours ')) {
-      const name = v.slice('hours '.length);
-      return place.specialHours?.some(s => s.name === name) ? undefined : needs(`an "hours ${name}" block in place "${place.id}"`);
+    if (read.key === 'hours' && read.name) {
+      return place.specialHours?.some(s => s.name === read.name) ? undefined : needs(`an "hours ${read.name}" block in place "${place.id}"`);
     }
+    if (read.key === 'place' && read.short && !place.short) return needs(`a short: in place "${place.id}"`);
     if (variable.needs && !place[variable.needs]) return needs(`${{ hours: 'an hours block', address: 'an address:', opening: 'an opening:', hoursFrom: 'an "hours from" block' }[variable.needs]} in place "${place.id}"`);
   }
   if (variable.time && time !== undefined) {
@@ -615,8 +700,7 @@ export function variableProblem(v: string, src: VariableSources): string | undef
     if (variable.time === 'seasons' && !time?.seasons.length) return needs(`season blocks in the .time${noTime}`);
     if (variable.time === 'founded' && !time?.founded) return needs(`founded: in the .time${noTime}`);
     if (variable.time === 'daily') {
-      const name = v.slice('daily '.length);
-      if (!time?.daily.some(d => d.name === name)) return needs(`a daily moment "${name}" in the .time${noTime}`);
+      if (!time?.daily.some(d => d.name === read.name)) return needs(`a daily moment "${read.name}" in the .time${noTime}`);
     }
   }
   if (variable.person && src.checked.person) {
@@ -641,7 +725,8 @@ export function variableProblem(v: string, src: VariableSources): string | undef
 
 /** What a page's variables resolve from, as far as the brand's files are known. */
 interface PageFacts {
-  place?: ParsedPlace;
+  /** The place a variable reads. */
+  placeOf: (v: string) => ParsedPlace | undefined;
   time?: ParsedTime | null;
   person?: ParsedPerson;
   group?: ParsedGroup;
@@ -669,8 +754,12 @@ function longestOf(texts: string[], perLine: boolean): string {
 
 /** A text with each variable at its longest form, `{hours}` as its longest lines for the place, a label
  *  or a name at its length. */
-function longestText(text: string, { place, time, person, group, work, byNames }: PageFacts, perLine = false): string {
-  return text.replace(VARIABLE, (_, v: string) => {
+function longestText(text: string, { placeOf, time, person, group, work, byNames }: PageFacts, perLine = false): string {
+  return text.replace(VARIABLE, (braces, v: string) => {
+    if (!isVariable(v)) return braces;
+    const read = parseStoryVariable(v);
+    if (!read) return '';
+    const place = placeOf(v);
     if (v === 'season') return 'x'.repeat(Math.max(0, ...(time?.seasons ?? []).map(s => s.label.length)));
     if (v === 'person') return 'x'.repeat(person ? personLabel(person).length : 0);
     if (v === 'role') return 'x'.repeat(person?.role.length ?? 0);
@@ -688,10 +777,10 @@ function longestText(text: string, { place, time, person, group, work, byNames }
       const names = byNames ?? [];
       return 'x'.repeat(names.reduce((n, name) => n + name.length, 0) + Math.max(0, names.length - 1) * BY_AND_LENGTH);
     }
-    if (v === 'place') return 'x'.repeat(place?.name.length ?? 0);
-    if (v === 'address') return 'x'.repeat(place?.address?.length ?? 0);
-    if (v === 'street') return 'x'.repeat(place?.address ? addressStreet(place.address).length : 0);
-    if (v === 'hours') {
+    if (read.key === 'place') return 'x'.repeat((read.short ? place?.short : place?.name)?.length ?? 0);
+    if (read.key === 'address') return 'x'.repeat(place?.address?.length ?? 0);
+    if (read.key === 'street') return 'x'.repeat(place?.address ? addressStreet(place.address).length : 0);
+    if (read.key === 'hours' && !read.name) {
       // Every day the place can have: of its regular weeks and of its special days
       const days = [
         ...[place?.hours, ...(place?.hoursFrom ?? []).map(h => h.hours)].flatMap(week => Object.values(week ?? {})),
@@ -701,18 +790,29 @@ function longestText(text: string, { place, time, person, group, work, byNames }
       const line = Math.max(HOURS_CLOSED_LENGTH, ...days.flat().map(r => (r.label ? r.label.length + 2 : 0) + HOURS_RANGE_LENGTH));
       return Array.from({ length: lines }, () => 'x'.repeat(line)).join('\n');
     }
-    if (v === 'week-hours') return longestOf([place?.hours ?? {}, ...(place?.hoursFrom ?? []).map(h => h.hours)].map(longestWeek), perLine);
-    if (v === 'new-week-hours') return longestOf((place?.hoursFrom ?? []).map(h => longestWeek(h.hours)), perLine);
-    if (v.startsWith('hours ')) {
-      const set = place?.specialHours?.find(s => s.name === v.slice('hours '.length));
+    if (read.key === 'week-hours') return longestOf([place?.hours ?? {}, ...(place?.hoursFrom ?? []).map(h => h.hours)].map(longestWeek), perLine);
+    if (read.key === 'new-week-hours') return longestOf((place?.hoursFrom ?? []).map(h => longestWeek(h.hours)), perLine);
+    if (read.key === 'hours') {
+      const set = place?.specialHours?.find(s => s.name === read.name);
+      const [day, run] = read.short ? [SHORT_DAY_LENGTH, SHORT_RUN_LENGTH] : [SPECIAL_DAY_LENGTH, SPECIAL_RUN_LENGTH];
       return (set?.days ?? []).map(d => {
         const times = d.ranges.length ? d.ranges.length * HOURS_RANGE_LENGTH + (d.ranges.length - 1) * 2 : HOURS_CLOSED_LENGTH;
-        return 'x'.repeat((d.from === d.to ? SPECIAL_DAY_LENGTH : SPECIAL_RUN_LENGTH) + times);
+        return 'x'.repeat((d.from === d.to ? day : run) + times);
       }).join('\n');
     }
-    const variable = STORY_VARIABLES[variableKey(v)!];
-    return 'x'.repeat((isShort(v) ? variable?.shortMaxLength : variable?.maxLength) ?? 0);
+    const variable = STORY_VARIABLES[read.key];
+    return 'x'.repeat((read.short ? variable.shortMaxLength : variable.maxLength) ?? 0);
   });
+}
+
+/** A `labels: beside` slot's text at its longest: a variable's line of days counts as `days: times`,
+ *  one character more than without the colon. */
+function longestBeside(text: string, facts: PageFacts): string {
+  return text.split('\n').map(line => {
+    const longest = longestText(line, facts, true);
+    if (!isDaysLine(line)) return longest;
+    return longest.split('\n').map(l => (l ? `x: ${l.slice(2)}` : l)).join('\n');
+  }).join('\n');
 }
 
 /** Checks a story against the brand's other files. Returns problems as "file: message";
@@ -734,7 +834,9 @@ export function checkStory(
   const say = (msg: string) => problems.push(`${fileName}: ${msg}`);
   if (!brand.formats.includes(story.format)) say(`format "${story.format}" does not exist`);
   const place = brand.places ? storyPlace(story, brand.places) : undefined;
-  if (brand.places && story.place && !place) say(`place "${story.place}" does not exist`);
+  const storyPlaces = namedPlaces(story);
+  const missing = brand.places ? storyPlaces.filter(id => !brand.places!.some(p => p.id === id)) : [];
+  for (const id of missing) say(`place "${id}" does not exist`);
 
   const { time, people, groups, works } = brand;
   const noTime = time ? '' : ' (the brand has no .time)';
@@ -789,14 +891,16 @@ export function checkStory(
       if (slot.value) { say(`${where}: slot "${slotId}" has a fixed value in purpose "${purpose.id}"`); continue; }
       for (const v of new Set(storyTextVariables(text))) {
         const problem = variableProblem(v, {
-          location: brand.location, places: brand.places, place, placeUnknown: !!story.place && !place, time,
+          location: brand.location, places: brand.places, place, placeUnknown: missing.length > 0, storyPlaces, time,
           person: facts.person, group: facts.group, work: facts.work, named,
           checked: { person: !!persons, group: !!groupMap, work: !!workMap },
           nameIt: { person: 'a person: on the page or the story', group: 'a group: on the page or the story, or a person with a group', work: 'a work: on the page or the story' },
         });
         if (problem) say(`${where}: ${problem}`);
       }
-      const longest = longestText(text, facts, slot.slotType === 'list');
+      const beside = slot.slotType === 'list' && slot.listLabels === 'beside';
+      const longest = beside ? longestBeside(text, facts) : longestText(text, facts, slot.slotType === 'list');
+      if (beside && longest.split('\n').some(item => item && !splitLabelledItem(item).label)) say(`${where}: slot "${slotId}": every item needs a label ("Label: value") for "labels: beside"; {week-hours} and {hours NAME} bring theirs when alone on their line`);
       const parts = slot.slotType === 'list' ? longest.split('\n') : [longest];
       if (slot.slotType === 'list' && slot.maxItems && parts.length > slot.maxItems) say(`${where}: slot "${slotId}" has ${parts.length} items, maxItems is ${slot.maxItems}`);
       for (const part of parts) {
@@ -814,7 +918,7 @@ export function checkStory(
     const groupId = page.group ?? story.group ?? personGroupId;
     const group = page.group ? groupOf(page.group, where) : story.group ? storyGroup : personGroupId ? groupOf(personGroupId, `${where}person "${person!.id}": `) : undefined;
     const work = page.work ? workOf(page.work, where) : storyWork;
-    return [{ place, time, person, group, work, byNames: byNamesOf(work) }, { person: !!(page.person ?? story.person), group: !!groupId, work: !!(page.work ?? story.work) }];
+    return [{ placeOf: v => variablePlace(v, story, brand.places ?? []), time, person, group, work, byNames: byNamesOf(work) }, { person: !!(page.person ?? story.person), group: !!groupId, work: !!(page.work ?? story.work) }];
   });
 
   story.pages.forEach((page, i) => {

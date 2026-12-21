@@ -2,6 +2,12 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.78 · 21 Dec 2026
+
+- **Purpose.** `divider: rows` draws a line between the rows of a vertical list, also with `columns: 1`, in the theme's `divider` color. `labels: beside` sets each `Label: value` item with the label in the left half and the value in the right; `{hours NAME}`, `{week-hours}` and `{new-week-hours}` alone on a line give the days as label and the times as value.
+- **Story.** `place:` takes a comma-separated list of places, and a place variable names one with `of ID`: `{hours christmas of harbour}`. `{hours NAME short}` writes the days with numeric dates (`24.–26.12.26`, `24–26/12/26`).
+- **Place.** `short:` is the name where the brand is already named, shown by `{place short}`. A set of special days can't be called `of`.
+
 ## v0.77 · 12 Dec 2026
 
 - **All files.** `brand-intent check` reports every problem of every file with its line, not only the first; the package exports `diagnose(files)` for the same list. A slot with missing or conflicting properties is reported on its own line; an impossible date such as `2026-13-40` gets a message with its line instead of a crash.

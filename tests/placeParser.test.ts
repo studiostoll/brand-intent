@@ -168,5 +168,17 @@ test('weekdayOf', () => {
   assertEq(weekdayOf('2026-11-08'), 'sun', 'Sunday');
 });
 
+test('short: is the name where the brand is already named', () => {
+  assertEq(parse('short: Harbour\n').short, 'Harbour', 'short');
+  assertEq(parse('').short, undefined, 'optional');
+  assertThrows(() => parse('short:\n'), 'empty short');
+});
+
+test('"of" is reserved as a set name, "year" is not', () => {
+  assertThrows(() => parse('hours of\n  2026-12-24: closed\n'), `can't be called "of"`);
+  assertThrows(() => parse('hours from\n  2026-12-24: closed\n'), 'expected "hours"');
+  assertEq(parse('hours year\n  2026-12-24: closed\n').specialHours?.[0].name, 'year', 'year');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

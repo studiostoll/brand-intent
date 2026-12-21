@@ -1,0 +1,37 @@
+# opening-days.purpose
+# The days that differ from the regular week, as one list: a line between the rows,
+# the day on the left, the times on the right. The place file holds the dates, so nobody
+# types them into a post.
+
+id:   opening-days
+name: Opening days
+
+compositions: simple-stack
+
+density: medium
+
+context
+  primary names the occasion, 2-5 words. The days come from the place.
+
+slot primary
+  label:      Occasion
+  typography: headline
+  color:      text-primary
+  maxLength:  30
+
+slot meta
+  label:      Days
+  typography: caption
+  color:      text-secondary
+  type: list
+    maxItems: 6
+    maxLength: 50
+    labels: beside
+    divider: rows
+
+example
+  primary: Open over Christmas
+  meta:
+    Thu 24 Dec: 7 AM–12 PM
+    Fri 25 Dec – Sat 26 Dec: closed
+    Thu 31 Dec: 7 AM–12 PM

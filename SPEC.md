@@ -998,7 +998,7 @@ spacing:
 
 ### `divider NAME` Block
 
-Divider color is **not configurable per-divider** — it is always sourced from the active theme's `divider` slot. Adding a `color:` line to a divider block is a hard parser error.
+Divider color is **not configurable per-divider** — it is always sourced from the active theme's `divider` slot. The lines of a list ([`divider:`](#type-list-sub-block-4-space-indent), `hairline` and `rows`) take the same slot. For a softer line, the theme says so: `divider: $ink 40%`. Adding a `color:` line to a divider block is a hard parser error.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -1424,9 +1424,9 @@ A slot block describes form only: limits, typography, colour. Its content comes 
 | `direction:` | enum | `vertical` | `vertical` \| `horizontal` |
 | `itemGap:` | float | `0.5` | Gap between items (em) |
 | `columns:` | int | `1` | Grid columns (1–6) for a vertical list, filled row by row; `itemGap` is the gap between rows and columns |
-| `labels:` | enum | `none` | `none` \| `above`: each item is `Label: value`, the label set small above the value |
+| `labels:` | enum | `none` | `none` \| `above` \| `beside`: each item is `Label: value`, the label set small above the value, or beside it (below) |
 | `labelSize:` | float | `0.7` | Label size relative to the item text (`labels: above` only) |
-| `divider:` | enum | `none` | `none` \| `hairline`: a line between grid columns (`columns:` 2 or more) |
+| `divider:` | enum | `none` | `none` \| `hairline`: a line between grid columns (`columns:` 2 or more) \| `rows`: a line between the rows of a vertical list (below), since v0.78 |
 
 **Markers:** `counter` numbers the items with the brand's [`counter`](#counter-block) component. `icon` puts an icon from the brand set before each item; an item in an example can name its icon with an `[ID]` prefix, otherwise `defaultIcon:` applies.
 
@@ -1482,6 +1482,28 @@ example
 ```
 
 On a `.story` page the same slot can take the place's facts: `Hours: {week-hours}` gives one item per line of the week, and the lines after the first continue the `Hours` item.
+
+**Lines between rows:** `divider: rows` draws a line between the rows of a vertical list, in one column or in a grid: none before the first row or after the last, so the lines follow however many rows there are. An item that runs over several lines is one row. `rows` with `direction: horizontal` is an error. Both kinds of list line take the theme's `divider` color, as every [divider](#divider-name-block) does; there is no color key on the list.
+
+**Labels beside:** with `labels: beside` each item is `Label: value`, the label in the left half of the slot's width and the value in the right half, both at the item's size, so several lists on a page align. An item splits at its first colon followed by a space, as with `above`. It needs a vertical list in one column, and every item needs a label: there are no continuation lines. `labelSize:` belongs to `above` only. Since v0.78.
+
+```yaml
+slot detail
+  label: Opening days
+  typography: body
+  type: list
+    maxItems: 5
+    maxLength: 60
+    labels: beside
+    divider: rows
+
+example
+  detail:
+    Thu 24 Dec: 8 AM–12 PM
+    Fri 25 Dec – Sat 26 Dec: closed
+```
+
+On a `.story` page such a list takes a place's days with the variable alone on its line, `{hours NAME}`, `{hours NAME short}`, `{week-hours}` or `{new-week-hours}`, with `of ID` as needed: **the variable's line counts as `days: times`**, one item per line it writes, the days as the label and the times as the value, without a colon in the text. In `Fr 25. Dez – Sa 26. Dez geschlossen`, `Fr 25. Dez – Sa 26. Dez` is the label and `geschlossen` the value. Such a line may also stand in a `value:` or a purpose's example. No other variable brings a label: `{hours}` needs one written (`Today: {hours}`), and on a day with several ranges its second line has none. `checkStory` reports an item without a label.
 
 `[ID]` prefixes and `defaultIcon:` require `marker: icon`. `columns:` needs a vertical list. Implementations warn when an `iconOnly` list has fewer brand icons than `maxItems`. `icons: true` is deprecated and reads as `marker: counter`.
 
@@ -1862,7 +1884,7 @@ A story is an ordered set of pages, posted or shared together: a carousel, a seq
 | `format:` | string | Yes | Format id every page renders at |
 | `topic:` | string | No | Story topic: what the whole story is about, one sentence. People can change it per story; it guides AI writing and review on every page |
 | `scrim:` | `none` | No | No [scrim](#photo-look-block) on any page of the story, whatever the brand and the pages' purposes declare |
-| `place:` | string | No | [Place](#place-place) id the story speaks for. When omitted and the brand has exactly one place, the story speaks for that one; with several places, it speaks for the brand in general (sky and weather use the `.brand` `location`, place variables are not available) |
+| `place:` | string or comma list | No | [Place](#place-place) ids the story speaks for. When omitted and the brand has exactly one place, the story speaks for that one; with several places in the brand and no `place:`, it speaks for the brand in general (sky and weather use the `.brand` `location`, place variables are not available). A list, `place: harbour, mill`, is a story that speaks for [several places](#several-places), since v0.78 |
 | `when:` | string | No | Name of a [`.time`](#time-time) entry the story fits: a window or a season. Implementations offer the story as a template only [in season](#when-in-season). Absent: all year |
 | `person:` | string | No | [Person](#person-person) id the story speaks about. Person variables resolve from it on every page that doesn't name its own |
 | `group:` | string | No | [Group](#group-group) id the story speaks about. Group variables resolve from it on every page that doesn't name its own |
@@ -1941,7 +1963,7 @@ A page text may contain `{name}` placeholders. Implementations resolve them for 
 | `{opens}` | When the place opens that day | `08:00`, `8:00 AM` | 8 |
 | `{closes}` | When it closes that day | `18:00`, `6:00 PM` | 8 |
 | `{opening}` | The day the place opens: its `opening:`, day and month | `28. November`, `28 November` | 13 |
-| `{hours NAME}` | A set of special days of the place, one line per date or run of dates (below) | `Thu 24 Dec 8 AM–12 PM` | per line, below |
+| `{hours NAME}` | A set of special days of the place, one line per date or run of dates (below); `{hours NAME short}` with numeric dates | `Thu 24 Dec 8 AM–12 PM` | per line, below |
 | `{new-week-hours}` | The place's next regular week, like `{week-hours}` (below) | `Tue–Fri 2–10 PM` | per line, below |
 | `{new-hours-from}` | The day that week starts, day and month | `2. März`, `2 March` | 13 |
 | `{season}` | The current season's `label:` | `Frühling`, `Spring` | its length |
@@ -1972,7 +1994,7 @@ A page text may contain `{name}` placeholders. Implementations resolve them for 
 
 **Calendar** variables (`{weekday}`, `{date}`) and **list** variables (`{n}`, `{count}`) need nothing. **Sky** variables (`{sunrise}`, `{sunset}`, `{day-length}`, `{moon}`) are computed from coordinates: the story's [place](#place-place)'s when it has them, else the brand's [`location`](#location-block). **Weather** variables (`{temperature}`, `{wind}`, `{wind-direction}`, `{weather}`) come from a forecast for the same coordinates. `checkStory` reports a sky or weather variable without either.
 
-**Place** variables (`{place}`, `{address}`, `{street}`, `{hours}`, `{week-hours}`, `{opens}`, `{closes}`, `{opening}`, `{hours NAME}`, `{new-week-hours}`, `{new-hours-from}`) come from the story's place: the one its `place:` names, else the brand's only place. `{address}` and `{street}` need the place's `address:`, the hours variables its `hours` block, `{opening}` its `opening:`, `{hours NAME}` that [set of special days](#special-days-hours-name), `{new-week-hours}` and `{new-hours-from}` an [`hours from`](#a-new-week-hours-from-date) block.
+**Place** variables (`{place}`, `{address}`, `{street}`, `{hours}`, `{week-hours}`, `{opens}`, `{closes}`, `{opening}`, `{hours NAME}`, `{new-week-hours}`, `{new-hours-from}`) come from the story's place: the one its `place:` names, else the brand's only place; with several places named, the one the variable names with [`of ID`](#several-places). `{address}` and `{street}` need the place's `address:`, the hours variables its `hours` block, `{opening}` its `opening:`, `{hours NAME}` that [set of special days](#special-days-hours-name), `{new-week-hours}` and `{new-hours-from}` an [`hours from`](#a-new-week-hours-from-date) block.
 
 **Time** variables come from the brand's [`.time`](#time-time): `{season}` needs `season` blocks, `{founded}` and `{years}` need `founded:`, `{daily NAME}` needs that `daily` entry.
 
@@ -1993,6 +2015,16 @@ A page text may contain `{name}` placeholders. Implementations resolve them for 
 **Announcing hours.** Three variables say what is coming, on any day before it comes: a week ahead or a month ahead is the story's schedule, not the file's.
 
 - **`{hours NAME}`** writes the place's set of special days of that name, one line per line of the block: the weekday and the date in their [short forms](#variables), then the times as `{week-hours}` writes them, range labels left out. A run of dates names its first and last day. Closed days are written, because that is what the page announces: `Do 24. Dez 8–12 Uhr`, `Fr 25. Dez – Sa 26. Dez geschlossen` / `Thu 24 Dec 8 AM–12 PM`, `Fri 25 Dec – Sat 26 Dec closed`. For `maxLength`, a line counts as 12 characters for a date or 26 for a run, plus 17 per range and 2 per comma, or 11 when closed.
+- **`{hours NAME short}`** writes the same lines with numeric dates, a two-digit year and no weekday, for lines that must not break. No leading zeros; day first in English too. Since v0.78:
+
+  | | German | English |
+  |---|--------|---------|
+  | One day | `31.12.26 10–14 Uhr` | `31/12/26 10 AM–2 PM` |
+  | A run inside one month | `24.–26.12.26 geschlossen` | `24–26/12/26 closed` |
+  | Across months of one year | `28.11.–3.12.26` | `28/11–3/12/26` |
+  | Across years | `24.12.26–3.1.27` | `24/12/26–3/1/27` |
+
+  For `maxLength`, a line counts its date part at 8 characters for a day or 17 for a run, plus a space, plus the times as above. It needs the set, as `{hours NAME}` does. `{hours short}` is the set named `short`; its short form is `{hours short short}`.
 - **`{new-week-hours}`** writes the week of the next `hours from` block that has not started on the story's date, as `{week-hours}` writes a week. **`{new-hours-from}`** is the day it starts, with a short form.
 
 **What is over is not announced.** After the last day of a set, `{hours NAME}` has no value; from the day an `hours from` block starts, `{new-week-hours}` and `{new-hours-from}` have none, unless a later block follows. A preview shows the placeholder, a scheduled post doesn't go out.
@@ -2001,19 +2033,43 @@ Times are local time in the time zone the story is posted in. Moon phases: new m
 
 **Weather is not guessed.** When no forecast exists for the date (too far ahead, or the service doesn't answer), implementations don't fill in a value: a preview shows a placeholder, a scheduled post doesn't go out. A page that shows a weather value credits its source; implementations add the credit themselves, as the source's terms require it.
 
-**Short forms.** Five variables have a short form, written with the word `short` after the name. It is for lines that hold several facts and must not break:
+**Short forms.** Six variables have a short form, written with the word `short` after the name. It is for lines that hold several facts and must not break:
 
 | Variable | Resolves to | Example | Longest |
 |----------|-------------|---------|---------|
 | `{weekday short}` | Abbreviated weekday name, no period | `Mi`, `Wed` | 3 |
 | `{date short}` | Day and abbreviated month, no year | `30. Okt`, `30 Oct` | 7 |
+| `{place short}` | The place's `short:` (since v0.78) | `Harbour` | its length |
 | `{opening short}` | The place's `opening:`, likewise | `28. Nov`, `28 Nov` | 7 |
 | `{new-hours-from short}` | The day the place's next regular week starts, likewise | `2. Mär`, `2 Mar` | 7 |
 | `{on short}` | The work's day, likewise | `28. Nov`, `28 Nov` | 7 |
 
-Month abbreviations are the first three letters of the month's name in the brand's language and never end in a period, so a comma can follow (`Mi, 30. Okt, 14 °C`). German weekdays are two letters, English three. A short form needs what its variable needs. `short` after any other variable is an error, and so is any other word; `{daily NAME}` and `{hours NAME}` are the only variables whose second word is a name.
+Month abbreviations are the first three letters of the month's name in the brand's language and never end in a period, so a comma can follow (`Mi, 30. Okt, 14 °C`). German weekdays are two letters, English three. A short form needs what its variable needs. `{hours NAME short}` is described [above](#variables). `short` after any other variable is an error, and so is any other word; `{daily NAME}` and `{hours NAME}` are the only variables whose second word is a name.
 
-An unknown name is an error. Braces that don't form a lowercase `{name}` or `{name word}` stay plain text. Variables appear in page texts and in a purpose's example texts, never in topics or a story's examples. For `maxLength`, a variable counts at its longest form (column "Longest").
+An unknown name is an error. Braces that don't form a lowercase `{name}` or `{name word}`, or a longer row of lowercase words that starts with a variable's name, stay plain text. Variables appear in page texts and in a purpose's example texts, never in topics or a story's examples. For `maxLength`, a variable counts at its longest form (column "Longest").
+
+#### Several places
+
+A story may speak for more than one place: one page with a block for each, or a holiday post for two shops. `place:` lists their ids, and a place variable says which one it reads with `of ID` at its end:
+
+```yaml
+place: harbour, mill
+
+page
+  purpose: opening-days
+  primary: {place short of harbour}
+  detail:  {hours christmas of harbour}
+  secondary: {place short of mill}
+  meta:    {hours christmas of mill}
+```
+
+At the next holiday the days go into the `.place` files and the same story is used again.
+
+- `of ID` goes on any place variable, after everything else: `{place of harbour}`, `{week-hours of harbour}`, `{opening short of harbour}`, `{hours christmas short of harbour}`.
+- `ID` is one of the ids the story's `place:` names; `checkStory` reports any other. `of` on a variable that is no place variable, sky and weather included, is an error.
+- With several places named, a place variable without `of` is reported (`say which place: {hours of harbour}`), and sky and weather use the brand's [`location`](#location-block).
+- With one place named, `of` is allowed and changes nothing.
+- In a purpose's example texts, where no story names places, `of` names any of the brand's places.
 
 ### `example` Block
 
@@ -2215,6 +2271,7 @@ A site matters only if posts speak about it. A place without `hours` is one peop
 # The café on the quay
 id:        harbour
 name:      Harbour Café
+short:     Harbour
 address:   Quay 3, Harbour Town
 latitude:  54.32
 longitude: 10.14
@@ -2236,6 +2293,7 @@ capacity
 |-----|------|----------|-------------|
 | `id:` | string | Yes | Place identifier; stories name it with `place:` |
 | `name:` | string | Yes | Name, as people say it. `{place}` shows it |
+| `short:` | string | No | The name where the brand is already named: `Harbour` for Harbour Café. `{place short}` shows it; without `short:` that variable is reported. Since v0.78 |
 | `address:` | string | No | Postal address, as on the sign. `{address}` shows it |
 | `latitude:` / `longitude:` | number | No | Decimal degrees, both or neither. Sky and weather of the place's stories use them instead of the brand's `location` |
 | `maps:` | URL | No | Link to the place on a map (`https://`) |
@@ -2276,7 +2334,7 @@ hours from 2027-03-02
 
 ### Special days: `hours NAME`
 
-The days around a holiday, a fair, the company holidays: days whose hours differ from the regular week, known by their dates. `NAME` is a lowercase identifier, unique in the file, and never `from`.
+The days around a holiday, a fair, the company holidays: days whose hours differ from the regular week, known by their dates. `NAME` is a lowercase identifier, unique in the file, and never `from` or `of` (since v0.78).
 
 ```yaml
 hours christmas
@@ -2658,7 +2716,7 @@ Problems:
 - A story, page, example or photo names a work that doesn't exist; a work's `by:` names an id that is neither a person nor a group; a work's `when:` names an entry the `.time` doesn't declare; a work's `photos:` and a photo's `work:` disagree; a page of a purpose with `work: required` has no work
 - A `.story` references a format, purpose or composition that doesn't exist, a composition its purpose doesn't list, or a slot its purpose doesn't declare or fixes with `value:`
 - A fixed or example text in a `.story` exceeds the slot's limits
-- A `.story` names a place that doesn't exist, or uses a place variable without a place (several places and no `place:`), `{address}` without `address:` or an hours variable without `hours`, `{hours NAME}` without that set, `{new-week-hours}` or `{new-hours-from}` without an `hours from` block
+- A `.story` names a place that doesn't exist, or uses a place variable without a place (several places and no `place:`), or without `of` when `place:` names several; names a place with `of` that `place:` doesn't name; uses `{place short}` without `short:`; leaves an item of a `labels: beside` list without a label; uses `{address}` without `address:` or an hours variable without `hours`, `{hours NAME}` without that set, `{new-week-hours}` or `{new-hours-from}` without an `hours from` block
 - A `.story` uses a time variable the `.time` can't give (no `founded:`, no `season`, no such `daily` entry), a person variable without a person, a group variable without a group, or a work variable without a work or one the work can't give (`{price}` without `price:`, `{on}` or `{days-until}` without `on:`, `{time}` without `time:`)
 
 Warnings:

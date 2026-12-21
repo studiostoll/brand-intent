@@ -139,6 +139,16 @@ test('variables in a purpose example fill from the place, the .time and the exam
   assertEq(withText('{nothing}'), [`${at}unknown variable "{nothing}"`]);
 });
 
+test('"of" in a purpose example names any of the brand\'s places', () => {
+  const p = purpose(base());
+  const slot = Object.keys(p.examples[0].texts)[0];
+  const at = `error ${p.id}.purpose: example 1, slot "${slot}": `;
+  const withText = (text: string) => added(f => { f.places = [{ id: 'quay', name: 'Quay', description: '' }, { id: 'mill', name: 'Mill', description: '' }]; purpose(f).examples[0].texts = { [slot]: text }; }).filter(i => i.startsWith(at));
+  assertEq(withText('{place of mill}'), []);
+  assertEq(withText('{place}'), [`${at}variable "{place}": say which place: {place of quay}`]);
+  assertEq(withText('{place of pier}'), [`${at}variable "{place of pier}": no place "pier"`]);
+});
+
 test('two files of one id', () => {
   assertEq(added(f => { f.formats.push(f.formats[0]); }), [`error ${base().formats[0].id}.format: more than one .format has the id "${base().formats[0].id}"`]);
 });

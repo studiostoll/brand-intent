@@ -87,7 +87,7 @@ export type {
   SpacingToken,
 } from './compositionParser';
 
-export { parseStoryFile, checkStory, storyPlace, storyTextVariables, STORY_VARIABLES } from './storyParser';
+export { parseStoryFile, checkStory, storyPlace, variablePlace, storyTextVariables, parseStoryVariable, STORY_VARIABLES } from './storyParser';
 export { parsePlaceFile, addressStreet, isOpenYet, weekdayOf, weekOpeningDays, weekHoursOn, upcomingHours, specialHoursOn, hoursOn, parseDays, WEEKDAYS } from './placeParser';
 export type { ParsedPlace, OpeningRange, OpeningDays, PlaceCapacity, Weekday, WeekHours, HoursFrom, SpecialDays, SpecialHours } from './placeParser';
 export { parseTimeFile, timeEntry, timeEntryNames, seasonForDate, isInSeason, yearsSince, isMonthDay, isDate, isDateOrYear, parseTimeSpan, parseDayList, daysBetween, localDate } from './timeParser';
@@ -98,7 +98,7 @@ export { parseGroupFile, checkGroup, groupHasSomethingToShow } from './groupPars
 export type { ParsedGroup } from './groupParser';
 export { parseWorkFile, checkWork, isWorkInSeason, daysUntil, isWorkWithdrawn, workItem, isHexItem, colorDistance } from './workParser';
 export type { ParsedWork, WorkDate, WorkItem, WorkReview } from './workParser';
-export type { ParsedStory, ParsedStoryPage, ParsedStoryExample, ParsedStoryExamplePage, StoryVariable } from './storyParser';
+export type { ParsedStory, ParsedStoryPage, ParsedStoryExample, ParsedStoryExamplePage, ParsedStoryVariable, StoryVariable } from './storyParser';
 
 export { diagnose } from './diagnose';
 export type { Diagnostic, SourceFile } from './diagnose';

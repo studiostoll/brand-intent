@@ -7,6 +7,7 @@
 
 import { SLOT_IDS, type SlotId } from './types';
 import { parseIconRef, parseListItem, splitLabelledItem } from './icons';
+import { isDaysLine } from './storyParser';
 import type { IconRef } from './icons';
 import { SAMPLE_WINDOW_MARKER } from './dateWindows';
 import { timeEntryNames, type ParsedTime } from './timeParser';
@@ -128,12 +129,14 @@ export interface ParsedPurposeSlot {
   listDirection?: 'vertical' | 'horizontal';
   /** Grid columns for a vertical list, filled row by row (list slots only). Default: 1 */
   listColumns?: number;
-  /** 'above': each item is `Label: value`, the label set small above the value (list slots only). */
-  listLabels?: 'none' | 'above';
+  /** Each item is `Label: value` (list slots only). 'above': the label set small above the value.
+   *  'beside': the label in the left half, the value in the right half, same size. */
+  listLabels?: 'none' | 'above' | 'beside';
   /** Label size relative to the item text, with `labels: above`. Default: 0.7 */
   labelSize?: number;
-  /** Line between grid columns (list slots with `columns:` 2 or more). */
-  listDivider?: 'none' | 'hairline';
+  /** Lines of a list, in the theme's `divider` color. 'hairline': between grid columns (`columns:` 2 or more).
+   *  'rows': between the rows of a vertical list, none before the first or after the last. */
+  listDivider?: 'none' | 'hairline' | 'rows';
   /** When false, this slot is locked — users cannot edit it in any mode. Default: true (editable). */
   editable?: boolean;
   typography: {
@@ -272,6 +275,13 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
     if (s.listColumns && s.listColumns > 1 && s.listDirection === 'horizontal') throw new Error(`${fileName}:${lineNum}: slot "${s.id}": columns needs a vertical list`);
     if (s.labelSize !== undefined && s.listLabels !== 'above') throw new Error(`${fileName}:${lineNum}: slot "${s.id}": labelSize needs "labels: above"`);
     if (s.listDivider === 'hairline' && !(s.listColumns && s.listColumns > 1)) throw new Error(`${fileName}:${lineNum}: slot "${s.id}": divider needs "columns:" 2 or more`);
+    if (s.listDivider === 'rows' && s.listDirection === 'horizontal') throw new Error(`${fileName}:${lineNum}: slot "${s.id}": "divider: rows" needs a vertical list`);
+    if (s.listLabels === 'beside') {
+      if (s.listDirection === 'horizontal') throw new Error(`${fileName}:${lineNum}: slot "${s.id}": "labels: beside" needs a vertical list`);
+      if (s.listColumns && s.listColumns > 1) throw new Error(`${fileName}:${lineNum}: slot "${s.id}": "labels: beside" needs "columns: 1"`);
+      const bare = s.value?.split('\n').find(item => item && !isDaysLine(item) && !splitLabelledItem(item).label);
+      if (bare) throw new Error(`${fileName}:${lineNum}: slot "${s.id}": item "${bare}" needs a label ("Label: value") for "labels: beside"`);
+    }
     if (s.defaultIcon && s.marker !== 'icon') throw new Error(`${fileName}:${lineNum}: slot "${s.id}": defaultIcon needs "marker: icon"`);
     if (!s.value && s.samples) {
       // Trailing `@name` window marker, on the sample's first line only
@@ -768,7 +778,7 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
         }
         if (prop.startsWith('labels:')) {
           const l = prop.slice(7).trim();
-          if (l !== 'none' && l !== 'above') throw new Error(`${fileName}:${lineNum}: invalid labels "${l}" — must be "none" or "above"`);
+          if (l !== 'none' && l !== 'above' && l !== 'beside') throw new Error(`${fileName}:${lineNum}: invalid labels "${l}" — must be "none", "above" or "beside"`);
           currentSlot.listLabels = l;
           continue;
         }
@@ -780,7 +790,7 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
         }
         if (prop.startsWith('divider:')) {
           const d = prop.slice(8).trim();
-          if (d !== 'none' && d !== 'hairline') throw new Error(`${fileName}:${lineNum}: invalid list divider "${d}" — must be "none" or "hairline"`);
+          if (d !== 'none' && d !== 'hairline' && d !== 'rows') throw new Error(`${fileName}:${lineNum}: invalid list divider "${d}" — must be "none", "hairline" or "rows"`);
           currentSlot.listDivider = d;
           continue;
         }
@@ -987,6 +997,8 @@ function resolveExamples(
             // In one column, a line without a label continues the item above; the first needs one
             const continues = i > 0 && !(slot.listColumns && slot.listColumns > 1);
             if (slot.listLabels === 'above' && !continues && !splitLabelledItem(item).label) throw new Error(`${at(slotId)}: slot "${slotId}": item "${item}" needs a label ("Label: value") for "labels: above"`);
+            // Beside, every item has its label; a variable for days brings it
+            if (slot.listLabels === 'beside' && !isDaysLine(item) && !splitLabelledItem(item).label) throw new Error(`${at(slotId)}: slot "${slotId}": item "${item}" needs a label ("Label: value") for "labels: beside"`);
           });
         }
       }
