@@ -12,7 +12,7 @@ import type { IconRef } from './icons';
 import { SAMPLE_WINDOW_MARKER } from './dateWindows';
 import { timeEntryNames, type ParsedTime } from './timeParser';
 import type { ParsedWork } from './workParser';
-import { parseBalanceShrink, parseTextTrim, type TextTrim, type TextWrap } from './brandParser';
+import { parseBalanceShrink, parseTextTrim, TEXT_FIGURES, type TextFigures, type TextTrim, type TextWrap } from './brandParser';
 import { attempt, failedKey, failedWithin, readLines, report } from './recover';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
@@ -171,6 +171,8 @@ export interface ParsedPurposeSlot {
     trim: TextTrim;
     /** The typography's `wrap:`, per slot; `none` turns a style's `balance` off. */
     wrap: TextWrap;
+    /** The typography's `figures:`, per slot. */
+    figures?: TextFigures;
     /** The typography's `balance-shrink:` in percent, per slot; 0 turns a style's off. */
     balanceShrink: number;
   }>;
@@ -694,6 +696,12 @@ export function parsePurposeFile(content: string, fileName: string): ParsedPurpo
           const n = parseBalanceShrink(v);
           if (n === undefined) throw new Error(`${fileName}:${lineNum}: invalid balance-shrink "${v}" — expected a percentage from 0% to 15%`);
           currentSlot.typographyOverrides.balanceShrink = n;
+          continue;
+        }
+        if (prop.startsWith('figures:')) {
+          const v = prop.slice(8).trim();
+          if (!(TEXT_FIGURES as readonly string[]).includes(v)) throw new Error(`${fileName}:${lineNum}: invalid figures "${v}" — expected tabular or proportional`);
+          currentSlot.typographyOverrides.figures = v as TextFigures;
           continue;
         }
         if (prop.startsWith('textAlign:')) {

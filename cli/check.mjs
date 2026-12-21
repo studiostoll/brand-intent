@@ -1318,6 +1318,7 @@ function parseTextTrim(value) {
   return TEXT_TRIMS.includes(v) ? v : void 0;
 }
 var TEXT_WRAPS = ["balance", "none"];
+var TEXT_FIGURES = ["tabular", "proportional"];
 function parseBalanceShrink(value) {
   const m = /^(\d+(?:\.\d+)?)%$/.exec(value);
   const n = m ? Number(m[1]) : NaN;
@@ -1836,6 +1837,7 @@ function parseBrandFile(content, fileName) {
             if (key2 === "trim" && !parseTextTrim(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap, side, cap side or none, got "${value2}"`);
             if (key2 === "wrap" && !TEXT_WRAPS.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value2}"`);
             if (key2 === "balance-shrink" && parseBalanceShrink(value2) === void 0) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" balance-shrink: must be a percentage from 0% to 15%, got "${value2}"`);
+            if (key2 === "figures" && !TEXT_FIGURES.includes(value2)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" figures: must be tabular or proportional, got "${value2}"`);
             typographiesRaw[currentTypographyName][key2] = value2;
           } else if (trimmed === "italic" || trimmed === "uppercase") {
             typographiesRaw[currentTypographyName][trimmed] = "true";
@@ -2871,6 +2873,7 @@ background ${id}
       if (raw["letterSpacing"] !== void 0) def.letterSpacing = parseFloat(raw["letterSpacing"]);
       if (raw["italic"] === "true" || raw["italic"] === "") def.italic = true;
       if (raw["uppercase"] === "true" || raw["uppercase"] === "") def.uppercase = true;
+      if (raw["figures"] !== void 0) def.figures = raw["figures"];
       if (raw["strong"] !== void 0) def.strong = parseInt(raw["strong"], 10);
       if (raw["autofit-min"] !== void 0) def.autofitMin = parseFloat(raw["autofit-min"]);
       if (raw["autofit-max"] !== void 0) def.autofitMax = parseFloat(raw["autofit-max"]);
@@ -5095,6 +5098,12 @@ ${text}` : text;
             const n = parseBalanceShrink(v);
             if (n === void 0) throw new Error(`${fileName}:${lineNum}: invalid balance-shrink "${v}" \u2014 expected a percentage from 0% to 15%`);
             currentSlot.typographyOverrides.balanceShrink = n;
+            continue;
+          }
+          if (prop.startsWith("figures:")) {
+            const v = prop.slice(8).trim();
+            if (!TEXT_FIGURES.includes(v)) throw new Error(`${fileName}:${lineNum}: invalid figures "${v}" \u2014 expected tabular or proportional`);
+            currentSlot.typographyOverrides.figures = v;
             continue;
           }
           if (prop.startsWith("textAlign:")) {

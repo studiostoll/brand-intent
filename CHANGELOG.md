@@ -2,6 +2,11 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.79 · 21 Dec 2026
+
+- **Brand.** `figures: tabular` in a `typography` style sets its text in the font's tabular figures, all of the same width; `proportional` in its proportional ones. Without the key, the font's own.
+- **Purpose.** A slot's `override: figures:` takes the same values and wins over the style's.
+
 ## v0.78 · 21 Dec 2026
 
 - **Purpose.** `divider: rows` draws a line between the rows of a vertical list, also with `columns: 1`, in the theme's `divider` color. `labels: beside` sets each `Label: value` item with the label in the left half and the value in the right; `{hours NAME}`, `{week-hours}` and `{new-week-hours}` alone on a line give the days as label and the times as value.

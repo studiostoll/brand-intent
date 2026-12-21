@@ -917,6 +917,7 @@ font primary
 | `autofit-max:` | float | No | Maximum autofit size (cqmin) |
 | `italic` | flag | No | Enable italic |
 | `uppercase` | flag | No | Enable uppercase transform |
+| `figures:` | `tabular` \| `proportional` | No | The figures the text is set in: `tabular` gives every figure the same width, so numbers under each other line up; the font has to bring them (since v0.79). Default: the font's own |
 | `trim:` | `cap` \| `side` \| `cap side` \| `none` | No | Trim of the text: `cap` top and bottom, see [Vertical trim](#vertical-trim) (since v0.66); `side` left and right, see [Side trim](#side-trim) (since v0.72). Default: `none` |
 | `wrap:` | `balance` \| `none` | No | How the text breaks into lines, see [Balanced lines](#balanced-lines). Default: `none` (since v0.71) |
 | `balance-shrink:` | percentage | No | With `wrap: balance` and autofit, how much smaller the text may be set to save a line, `0%`–`15%`, see [Balanced lines](#balanced-lines). Default: `0%` (since v0.71) |
@@ -1509,7 +1510,7 @@ On a `.story` page such a list takes a place's days with the variable alone on i
 
 #### `override:` Sub-Block (4-space indent)
 
-Any typography property can be overridden: `weight`, `size`, `opsz`, `lineHeight`, `letterSpacing`, `italic`, `uppercase`, `autofit-min`, `autofit-max`, `autofit: none`, `textAlign`, `hyphenate`, `trim`, `wrap`, `balance-shrink`.
+Any typography property can be overridden: `weight`, `size`, `opsz`, `lineHeight`, `letterSpacing`, `italic`, `uppercase`, `autofit-min`, `autofit-max`, `autofit: none`, `textAlign`, `hyphenate`, `trim`, `wrap`, `balance-shrink`, `figures` (since v0.79).
 
 `hyphenate` sets how a slot may hyphenate (German syllables):
 

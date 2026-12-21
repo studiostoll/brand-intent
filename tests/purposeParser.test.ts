@@ -63,6 +63,15 @@ test('balance-shrink: a percentage per slot, 0% kept, anything else throws', () 
   assertEq(/invalid balance-shrink "20%"/.test(said), true, 'out of range');
 });
 
+test('figures: tabular or proportional per slot, anything else throws', () => {
+  const t = (line: string) => parsePurposeFile(PURPOSE(`    ${line}\n`), 'p.purpose').slots[0].typographyOverrides?.figures;
+  assertEq(t('figures: tabular'), 'tabular', 'tabular');
+  assertEq(t('figures: proportional'), 'proportional', 'proportional');
+  let said = '';
+  try { t('figures: lining'); } catch (e) { said = (e as Error).message; }
+  assertEq(/invalid figures "lining"/.test(said), true, 'unknown');
+});
+
 test('wrap: balance or none per slot, anything else throws', () => {
   const t = (line: string) => parsePurposeFile(PURPOSE(`    ${line}\n`), 'p.purpose').slots[0].typographyOverrides?.wrap;
   assertEq(t('wrap: balance'), 'balance', 'balance');

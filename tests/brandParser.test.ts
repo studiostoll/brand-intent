@@ -957,6 +957,16 @@ test('typography wrap: balance, none or absent; anything else is an error', () =
   assertEq(said, 'test.brand:9: typography "headline" wrap: must be balance or none, got "pretty"', 'unknown');
 });
 
+test('typography figures: tabular, proportional or absent; anything else is an error', () => {
+  const typo = (line: string) => parseBrandFile(`${HEADER}typography price\n  weight: 700\n  size: 8\n  lineHeight: 1.1\n${line}`, 'test.brand').typographies?.price;
+  assertEq(typo('  figures: tabular\n')?.figures, 'tabular', 'tabular');
+  assertEq(typo('  figures: proportional\n')?.figures, 'proportional', 'proportional');
+  assertEq(typo('')?.figures, undefined, 'absent');
+  let said = '';
+  try { typo('  figures: lining\n'); } catch (e) { said = (e as Error).message; }
+  assertEq(said, 'test.brand:9: typography "price" figures: must be tabular or proportional, got "lining"', 'unknown');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) {
   console.log('\nFailures:');

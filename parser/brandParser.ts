@@ -375,6 +375,8 @@ export interface ParsedTypographyDef {
   letterSpacing?: number;
   italic?: boolean;
   uppercase?: boolean;
+  /** The figures the text is set in: `tabular`, all as wide as each other, or `proportional`. Absent: the font's own. */
+  figures?: TextFigures;
   /** Weight to use for **strong** inline markup. If absent, strong renders as normal. */
   strong?: number;
   /** Autofit minimum font size in cqmin. If absent, autofit is disabled (fixed size). */
@@ -403,6 +405,10 @@ export function parseTextTrim(value: string): TextTrim | undefined {
 /** How a paragraph breaks into lines: `balance` evens their lengths, `none` fills each line. */
 export type TextWrap = 'balance' | 'none';
 export const TEXT_WRAPS: readonly TextWrap[] = ['balance', 'none'];
+
+/** Which figures a text is set in. */
+export type TextFigures = 'tabular' | 'proportional';
+export const TEXT_FIGURES: readonly TextFigures[] = ['tabular', 'proportional'];
 
 /** `balance-shrink:` as a number of percent, 0 to 15; undefined for any other value. */
 export function parseBalanceShrink(value: string): number | undefined {
@@ -1033,6 +1039,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
           if (key === 'trim' && !parseTextTrim(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" trim: must be cap, side, cap side or none, got "${value}"`);
           if (key === 'wrap' && !(TEXT_WRAPS as readonly string[]).includes(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" wrap: must be balance or none, got "${value}"`);
           if (key === 'balance-shrink' && parseBalanceShrink(value) === undefined) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" balance-shrink: must be a percentage from 0% to 15%, got "${value}"`);
+          if (key === 'figures' && !(TEXT_FIGURES as readonly string[]).includes(value)) throw new Error(`${fileName}:${lineNum}: typography "${currentTypographyName}" figures: must be tabular or proportional, got "${value}"`);
           typographiesRaw[currentTypographyName][key] = value;
         } else if (trimmed === 'italic' || trimmed === 'uppercase') {
           // Bare flag — presence means true
@@ -2194,6 +2201,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
       if (raw['letterSpacing'] !== undefined) def.letterSpacing = parseFloat(raw['letterSpacing']);
       if (raw['italic'] === 'true' || raw['italic'] === '') def.italic = true;
       if (raw['uppercase'] === 'true' || raw['uppercase'] === '') def.uppercase = true;
+      if (raw['figures'] !== undefined) def.figures = raw['figures'] as TextFigures;
       if (raw['strong'] !== undefined) def.strong = parseInt(raw['strong'], 10);
       if (raw['autofit-min'] !== undefined) def.autofitMin = parseFloat(raw['autofit-min']);
       if (raw['autofit-max'] !== undefined) def.autofitMax = parseFloat(raw['autofit-max']);
