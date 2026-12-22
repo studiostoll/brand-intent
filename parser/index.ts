@@ -32,7 +32,7 @@ export {
   DEFAULT_COLOR_RULES,
 } from './colorSystem';
 export type { ReachConfig, ToneAnchors, Combination, CombineBrand } from './colorSystem';
-export type { ParsedBrand, ParsedFontDef, ParsedTypographyDef, ParsedRole, ParsedDividerDef, BrandColorPrintSpec, ParsedAssetDef, ParsedBadgeStyle, LogoAlign, ParsedCounterDef, CounterFormat, CounterShape, ParsedFramingDef, ParsedCameraDef, ParsedLocationDef, ParsedPrintDef, ParsedBackgroundDef, GradientPoint, GradientMotion, ParsedFinishDef, FinishBlend, TextTrim, TextWrap, TextFigures, ParsedPhotoLookDef, PhotoLookKey } from './brandParser';
+export type { ParsedBrand, ParsedFontDef, ParsedTypographyDef, ParsedRole, ParsedDividerDef, BrandColorPrintSpec, ParsedAssetDef, ParsedBadgeStyle, ParsedNumberMarkDef, LogoAlign, ParsedCounterDef, CounterFormat, CounterShape, ParsedFramingDef, ParsedCameraDef, ParsedLocationDef, ParsedPrintDef, ParsedBackgroundDef, GradientPoint, GradientMotion, ParsedFinishDef, FinishBlend, TextTrim, TextWrap, TextFigures, ParsedPhotoLookDef, PhotoLookKey } from './brandParser';
 
 export { parseDateWindowRanges, isInDateWindow, SAMPLE_WINDOW_MARKER } from './dateWindows';
 export type { DateWindowRange } from './dateWindows';
@@ -76,6 +76,7 @@ export type { ParsedPurpose, ParsedPurposeSlot, ParsedPurposeItem, ParsedItemTex
 
 export { parseCompositionFile, elementEdges, borderlessBox, elementLine, placedElements, GRID_RULES, type PlacedOn } from './compositionParser';
 export { markedText, unmarkedText, markCount, TEXT_PARTS } from './textMark';
+export { NUMBER_MARK, NUMBER_MARK_DEFAULTS, unnumberedText } from './numberMark';
 export type { TextPart } from './textMark';
 export type {
   ParsedComposition,

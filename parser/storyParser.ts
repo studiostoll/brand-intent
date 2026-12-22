@@ -18,6 +18,7 @@ import { groupHasSomethingToShow, type ParsedGroup } from './groupParser';
 import { isHexItem, type ParsedWork } from './workParser';
 import { parseListItem } from './icons';
 import { markCount, unmarkedText } from './textMark';
+import { unnumberedText } from './numberMark';
 import { attempt, failedKey, failedWithin, readLines, report } from './recover';
 
 // ── Parsed types ──────────────────────────────────────────────────────────────
@@ -869,7 +870,7 @@ export function storyContents(story: Pick<ParsedStory, 'pages' | 'examples'>, sl
     // A section is named once, at its first page that writes the slot
     const again = !!page.section && sections.has(page.section);
     if (page.section && text) sections.add(page.section);
-    return i === except || !text || again ? [] : [{ page: folios[i], title: unmarkedText(text).replace(/\s*\n\s*/g, ' ') }];
+    return i === except || !text || again ? [] : [{ page: folios[i], title: unnumberedText(unmarkedText(text)).replace(/\s*\n\s*/g, ' ') }];
   });
 }
 
@@ -1031,7 +1032,7 @@ export function checkStory(
       if (slot.slotType === 'list' && slot.maxItems && parts.length > slot.maxItems) say(`${where}: slot "${slotId}" has ${parts.length} items, maxItems is ${slot.maxItems}`);
       if (markCount(text) > 1) say(`${where}: slot "${slotId}" marks more than one part (==...==)`);
       // A list entry counts its text, not the `[icon]` it names; a mark's signs are no text
-      for (const part of parts.map(p => unmarkedText(slot.slotType === 'list' ? parseListItem(p).text : p))) {
+      for (const part of parts.map(p => unnumberedText(unmarkedText(slot.slotType === 'list' ? parseListItem(p).text : p)))) {
         if (part.length > slot.maxLength) say(`${where}: slot "${slotId}" is ${part.length} characters long, maxLength is ${slot.maxLength}`);
       }
     }

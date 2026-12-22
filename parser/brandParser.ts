@@ -44,6 +44,7 @@ import {
   levelRuleViolations,
 } from './colorSystem';
 import { parseIconSource, isIconId } from './icons';
+import { NUMBER_MARK_DEFAULTS } from './numberMark';
 import { timeEntryNames, type ParsedTime } from './timeParser';
 import type { ParsedPerson } from './personParser';
 import type { ParsedGroup } from './groupParser';
@@ -147,6 +148,9 @@ export interface ParsedBrand {
   label?: ParsedBadgeStyle;
   /** CTA pill style — padding (top/right/bottom/left in cqmin) and corner radius (cqmin, or 999 for full pill) */
   cta?: ParsedBadgeStyle;
+  /** The look of a number in a circle, `((1))` in a slot's text (`number-mark:` block). Absent when not declared: the
+   *  defaults (`NUMBER_MARK_DEFAULTS`) and the body face. */
+  numberMark?: ParsedNumberMarkDef;
   /** Brand icon set (`icons` block), in declaration order. Absent → the brand has no set. */
   icons?: ParsedIconDef[];
   /** List counter component (`counter` block). */
@@ -385,6 +389,16 @@ export interface ParsedAssetDef {
 }
 
 export type LogoAlign = 'left' | 'center' | 'right';
+
+export interface ParsedNumberMarkDef {
+  /** The digits' face: a key of a `font` block. Absent: the body face. */
+  font?: string;
+  weight: number;
+  /** The circle's diameter, in em of the surrounding type. */
+  diameter: number;
+  /** The digits' size, in em of the surrounding type. */
+  digit: number;
+}
 
 export interface ParsedBadgeStyle {
   /** Padding in cqmin: [top, right, bottom, left] */
@@ -697,7 +711,7 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
 
   const result: Partial<ParsedBrand> = {};
 
-  type ActiveBlock = 'none' | 'brand-colors' | 'state-colors' | 'color-bounds' | 'color-adherence' | 'color-rules' | 'tones' | 'levels' | 'color-families' | 'theme' | 'spacing' | 'divider' | 'typography' | 'font' | 'logo' | 'photo' | 'video' | 'illustration' | 'label' | 'cta' | 'icons' | 'counter' | 'framing' | 'camera' | 'photo-look' | 'windows' | 'location' | 'print' | 'roles' | 'kind-spacing' | 'background' | 'finish';
+  type ActiveBlock = 'none' | 'brand-colors' | 'state-colors' | 'color-bounds' | 'color-adherence' | 'color-rules' | 'tones' | 'levels' | 'color-families' | 'theme' | 'spacing' | 'divider' | 'typography' | 'font' | 'logo' | 'photo' | 'video' | 'illustration' | 'label' | 'cta' | 'number-mark' | 'icons' | 'counter' | 'framing' | 'camera' | 'photo-look' | 'windows' | 'location' | 'print' | 'roles' | 'kind-spacing' | 'background' | 'finish';
   let activeBlock: ActiveBlock = 'none';
   let currentThemeName = '';
   let currentDividerName = '';
@@ -759,6 +773,8 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   let currentSubBlock: string | null = null;
   const labelRaw: Record<string, string> = {};
   const ctaRaw: Record<string, string> = {};
+  const numberMarkRaw: Record<string, { value: string; line: number }> = {};
+  let numberMarkLine = 0;
   const icons: ParsedIconDef[] = [];
   let iconsDeclared = false;
   const counterRaw: Record<string, { value: string; line: number }> = {};
@@ -1210,6 +1226,17 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         }
         continue;
       }
+      if (activeBlock === 'number-mark') {
+        const trimmed = raw.trim();
+        if (trimmed.startsWith('#')) continue;
+        const commentIdx = trimmed.search(/\s+#/);
+        const entry = commentIdx !== -1 ? trimmed.slice(0, commentIdx) : trimmed;
+        const colonIdx = entry.indexOf(':');
+        const key = entry.slice(0, colonIdx).trim();
+        if (colonIdx === -1 || !['font', 'weight', 'diameter', 'digit'].includes(key)) throw new Error(`${fileName}:${lineNum}: number-mark takes "font:", "weight:", "diameter:" and "digit:", got "${trimmed}"`);
+        numberMarkRaw[key] = { value: entry.slice(colonIdx + 1).trim(), line: lineNum };
+        continue;
+      }
       if (activeBlock === 'label' || activeBlock === 'cta') {
         const colonIdx = raw.indexOf(':');
         if (colonIdx !== -1) {
@@ -1574,6 +1601,10 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
         break;
       case 'cta':
         activeBlock = 'cta';
+        break;
+      case 'number-mark':
+        activeBlock = 'number-mark';
+        numberMarkLine = lineNum;
         break;
       case 'combine':
         combineRaw.push({ value, line: lineNum });
@@ -2610,6 +2641,21 @@ export function parseBrandFile(content: string, fileName: string): ParsedBrand {
   }
   if (Object.keys(ctaRaw).length > 0) {
     result.cta = parseBadgeStyle(ctaRaw, { padding: [1.42, 4.44, 1.42, 4.44], radius: 999 });
+  }
+
+  if (numberMarkLine) {
+    const number = (key: 'weight' | 'diameter' | 'digit') => {
+      const entry = numberMarkRaw[key];
+      if (!entry) return NUMBER_MARK_DEFAULTS[key];
+      const n = Number(entry.value);
+      if (Number.isFinite(n) && n > 0) return n;
+      report(`${fileName}:${entry.line}: number-mark ${key}: needs a number above 0, got "${entry.value}"`);
+      return NUMBER_MARK_DEFAULTS[key];
+    };
+    const face = numberMarkRaw['font'];
+    const font = face?.value.replace(/^\$/, '');
+    if (face && !result.fonts?.[font!]) report(`${fileName}:${face.line}: number-mark font: "${face.value}" is no font of the brand`);
+    result.numberMark = { ...(font ? { font } : {}), weight: number('weight'), diameter: number('diameter'), digit: number('digit') };
   }
 
   // Finalise icon set — font glyphs need a declared font (bare `font U+…` → first font).

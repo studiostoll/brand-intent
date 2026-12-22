@@ -345,6 +345,7 @@ The brand file encodes derived expression intent: visual language and operationa
 | `theme NAME` | block | Yes (1+) | Semantic theme (repeatable) |
 | `combine:` | theme names, comma list | No | Themes whose grounds and text colors may be put together (repeatable, see [Combining themes](#combining-themes)) |
 | `background NAME` | block | No | The layer under the page: a gradient or a pattern, and the themes it lies under (repeatable) |
+| `number-mark:` | block | No | The look of a [number in a circle](#number-marks), `((1))` in a slot's text |
 | `finish NAME` | block | No | The surface over the whole page: grain or a texture image, and the themes it lies on (repeatable, one per page) |
 | `font NAME` | block | Yes (1+) | Font definition (repeatable) |
 | `typography NAME` | block | Yes (1+) | Named typography style (repeatable) |
@@ -1126,6 +1127,29 @@ cta:
 
 - `label` — padding `0.89 1.78 1.24 1.78`, radius `0`
 - `cta` — padding `1.42 4.44`, radius `999`
+
+### Number marks
+
+`((1))` in a slot's text is the number in a circle: one or two digits between double round brackets. Anything else between them stays literal text. It is one piece of its line, never broken apart, and takes part in line breaking, alignment and fitting like a letter. The circle is filled with the text's own colour; the digits are cut out of it, so what lies under the text shows through them. The circle is centred on the height of the capitals. Plain-text readers (alternative text, length limits, search) read a number mark as its number.
+
+The optional `number-mark:` block says how the brand draws it, once for every text:
+
+```yaml
+number-mark:
+  font: $numbers
+  weight: 400
+  diameter: 0.87
+  digit: 0.83
+```
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `font:` | font key | the body face | The face of the digits, a [`font`](#font-name-block) block |
+| `weight:` | int | `400` | The digits' weight |
+| `diameter:` | float | `0.87` | The circle's diameter, in em of the surrounding type |
+| `digit:` | float | `0.83` | The digits' size, in em of the surrounding type |
+
+There is no colour key: a number mark is always the colour of its text.
 
 ### `icons` Block
 
