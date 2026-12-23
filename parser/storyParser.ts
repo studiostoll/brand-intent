@@ -9,7 +9,7 @@
 
 import { SLOT_IDS, type SlotId } from './types';
 import type { ParsedPurpose } from './purposeParser';
-import { addressStreet, weekOpeningDays, type ParsedPlace, type WeekHours } from './placeParser';
+import { addressStreet, announcedDays, weekOpeningDays, type ParsedPlace, type WeekHours } from './placeParser';
 import { timeEntry, type ParsedTime, type TimeEntry } from './timeParser';
 import { personLabel, hasSomethingToShow, type ParsedPerson } from './personParser';
 import { groupHasSomethingToShow, type ParsedGroup } from './groupParser';
@@ -99,6 +99,8 @@ const HOURS_RANGE_LENGTH = 17;
 const WEEK_DAYS_LENGTH = 8;
 /** `{hours}` on a closed day: "geschlossen". */
 const HOURS_CLOSED_LENGTH = 11;
+/** `{hours NAME}` on regular days between two special ones: "regulär geöffnet". */
+const HOURS_REGULAR_LENGTH = 16;
 /** Longest day part of a `{hours NAME}` line, with its space: "Thu 30. Sep ". */
 const SPECIAL_DAY_LENGTH = 12;
 /** Longest part of a `{hours NAME}` line for a run of days, with its space: "Thu 30. Sep – Sat 30. Sep ". */
@@ -795,8 +797,8 @@ function longestText(text: string, { placeOf, time, person, group, work, byNames
     if (read.key === 'hours') {
       const set = place?.specialHours?.find(s => s.name === read.name);
       const [day, run] = read.short ? [SHORT_DAY_LENGTH, SHORT_RUN_LENGTH] : [SPECIAL_DAY_LENGTH, SPECIAL_RUN_LENGTH];
-      return (set?.days ?? []).map(d => {
-        const times = d.ranges.length ? d.ranges.length * HOURS_RANGE_LENGTH + (d.ranges.length - 1) * 2 : HOURS_CLOSED_LENGTH;
+      return (place && set ? announcedDays(place, set) : []).map(d => {
+        const times = d.regular ? HOURS_REGULAR_LENGTH : d.ranges.length ? d.ranges.length * HOURS_RANGE_LENGTH + (d.ranges.length - 1) * 2 : HOURS_CLOSED_LENGTH;
         return 'x'.repeat((d.from === d.to ? day : run) + times);
       }).join('\n');
     }

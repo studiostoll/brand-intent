@@ -1964,7 +1964,7 @@ A page text may contain `{name}` placeholders. Implementations resolve them for 
 | `{opens}` | When the place opens that day | `08:00`, `8:00 AM` | 8 |
 | `{closes}` | When it closes that day | `18:00`, `6:00 PM` | 8 |
 | `{opening}` | The day the place opens: its `opening:`, day and month | `28. November`, `28 November` | 13 |
-| `{hours NAME}` | A set of special days of the place, one line per date or run of dates (below); `{hours NAME short}` with numeric dates | `Thu 24 Dec 8 AM–12 PM` | per line, below |
+| `{hours NAME}` | A set of special days of the place, one line per date or run of dates, with the regular days between them (below); `{hours NAME short}` with numeric dates | `Thu 24 Dec 8 AM–12 PM` | per line, below |
 | `{new-week-hours}` | The place's next regular week, like `{week-hours}` (below) | `Tue–Fri 2–10 PM` | per line, below |
 | `{new-hours-from}` | The day that week starts, day and month | `2. März`, `2 March` | 13 |
 | `{season}` | The current season's `label:` | `Frühling`, `Spring` | its length |
@@ -2015,7 +2015,7 @@ A page text may contain `{name}` placeholders. Implementations resolve them for 
 
 **Announcing hours.** Three variables say what is coming, on any day before it comes: a week ahead or a month ahead is the story's schedule, not the file's.
 
-- **`{hours NAME}`** writes the place's set of special days of that name, one line per line of the block: the weekday and the date in their [short forms](#variables), then the times as `{week-hours}` writes them, range labels left out. A run of dates names its first and last day. Closed days are written, because that is what the page announces: `Do 24. Dez 8–12 Uhr`, `Fr 25. Dez – Sa 26. Dez geschlossen` / `Thu 24 Dec 8 AM–12 PM`, `Fri 25 Dec – Sat 26 Dec closed`. For `maxLength`, a line counts as 12 characters for a date or 26 for a run, plus 17 per range and 2 per comma, or 11 when closed.
+- **`{hours NAME}`** writes the place's set of special days of that name, one line per line of the block: the weekday and the date in their [short forms](#variables), then the times as `{week-hours}` writes them, range labels left out. A run of dates names its first and last day. Closed days are written, because that is what the page announces: `Do 24. Dez 8–12 Uhr`, `Fr 25. Dez – Sa 26. Dez geschlossen` / `Thu 24 Dec 8 AM–12 PM`, `Fri 25 Dec – Sat 26 Dec closed`. Days between two lines of the block on which the place keeps its regular week get a line of their own, so nobody takes them for closed: `So 27. Dez – Mi 30. Dez regulär geöffnet` / `Sun 27 Dec – Wed 30 Dec open as usual` (since v0.80). A day another set of the place covers is not one of them, and days on which the place is closed anyway get no line. For `maxLength`, a line counts as 12 characters for a date or 26 for a run, plus 17 per range and 2 per comma, 11 when closed, or 16 for regular days; in a list each such line is an item.
 - **`{hours NAME short}`** writes the same lines with numeric dates, a two-digit year and no weekday, for lines that must not break. No leading zeros; day first in English too. Since v0.78:
 
   | | German | English |

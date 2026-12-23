@@ -4,7 +4,7 @@
  * Run: npm test
  */
 
-import { parsePlaceFile, isOpenYet, weekdayOf, weekOpeningDays, weekHoursOn, upcomingHours, specialHoursOn, hoursOn } from '../parser/placeParser';
+import { parsePlaceFile, isOpenYet, weekdayOf, weekOpeningDays, weekHoursOn, upcomingHours, announcedDays, specialHoursOn, hoursOn } from '../parser/placeParser';
 
 let pass = 0;
 let fail = 0;
@@ -134,6 +134,17 @@ test('hours from: a new regular week from a day on', () => {
   assertThrows(() => parse('hours\n  mon: 10:00-12:00\nhours from 03-02\n'), '"hours from" needs a date YYYY-MM-DD');
   assertThrows(() => parse('hours\n  mon: 10:00-12:00\nhours from 2027-03-02\n  mon: 10:00-12:00\nhours from 2027-03-02\n'), 'duplicate "hours from 2027-03-02"');
   assertThrows(() => parse('hours\n  mon: 10:00-12:00\nhours from\n'), 'expected "hours", "hours from YYYY-MM-DD" or "hours NAME"');
+});
+
+test('announcedDays: the regular days between two special ones have a line', () => {
+  const lines = (text: string) => { const p = parse(text); return announcedDays(p, p.specialHours![0]).map(d => `${d.from}..${d.to}${d.regular ? ' regular' : ''}`); };
+  const week = 'hours\n  mon-fri: 09:00-17:00\n\n';
+  assertEq(lines(`${week}hours christmas\n  2026-12-24: 09:00-15:00\n  2026-12-25: closed\n  2026-12-31: closed\n`),
+    ['2026-12-24..2026-12-24', '2026-12-25..2026-12-25', '2026-12-26..2026-12-30 regular', '2026-12-31..2026-12-31'], 'a gap');
+  assertEq(lines(`${week}hours christmas\n  2026-12-25: closed\n  2026-12-28: closed\n`), ['2026-12-25..2026-12-25', '2026-12-28..2026-12-28'], 'a weekend it is closed on anyway');
+  assertEq(lines(`${week}hours christmas\n  2026-12-24: closed\n  2026-12-31: closed\n\nhours stocktaking\n  2026-12-28..2026-12-29: closed\n`),
+    ['2026-12-24..2026-12-24', '2026-12-25..2026-12-27 regular', '2026-12-30..2026-12-30 regular', '2026-12-31..2026-12-31'], 'days of another set are not regular');
+  assertEq(lines('hours christmas\n  2026-12-24: closed\n  2026-12-31: closed\n').length, 2, 'without regular hours');
 });
 
 test('hours NAME: a set of special days', () => {

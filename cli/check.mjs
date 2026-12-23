@@ -821,8 +821,53 @@ function weekOpeningDays(hours) {
   }
   return lines;
 }
+function isOpenYet(place, date) {
+  return !place.opening || date >= place.opening;
+}
+function weekHoursOn(place, date) {
+  return [...place.hoursFrom ?? []].reverse().find((h) => h.from <= date)?.hours ?? place.hours;
+}
+function announcedDays(place, set) {
+  const covered = (date) => (place.specialHours ?? []).some((s) => s.days.some((d) => d.from <= date && date <= d.to));
+  return set.days.flatMap((day, i) => {
+    const lines = [];
+    let run;
+    let open = false;
+    const end = () => {
+      if (run && open) lines.push(run);
+      run = void 0;
+      open = false;
+    };
+    for (let d = i ? nextDay(set.days[i - 1].to) : day.from; d < day.from; d = nextDay(d)) {
+      if (covered(d)) {
+        end();
+        continue;
+      }
+      run = { from: run?.from ?? d, to: d, ranges: [], regular: true };
+      open ||= hoursOn(place, d).length > 0;
+    }
+    end();
+    return [...lines, day];
+  });
+}
+function nextDay(date) {
+  const at = /* @__PURE__ */ new Date(`${date}T12:00:00Z`);
+  at.setUTCDate(at.getUTCDate() + 1);
+  return at.toISOString().slice(0, 10);
+}
+function hoursOn(place, date) {
+  if (!isOpenYet(place, date)) return [];
+  for (const set of place.specialHours ?? []) {
+    const special = set.days.find((d) => d.from <= date && date <= d.to);
+    if (special) return special.ranges;
+  }
+  return weekHoursOn(place, date)?.[weekdayOf(date)] ?? [];
+}
 function addressStreet(address) {
   return address.split(",")[0].trim();
+}
+function weekdayOf(date) {
+  return WEEKDAYS[((/* @__PURE__ */ new Date(`${date}T12:00:00Z`)).getUTCDay() + 6) % 7];
 }
 
 // parser/timeParser.ts
@@ -4014,6 +4059,7 @@ var STORY_VARIABLES = {
 var HOURS_RANGE_LENGTH = 17;
 var WEEK_DAYS_LENGTH = 8;
 var HOURS_CLOSED_LENGTH = 11;
+var HOURS_REGULAR_LENGTH = 16;
 var SPECIAL_DAY_LENGTH = 12;
 var SPECIAL_RUN_LENGTH = 26;
 var SHORT_DAY_LENGTH = 9;
@@ -4483,8 +4529,8 @@ function longestText(text, { placeOf, time, person, group, work, byNames }, perL
     if (read.key === "hours") {
       const set = place?.specialHours?.find((s) => s.name === read.name);
       const [day, run] = read.short ? [SHORT_DAY_LENGTH, SHORT_RUN_LENGTH] : [SPECIAL_DAY_LENGTH, SPECIAL_RUN_LENGTH];
-      return (set?.days ?? []).map((d) => {
-        const times = d.ranges.length ? d.ranges.length * HOURS_RANGE_LENGTH + (d.ranges.length - 1) * 2 : HOURS_CLOSED_LENGTH;
+      return (place && set ? announcedDays(place, set) : []).map((d) => {
+        const times = d.regular ? HOURS_REGULAR_LENGTH : d.ranges.length ? d.ranges.length * HOURS_RANGE_LENGTH + (d.ranges.length - 1) * 2 : HOURS_CLOSED_LENGTH;
         return "x".repeat((d.from === d.to ? day : run) + times);
       }).join("\n");
     }

@@ -2,6 +2,10 @@
 
 What the Brand Intent language gained in each release, by file type. The [specification](SPEC.md) is the source of truth; each key it lists names the version it arrived in.
 
+## v0.80 · 23 Dec 2026
+
+- **Story.** `{hours NAME}` and `{hours NAME short}` give the regular days between two special ones a line of their own: `27.–30.12.26 regulär geöffnet`, `27–30/12/26 open as usual`. Each such line counts for `maxLength` and `maxItems`. Days another set covers, or on which the place is closed anyway, get none.
+
 ## v0.79 · 21 Dec 2026
 
 - **Brand.** `figures: tabular` in a `typography` style sets its text in the font's tabular figures, all of the same width; `proportional` in its proportional ones. Without the key, the font's own.

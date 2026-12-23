@@ -448,6 +448,10 @@ test('{hours NAME} shows a set of special days', () => {
   const s = parse('page\n  purpose: notice\n  detail: {hours christmas}\n');
   // "Thu 30. Sep " + 17, and "Thu 30. Sep – Sat 30. Sep " + "geschlossen"
   assertEq(checkStory(s, { ...BRAND, places: [xmas] }, 's.story'), ['s.story: page 1: slot "detail" is 29 characters long, maxLength is 12', 's.story: page 1: slot "detail" is 37 characters long, maxLength is 12'], 'one line per line of the set');
+  // The regular days between two lines are a line: "Thu 30. Sep – Sat 30. Sep " + "regulär geöffnet"
+  const gap = { ...xmas, hours: { mon: [{ from: '08:00', to: '18:00' }] }, specialHours: [{ name: 'christmas', days: [...xmas.specialHours[0].days, { from: '2026-12-31', to: '2026-12-31', ranges: [] }] }] };
+  const withGap = checkStory(s, { ...BRAND, places: [gap] }, 's.story');
+  assertEq([withGap.some(p => p.includes('has 4 items')), withGap.some(p => p.includes('is 42 characters long'))], [true, true], 'the regular days count');
   assertEq(checkStory(s, { ...BRAND, places: [QUAY] }, 's.story'), ['s.story: page 1: variable "{hours christmas}" needs an "hours christmas" block in place "quay"'], 'needs the set');
   // A special day with more ranges than any weekday makes {hours} longer
   const long = { ...HARBOUR, hours: { mon: [{ from: '08:00', to: '18:00' }] }, specialHours: [{ name: 'fair', days: [{ from: '2026-09-05', to: '2026-09-05', ranges: [{ from: '08:00', to: '12:00' }, { from: '14:00', to: '18:00' }, { from: '20:00', to: '23:00' }] }] }] };

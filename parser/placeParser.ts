@@ -335,6 +335,35 @@ export function specialHoursOn(place: Pick<ParsedPlace, 'specialHours'>, name: s
   return set && set.days[set.days.length - 1].to >= date ? set : undefined;
 }
 
+/** A line of `{hours NAME}`: a day or run of the set, or the regular days between two of them (`regular`). */
+export type AnnouncedDays = SpecialDays & { regular?: true };
+
+/** What `{hours NAME}` writes, in order: the set's days, and between two of them each run of days on which the
+ *  place keeps its regular week, so they don't read as closed. A day another set covers is not regular, and a run
+ *  on which the place is closed anyway has no line. */
+export function announcedDays(place: Pick<ParsedPlace, 'hours' | 'hoursFrom' | 'specialHours' | 'opening'>, set: SpecialHours): AnnouncedDays[] {
+  const covered = (date: string) => (place.specialHours ?? []).some(s => s.days.some(d => d.from <= date && date <= d.to));
+  return set.days.flatMap((day, i): AnnouncedDays[] => {
+    const lines: AnnouncedDays[] = [];
+    let run: AnnouncedDays | undefined;
+    let open = false;
+    const end = () => { if (run && open) lines.push(run); run = undefined; open = false; };
+    for (let d = i ? nextDay(set.days[i - 1].to) : day.from; d < day.from; d = nextDay(d)) {
+      if (covered(d)) { end(); continue; }
+      run = { from: run?.from ?? d, to: d, ranges: [], regular: true };
+      open ||= hoursOn(place, d).length > 0;
+    }
+    end();
+    return [...lines, day];
+  });
+}
+
+function nextDay(date: string): string {
+  const at = new Date(`${date}T12:00:00Z`);
+  at.setUTCDate(at.getUTCDate() + 1);
+  return at.toISOString().slice(0, 10);
+}
+
 /** The opening ranges of a YYYY-MM-DD date, empty when closed: a special day first, else the weekday of
  *  the regular week that holds; before `opening:` the place is closed. */
 export function hoursOn(place: Pick<ParsedPlace, 'hours' | 'hoursFrom' | 'specialHours' | 'opening'>, date: string): OpeningRange[] {
